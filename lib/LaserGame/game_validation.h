@@ -1,0 +1,23 @@
+#pragma once
+#include "protocol.h"
+
+namespace lasergame {
+inline bool isControl(uint8_t id) { return id == Game || (id >= Respawns && id <= LightsRule) || id == Doom; }
+inline bool validControl(const Mac& from, const Mac& controller, const Packet& packet) {
+  if (from != controller && from != gatewayMac()) return false;
+  switch (packet.idMessage) {
+    case Game: return packet.value == 1 || packet.value == 2;
+    case Respawns: case Deaths: case RespawnTime: case Duration: return packet.value <= 255;
+    case LightsRule: return packet.value <= 1;
+    case Doom: return packet.value <= 224 && packet.value % 32 == 0;
+    default: return false;
+  }
+}
+inline bool validKill(const Mac& from, uint32_t value) {
+  const uint8_t victim = value & 15, target = (value >> 5) & 3;
+  return isGun(from) && victim == from.bytes[5] && (target == 1 || target == 2) && value < 128;
+}
+inline bool matchesCode(const uint8_t* expected, size_t length, const uint8_t* entered, size_t enteredLength) {
+  return enteredLength == length && memcmp(expected, entered, length) == 0;
+}
+} // namespace lasergame

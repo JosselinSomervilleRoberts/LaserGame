@@ -2,25 +2,25 @@
 #include <LiquidCrystal_I2C.h>
 #include "SoftwareSerial.h"    // pour les communications series avec le DFplayer
 #include <DFPlayerMini_Fast.h>  // bibliotheque pour le DFPlayer
-//#include "DFRobotDFPlayerMini.h"
+
 #include <IRremoteESP8266.h>
 #include <IRsend.h>
 #include <EEPROM.h>
 #include <ESP8266WiFi.h>
 #define EEPROM_SIZE 256
 #include <espnow.h>
+#include <radio.h>
+#include <connection.h>
+#include <hits.h>
+#include <game_validation.h>
+#include <maintenance.h>
 
 #define ledBlinkWainting 150
 #define ledBlinkOneConnected 500
 
-#define TIME_WAIT_MAX_CHECK_CONNECTION 750
-#define TIME_WAIT_CHECK_CONNECTION 350
-#define TIME_WAIT_BEFORE_SENDING_AGAIN 100
-
 #define TIME_IMMUNE 200
 
-const String softwareVersion = "2.7";
-
+const String softwareVersion = "3.0";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;    // D6
@@ -31,7 +31,6 @@ const uint8_t df_player = 13; // D7
 // D1 et D2 utilisés pour la liaison I2C avec l'écran
 // Le dernier bouton est sur l'entrée analogique A0
 
-
 // Parametres pour l'affichage et le son
 const int lcdColumns = 16;
 const int lcdRows = 2;
@@ -39,19 +38,16 @@ int volume = 22;
 uint32_t timeLedLastUpdate = 0;
 bool ledState = false;
 
-
 // Définition des objets
 IRsend irsend(kIrLed);  // Set the GPIO to be used to sending the message.
 SoftwareSerial mySoftwareSerial(17,df_player); // RX, TX ( wemos D2,D8 ou 4,15 GPIO )  ou Tx,RX ( Dfplayer )
 DFPlayerMini_Fast  myDFPlayer;  // init player
-//DFRobotDFPlayerMini myDFPlayer;
-LiquidCrystal_I2C lcd(0x27, lcdColumns, lcdRows); 
 
+LiquidCrystal_I2C lcd(0x27, lcdColumns, lcdRows);
 
 // Variables
-long last_update = 0;
+uint32_t last_update = 0;
 bool buttonStates[4] = {false, false, false, false};
-bool waitingConnectionAnswer = false;
 
 uint8_t addressSelf[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 uint8_t addressReceived[] = {0x84, 0xCC, 0xA8, 0x00, 0x00, 0x00};
@@ -59,40 +55,31 @@ uint8_t addressCibleAvant[] = {0x84, 0xCC, 0xA8, 0x00, 0x00, 0x00};
 uint8_t addressCibleArriere[] = {0x84, 0xCC, 0xA8, 0x00, 0x00, 0x00};
 bool connectedCibleAvant = false;
 bool connectedCibleArriere = false;
-uint32_t lastConnectionCheckAvant = 0;
-uint32_t lastConnectionCheckArriere = 0;
-uint32_t lastConnectionConfirmationAvant = 0;
-uint32_t lastConnectionConfirmationArriere = 0;
-uint32_t lastCheckValueAvant = 0;
-uint32_t lastCheckValueArriere = 0;
+
 bool hasBeenConnectedCible = false;
 
 uint8_t redondanceEnvoi = 5;
 uint8_t delaiEnvoi = 10;
-int nbEnvoisRestants = 0;
-bool entrainEnvoyer = false;
-
 
 // Pour le jeu
 int munitions = 40;
 bool isReloading = false;
 uint32_t timeStartedReloading = 0;
-int timeReload[] = {2000, 1000, 3000};
+uint32_t timeReload[] = {2000, 1000, 3000};
 int munitionsMax[] = {40, 3, 50};
 int soundShoot[] = {1,2,3};
 int soundReload[] = {7,8,9};
 int soundEmpty[] = {4,5,6};
 uint8_t musique[28];
-long timeBetweenShots[] = {100, 1000, 0};
-long timeLastShot = 0;
-long timeLastBeingSemiShot = 0;
+uint32_t timeBetweenShots[] = {100, 1000, 0};
+uint32_t timeLastShot = 0;
+uint32_t timeLastBeingSemiShot = 0;
 int weapon = 0;
 bool isShootingLoop = false;
 bool equipeChosen = false;
 uint8_t hue = 0;
 bool isImmune = false;
-long timeStartedBeingImmune = 0;
-  
+uint32_t timeStartedBeingImmune = 0;
 
 // Stats
 int score = 0;
@@ -100,14 +87,14 @@ int vie = 0;
 uint8_t kills = 0;
 uint8_t deaths = 0;
 bool vivant = true;
-long timeDeath = 0;
+uint32_t timeDeath = 0;
 uint8_t player = 1;
 uint8_t role = 1; // 1 GUN Principal, 2 Secondaire
 int respawnsRestants = 0;
 
 // Etat du jeu
 bool started = false;
-long timeGameStarted = 0;
+uint32_t timeGameStarted = 0;
 
 // Affichage
 bool needRefreshAll = true;
@@ -116,18 +103,16 @@ bool needRefreshWeapon = false;
 bool needRefreshMunitions = false;
 int lastPourcent = 100;
 
-
 // Score
-uint8_t s_nbTirsAvant[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTirsAvantSecondaire[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTirsArriere[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTirsArriereSecondaire[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTouchesAvant[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTouchesAvantSecondaire[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTouchesArriere[] = {0,0,0,0,0,0,0,0};
-uint8_t s_nbTouchesArriereSecondaire[] = {0,0,0,0,0,0,0,0};
-uint8_t s_equipe[] = {0,0,0,0,0,0,0,0};
-
+uint8_t s_nbTirsAvant[lasergame::kPlayers] = {};
+uint8_t s_nbTirsAvantSecondaire[lasergame::kPlayers] = {};
+uint8_t s_nbTirsArriere[lasergame::kPlayers] = {};
+uint8_t s_nbTirsArriereSecondaire[lasergame::kPlayers] = {};
+uint8_t s_nbTouchesAvant[lasergame::kPlayers] = {};
+uint8_t s_nbTouchesAvantSecondaire[lasergame::kPlayers] = {};
+uint8_t s_nbTouchesArriere[lasergame::kPlayers] = {};
+uint8_t s_nbTouchesArriereSecondaire[lasergame::kPlayers] = {};
+uint8_t s_equipe[lasergame::kPlayers] = {};
 
 // Rules
 bool r_friendlyFire = true;
@@ -135,27 +120,22 @@ int r_friendlyShootScore = - 50;
 int r_ennemyShootScore = +100;
 int r_friendlyBeingShotScore = 0;
 int r_ennemyBeingShotScore = -50;
-long r_timeRespawn = 8000;
+uint32_t r_timeRespawn = 8000;
 uint8_t r_nbMortsDefinitives = 255;
 uint8_t r_viesMax = 1;
-bool r_regen = false;
-long r_timeRegen = 30000;
-long r_timeGameDuration = 1200000;
+uint32_t r_timeGameDuration = 1200000;
 uint8_t r_nbRespawns = 3;
-long r_timeStartSemiRegen = 1500;
 bool light_on = true;
 
 uint8_t tueur = 0;
 uint8_t cibleTueur = 0;
 bool tue = false;
-long timeStartedAffichageTue = 0;
-long dureeAffichageTue = 0;
+uint32_t timeStartedAffichageTue = 0;
+uint32_t dureeAffichageTue = 0;
 bool afficherTue = false;
 bool tueurAllie = false;
 
 uint8_t nb_fois_pistolet_eteint = 0;
-
-
 
 // ADMIN Mode
 bool admin = false;
@@ -172,328 +152,113 @@ bool invincible = false;
 bool munitions_illim = false;
 bool rapidFire = false;
 
+using lasergame::Packet;
+Packet myData;
+lasergame::Radio radio;
+lasergame::GunConnection connection;
+lasergame::HitReceiver hitReceiver;
+lasergame::Mac controller;
+lasergame::Mac savedTargets[2];
+uint32_t lastTelemetry = 0;
+bool servicingNetwork = false;
 
-typedef struct struct_message {
-  uint8_t idMessage;
-  uint32_t value;
-} struct_message;
-
-// Create a struct_message called myData
-struct_message myData;
-
-
-void deconnecter() {
-  if(connectedCibleAvant) {
-    myData.idMessage = 50;
-    myData.value = 0;
-    esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-  }
-
-  if(connectedCibleArriere) {
-    myData.idMessage = 50;
-    myData.value = 0;
-    esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-  }
-
-  waitingConnectionAnswer = false;
-  connectedCibleAvant = false;
-  connectedCibleArriere = false;
-  lastConnectionCheckAvant = 0;
-  lastConnectionCheckArriere = 0;
-  lastConnectionConfirmationAvant = 0;
-  lastConnectionConfirmationArriere = 0;
-  lastCheckValueAvant = 0;
-  lastCheckValueArriere = 0;
-  hasBeenConnectedCible = false;
-  equipeChosen = false;
+void OnDataRecv(uint8_t* mac, uint8_t* data, uint8_t len) {
+  radio.receive(mac, data, len);
 }
 
+// Legacy game routines use this wrapper, never the callback's receive buffer.
+void sendGamePacket(uint8_t* mac, const uint8_t* data, size_t len) {
+  Packet packet;
+  if (lasergame::decodePacket(data, len, packet))
+    radio.send(lasergame::Mac(mac), packet);
+}
 
-
-
-void OnDataRecv(uint8_t * mac, uint8_t *incomingData, uint8_t len) {
-  memcpy(&myData, incomingData, sizeof(myData));
-  memcpy(&addressReceived, mac, sizeof(addressReceived));
-
-  if(myData.idMessage != 6) {
-    Serial.println("-> Wifi message received");
-    Serial.print("- id = ");
-    Serial.println(myData.idMessage);
-    Serial.print("- value = ");
-    Serial.println(myData.value, HEX);
+void deconnecter() {
+  if (started) stopperPartie();
+  hitReceiver = lasergame::HitReceiver();
+  connection.unpair();
+  radio.flush(connection.out);
+  for (int i = 0; i < 6; ++i) {
+    EEPROM.write(6 + i, 0);
+    EEPROM.write(12 + i, 0);
+    addressCibleAvant[i] = addressCibleArriere[i] = 0;
   }
+  EEPROM.commit();
+  savedTargets[0] = savedTargets[1] = lasergame::Mac();
+  connectedCibleAvant = connectedCibleArriere = hasBeenConnectedCible = false;
+  equipeChosen = false;
+  needRefreshAll = true;
+}
 
-  bool cestCibleAvant = true;
-  for(int i=0; i<6; i++) {
-    if(addressCibleAvant[i] != addressReceived[i])
-      cestCibleAvant = false;
-  }
+void handleGameMessage(const lasergame::Received& event) {
+  const Packet previous = myData;
+  myData = event.packet;
+  memcpy(addressReceived, event.from.bytes, 6);
+  const uint8_t id = myData.idMessage;
+  if (lasergame::isControl(id) && !lasergame::validControl(event.from, controller, myData)) { myData = previous; return; }
+  if (id == 35 && !lasergame::validKill(event.from, myData.value)) { myData = previous; return; }
+  // A separate local packet prevents nested game sends from corrupting radio state.
+  handleValidatedGameMessage(event);
+  myData = previous;
+}
 
-  bool cestCibleArriere = true;
-  for(int i=0; i<6; i++) {
-    if(addressCibleArriere[i] != addressReceived[i])
-      cestCibleArriere = false;
-  }
-  
-
-
-
-  if(myData.idMessage == 1) { // Demande de nouvelle connexiond e la part d'une cible avant
-    for(int i=0; i<6; i++)
-      Serial.println(addressReceived[i], HEX);
-
-      if(not(connectedCibleAvant)) {
-        if(not(connectedCibleArriere)) {
-          String couleur = "No color";
-          if(myData.value == 0)
-            couleur = "rouge";
-          else if(myData.value == 32)
-            couleur = "jaune";
-          else if(myData.value == 64)
-            couleur = "vert c";
-          else if(myData.value == 96)
-            couleur = "vert";
-          else if(myData.value == 128)
-            couleur = "ciel";
-          else if(myData.value == 160)
-            couleur = "bleu";
-          else if(myData.value == 192)
-            couleur = "violet";
-          else if(myData.value == 224)
-            couleur = "rose";
-          hue = myData.value;
-  
-          
-          EEPROM.write(200,nb_fois_pistolet_eteint);
-          EEPROM.commit();
-          lcd.clear();
-          lcd.setCursor(0, 0);
-          lcd.print("Connect " + couleur + " ?");
-          lcd.setCursor(0, 1);
-          lcd.print("Noir:No Bleu:Oui");
-    
-          waitingConnectionAnswer = true;
-
-          if(not(hasBeenConnectedCible)) {
-            EEPROM.write(100, 0);
-            started = false;
-        }
-        }
-      }
-      else {
-        // Sinon c'est la cible arriere qui se connecte pour la premiere fois
-        for(int i=0; i<6; i++) {
-          addressCibleArriere[i] = addressReceived[i];
-          EEPROM.write(12+i, addressCibleArriere[i]);
-        }
-        EEPROM.commit();
-            
-        esp_now_add_peer(addressReceived, ESP_NOW_ROLE_COMBO, 1, NULL, 0);
-        myData.idMessage = 2; // ID pour dire qu'on demande a se connecter
-        myData.value = 1; // PAS DE VALEUR
-        esp_now_send(addressReceived, (uint8_t *) &myData, sizeof(myData));
-        connectedCibleArriere = true;
-        hasBeenConnectedCible = true;
-        needRefreshAll = true;
-      }
-  }
-
-  else if(myData.idMessage == 4) { // Demande de reconnexion de la part d'une cible
-    if((cestCibleAvant and (started or hasBeenConnectedCible)) or (cestCibleArriere and (started or hasBeenConnectedCible))) {
-      Serial.println("RECONNEXION");
-
-      if(cestCibleAvant) {
-        connectedCibleAvant = true;
-        hasBeenConnectedCible = true;
-        needRefreshAll = true;
-        lastConnectionCheckAvant = millis();
-        lastConnectionConfirmationAvant = millis();
-        if(equipeChosen) {
-          myData.idMessage = 9;
-          myData.value = hue;
-          esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-        }
-        else {
-          if(not(hasBeenConnectedCible))
-            hue = myData.value;
-        }
-      }
-
-      if(cestCibleArriere) {
-        connectedCibleArriere = true;
-        hasBeenConnectedCible = true;
-        needRefreshAll = true;
-        lastConnectionCheckArriere = millis();
-        lastConnectionConfirmationArriere = millis();
-        if(equipeChosen) {
-          myData.idMessage = 9;
-          myData.value = hue;
-          esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-        }
-        else{
-          if(not(hasBeenConnectedCible))
-            hue = myData.value;
-        }
-      }
-
-      myData.idMessage = 2; // ID pour dire qu'on confirme la connexion
-      myData.value = 1; // Accepter
-      esp_now_send(addressReceived, (uint8_t *) &myData, sizeof(myData));
-    }
-  }
-
-  else if(myData.idMessage == 6) { // Réponse d'une cible à la confirmation de connexion
-    if(cestCibleAvant and (lastCheckValueAvant == myData.value))
-      lastConnectionConfirmationAvant = millis();
-    else if(cestCibleArriere and (lastCheckValueArriere == myData.value))
-      lastConnectionConfirmationArriere = millis();
-  }
-
-  else if(myData.idMessage == 8) { // La cible accepte la demande de reconnexion effectuée par le pistolet
-    if(cestCibleAvant or cestCibleArriere) {
-      Serial.println("RECONNEXION");
-      started = (EEPROM.read(100) == 1);
-
-      if((millis() < 5000) and started and ((cestCibleAvant and connectedCibleArriere) or (connectedCibleAvant and not(cestCibleAvant)))){
-        recupererParametres();
-        munitions = 0;
-        vie = EEPROM.read(198);
-        respawnsRestants = EEPROM.read(199);
-        nb_fois_pistolet_eteint = EEPROM.read(200);
-        
-        if(vie == 0) {
-          if(respawnsRestants > 0) {
-            respawnsRestants--;
-            vie = r_viesMax;
-            EEPROM.write(199,respawnsRestants);
-            EEPROM.write(198,vie);
-            EEPROM.commit();
-            
-            myData.idMessage = 12;
-            myData.value = 0; // VALEUR ARBITRAIRE
-            esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-            esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-          }
-          else
-          {   
-            if(nb_fois_pistolet_eteint < r_nbMortsDefinitives) {
-              nb_fois_pistolet_eteint++;
-              respawnsRestants = r_nbRespawns;
-              vie = r_viesMax;
-              EEPROM.write(198,vie);
-              EEPROM.write(199,respawnsRestants);
-              EEPROM.write(200,nb_fois_pistolet_eteint);
-              EEPROM.commit();
-              
-              myData.idMessage = 12;
-              myData.value = 0; // VALEUR ARBITRAIRE
-              esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-              esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-              myDFPlayer.play(musique[16-1]);
-            }
-            else {
-              vivant = false;
-            }
-          }
-        }
-      }
-      
-      myData.idMessage = 2; // ID pour dire qu'on confirme la connexion
-      myData.value = 1; // Accepter
-      esp_now_send(addressReceived, (uint8_t *) &myData, sizeof(myData));
-      sendParametersCibles();
-
-      if(cestCibleAvant) {
-        connectedCibleAvant = true;
-        hasBeenConnectedCible = true;
-        needRefreshAll = true;
-        lastConnectionCheckAvant = millis();
-        lastConnectionConfirmationAvant = millis();
-        //hue = myData.value; // ERROR : Y A UN PROBLEME C EST DESACTIVE
-      }
-
-      if(cestCibleArriere) {
-        connectedCibleArriere = true;
-        hasBeenConnectedCible = true;
-        needRefreshAll = true;
-        lastConnectionCheckArriere = millis();
-        lastConnectionConfirmationArriere = millis();
-        //hue = myData.value; // ERROR : Y A UN PROBLEME C EST DESACTIVE
-      }
-
-      if(not(vivant)) {
-        // On dit au cibles de mourir
-        myData.idMessage = 11;
-        myData.value = 0; // VALEUR ARBITRAIRE
-        esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-        esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-      }
-    }
-  }
-
-  else if(myData.idMessage == 10) { // On est touché
-    Serial.println("");
-    Serial.println("");
-    Serial.println("TOOOOOOOOOOOOUUUUUUUUUUUUUUUUCHEEEE");
-    uint8_t playerShoot = uint8_t(uint32_t(myData.value / pow(16,6)) % 16);
-    uint8_t weaponShoot = uint8_t(uint32_t(myData.value / pow(16,5)) % 16);
-    uint8_t roleShoot   = uint8_t(uint32_t(myData.value / pow(16,4)) % 16);
-    uint8_t equipeShoot  = uint8_t(uint32_t(myData.value / pow(16,3)) % 16);
-    uint8_t typeCibleShoot   = uint8_t(myData.value % 16);
-    Serial.println(playerShoot);
-    Serial.println(weaponShoot);
-    Serial.println(roleShoot);
-    Serial.println(equipeShoot);
-    Serial.println(typeCibleShoot);
-    Serial.println("");
-    Serial.println("");
-    Serial.println("");
-    if(!invincible)
-      estTouche(playerShoot, weaponShoot, roleShoot, typeCibleShoot, equipeShoot);
+void handleValidatedGameMessage(const lasergame::Received& event) {
+  if(myData.idMessage == 10) { // On est touché
+    lasergame::Shot shot;
+    uint8_t target;
+    const int slot = connection.slot(event.from);
+    if (slot < 0 || !connection.peers[slot].online ||
+        !lasergame::decodeHit(myData.value, shot, target) || target != slot + 1) return;
+    radio.send(event.from, Packet(lasergame::HitAck, myData.value));
+    if (!hitReceiver.first(slot, myData.value, millis())) return;
+    if (!invincible)
+      estTouche(shot.player, shot.weapon, shot.role, target, shot.team);
   }
 
   else if (myData.idMessage == 30) { // Start the game
-    if(not(started) and (myData.value == 1)) startGame();
+    if(not(started) and (myData.value == 1) && connection.ready()) startGame();
     else if((started) and (myData.value == 2)) stopperPartie();
   }
-  
+
   else if(myData.idMessage == 35) {
-    uint8_t playerShoot = myData.value % 16;
-    myData.value -= playerShoot;
-    uint8_t tueurAllie = uint8_t((myData.value % 32) / 16.0);
-    myData.value -= tueurAllie * 16;
-    uint8_t cibleTueur = uint8_t((myData.value % 64) / 32.0);
-    myData.value -= cibleTueur * 32;
-    if(player != playerShoot)
+    const uint8_t playerShoot = myData.value & 15;
+    const uint8_t tueurAllie = (myData.value >> 4) & 1;
+    const uint8_t cibleTueur = (myData.value >> 5) & 3;
+    if(playerShoot >= 1 && playerShoot <= lasergame::kPlayers && playerShoot == event.from.bytes[5] && player != playerShoot)
       avoirTuerQqn(playerShoot, tueurAllie, cibleTueur);
   }
 
   else if (myData.idMessage == 40) { // changement du nombre de vie max
+    if (r_nbRespawns == myData.value) return;
     r_nbRespawns = myData.value;
-    vie = r_nbRespawns;
+    respawnsRestants = r_nbRespawns;
     EEPROM.write(193, r_nbRespawns);
     EEPROM.commit();
   }
 
   else if (myData.idMessage == 41) { // changement du nombre de morts
+    if (r_nbMortsDefinitives == myData.value) return;
     r_nbMortsDefinitives = myData.value;
     EEPROM.write(194, r_nbMortsDefinitives);
     EEPROM.commit();
   }
 
   else if (myData.idMessage == 42) { // changement du temps de respawn
-    r_timeRespawn = (long)(myData.value) * 1000;
+    if (r_timeRespawn == myData.value * 1000) return;
+    r_timeRespawn = myData.value * 1000;
     EEPROM.write(195, uint8_t((float)(r_timeRespawn/1000.0)));
     EEPROM.commit();
   }
 
   else if (myData.idMessage == 43) { // changement du temps de jeu
+    if (r_timeGameDuration == myData.value * 60000) return;
     r_timeGameDuration = 60000*myData.value;
     EEPROM.write(196, uint8_t((float)(r_timeGameDuration/60000.0)));
     EEPROM.commit();
   }
 
   else if (myData.idMessage == 44) { // changement de si le gilet s'allume ou non
+    if (light_on == bool(myData.value)) return;
     if(myData.value == 1) {
       light_on = true;
       EEPROM.write(197, 1);
@@ -503,7 +268,7 @@ void OnDataRecv(uint8_t * mac, uint8_t *incomingData, uint8_t len) {
       EEPROM.write(197, 0);
   }
     sendParametersCibles();
-    
+
     EEPROM.commit();
   }
 
@@ -514,16 +279,12 @@ void OnDataRecv(uint8_t * mac, uint8_t *incomingData, uint8_t len) {
       respawnsRestants = 0;
       nb_fois_pistolet_eteint = r_nbMortsDefinitives;
 
-      // On dit au cibles de mourir
-      myData.idMessage = 11;
-      myData.value = 0; // VALEUR ARBITRAIRE
-      esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-      esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-    
+      sendParametersCibles();
+
       // On indique au tueur qu on a été tué
       myData.idMessage = 35;
       myData.value = player + 16*uint8_t(0) +32 *1;
-      esp_now_send(addressReceived, (uint8_t *) &myData, sizeof(myData));
+      sendGamePacket(addressReceived, (uint8_t *) &myData, sizeof(myData));
 
        EEPROM.write(198,vie);
        EEPROM.write(199,respawnsRestants);
@@ -535,12 +296,11 @@ void OnDataRecv(uint8_t * mac, uint8_t *incomingData, uint8_t len) {
   }
 }
 
-
 void startGame() {
   inAdminMenu = false;
   inCodeMenu = false;
   enteringCodeMenu = false;
-  
+
     nb_fois_pistolet_eteint = 0;
     EEPROM.write(200, nb_fois_pistolet_eteint);
     respawnsRestants = r_nbRespawns;
@@ -556,138 +316,70 @@ void startGame() {
     EEPROM.write(194, r_nbMortsDefinitives);
     EEPROM.write(193, r_nbRespawns);
     EEPROM.commit();
-    
+
     started = true;
+    vivant = true;
+    timeGameStarted = millis();
+    isReloading = isImmune = false;
+    munitions = munitionsMax[weapon];
     EEPROM.write(100, 1);
     EEPROM.commit();
     myDFPlayer.play(musique[18-1]);
     needRefreshAll = true;
 
-    // On dit aux cibles que la partie a démarée
-    myData.idMessage = 31;
-    myData.value = 1;
-    envoyerDataCibles();
+    sendParametersCibles();
 }
 
 void recupererParametres() {
-  
+
   // ADMIN rights
-   admin = ((EEPROM.read(189) == 1) and started);
+   admin = (EEPROM.read(189) == 1);
 
    // Cheats
    invincible = ((EEPROM.read(190) == 1) and admin);
    munitions_illim = ((EEPROM.read(191) == 1) and admin);
    if(munitions_illim) munitions = munitionsMax[weapon];
    rapidFire = ((EEPROM.read(192) == 1) and admin);
-   
+
   // Regles
-  light_on = (EEPROM.read(197) == 1);
-  r_timeGameDuration = 60000*EEPROM.read(196);
-  r_timeRespawn = 1000*EEPROM.read(195);
-  r_nbMortsDefinitives = EEPROM.read(194);
-  r_nbRespawns = EEPROM.read(193);
+  light_on = (EEPROM.read(197) != 0);
+  bool erased = true;
+  for (int i = 193; i <= 197; ++i) erased = erased && EEPROM.read(i) == 255;
+  r_timeGameDuration = erased ? 1200000 : 60000UL * EEPROM.read(196);
+  r_timeRespawn = erased ? 8000 : 1000UL * EEPROM.read(195);
+  r_nbMortsDefinitives = erased ? 255 : EEPROM.read(194);
+  r_nbRespawns = erased ? 3 : EEPROM.read(193);
 
   if(connectedCibleAvant or connectedCibleArriere)
     sendParametersCibles();
 }
 
-
-
 // Callback when data is sent
-void OnDataSent(uint8_t *mac_addr, uint8_t sendStatus) {
-  Serial.println("-> Wifi message sent");
-  Serial.print("- id = ");
-  Serial.println(myData.idMessage);
-  Serial.print("- value = ");
-  Serial.println(myData.value, HEX);
-}
-
-
-void calculScore() {
-  score = 0;
-  kills = 0;
-  deaths = 0;
-
-  for(int i=0; i<8; i++) {
-    if(i != player-1) {
-      if(s_equipe[i] == 0) {}
-      else if(s_equipe[i] == s_equipe[player-1]) {
-        if(r_friendlyFire) {
-          score += r_friendlyShootScore * (s_nbTirsAvant[i] + s_nbTirsAvantSecondaire[i] + s_nbTirsArriere[i] + s_nbTirsArriereSecondaire[i]);
-          score += r_friendlyBeingShotScore * (s_nbTouchesAvant[i] + s_nbTouchesAvantSecondaire[i] + s_nbTouchesArriere[i] + s_nbTouchesArriereSecondaire[i]);
-          deaths += (s_nbTouchesAvant[i] + s_nbTouchesAvantSecondaire[i] + s_nbTouchesArriere[i] + s_nbTouchesArriereSecondaire[i]);
-        }
-      }
-      else {
-        score += r_ennemyShootScore * (s_nbTirsAvant[i] + s_nbTirsAvantSecondaire[i] + s_nbTirsArriere[i] + s_nbTirsArriereSecondaire[i]);
-        kills += (s_nbTirsAvant[i] + s_nbTirsAvantSecondaire[i] + s_nbTirsArriere[i] + s_nbTirsArriereSecondaire[i]);
-        score += r_ennemyBeingShotScore * (s_nbTouchesAvant[i] + s_nbTouchesAvantSecondaire[i] + s_nbTouchesArriere[i] + s_nbTouchesArriereSecondaire[i]);
-        deaths += (s_nbTouchesAvant[i] + s_nbTouchesAvantSecondaire[i] + s_nbTouchesArriere[i] + s_nbTouchesArriereSecondaire[i]);
-      }
-    }
-  }
-}
-
 
 void avoirTuerQqn(uint8_t playerShoot, uint8_t tueurAllie, uint8_t cibleTueur) {
-  uint8_t roleShoot = 1;
-  
+
   if(tueurAllie == 1) {
     if(r_friendlyFire) {
-      //score += r_friendlyShootScore; // CHANGEMENT
+
       myDFPlayer.play(musique[11-1]);
     }
     else
       return;
   }
   else {
-    //score += r_ennemyShootScore; // CHANGEMENT
+
     myDFPlayer.play(musique[10-1]);
   }
   needRefreshScore = true;
 
-  // CHANGEMENT
-  /*
-  if(cibleTueur == 1) { // Avant
-    if(roleShoot == 1) // Principal
-       s_nbTirsAvant[playerShoot-1] = s_nbTirsAvant[playerShoot-1] + 1;
-    else
-       s_nbTirsAvantSecondaire[playerShoot-1] = s_nbTirsAvantSecondaire[playerShoot-1] + 1;
-  }
-  else{
-    if(roleShoot == 1) // Principal
-      s_nbTirsArriere[playerShoot-1] = s_nbTirsArriere[playerShoot-1] + 1;
-    else
-      s_nbTirsArriereSecondaire[playerShoot-1] = s_nbTirsArriereSecondaire[playerShoot-1] + 1;
-  }
-  */
 }
-
-
-void recupererScore() {
-  for(int i=0; i<8; i++) {
-    s_nbTirsAvant[i] = EEPROM.read(101 + 9*i);
-    s_nbTirsAvantSecondaire[i] = EEPROM.read(102 + 9*i);
-    s_nbTirsArriere[i] = EEPROM.read(103 + 9*i);
-    s_nbTirsArriereSecondaire[i] = EEPROM.read(104 + 9*i);
-    s_nbTouchesAvant[i] = EEPROM.read(105 + 9*i);
-    s_nbTouchesAvantSecondaire[i] = EEPROM.read(106 + 9*i);
-    s_nbTouchesArriere[i] = EEPROM.read(107 + 9*i);
-    s_nbTouchesArriereSecondaire[i] = EEPROM.read(108 + 9*i);
-    s_equipe[i] = EEPROM.read(109 + 9*i);
-  }
-}
-
-
-
 
 void init_lcd() {
-  lcd.init();                    
+  lcd.init();
   lcd.backlight();
   lcd.setCursor(0, 0);
   lcd.print("Laser Game");
 }
-
 
 void init_df_player() {
   mySoftwareSerial.begin(9600);
@@ -697,74 +389,45 @@ void init_df_player() {
   //myDFPlayer.outputDevice(DFPLAYER_DEVICE_SD); // indique d'utiliser le player de carte SD interne
 }
 
-
 void init_wifi() {
-  // Set device as a Wi-Fi Station
-  WiFi.mode(WIFI_STA);
-
-  // Charge l'adresse MAC
-  for(int i=0; i<6; i++)
-    addressSelf[i] = EEPROM.read(i);
-  wifi_set_macaddr(STATION_IF, &addressSelf[0]);
-
-  // Init ESP-NOW
-  if (esp_now_init() != 0) {
-    lcd.clear(); // on efface tout
-    lcd.print(" PROBLEME WIFI ");
-    //return;
-  }
-  else {
-    // Once ESPNow is successfully Init, we will register for recv CB to
-    // get recv packer info
-    esp_now_set_self_role(ESP_NOW_ROLE_COMBO);
-    esp_now_register_recv_cb(OnDataRecv);
+  for (int i = 0; i < 6; ++i) addressSelf[i] = EEPROM.read(i);
+  if (!radio.begin(lasergame::Mac(addressSelf), OnDataRecv)) {
+    lcd.clear();
+    lcd.print("WiFi/ID error");
   }
 }
-
-void checkRestoreConnectionAvant() { 
-  // On ajoute le pistolet comme destinataire et on lui envoie une confirmation de connexion
-  myData.idMessage = 7; // ID pour dire qu'on demande a se connecter
-  myData.value = 0; // on envoie la couleur de la cible
-  esp_now_add_peer(addressCibleAvant, ESP_NOW_ROLE_COMBO, 1, NULL, 0);
-  esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-}
-
-void checkRestoreConnectionArriere() { 
-  // On ajoute le pistolet comme destinataire et on lui envoie une confirmation de connexion
-  myData.idMessage = 7; // ID pour dire qu'on demande a se connecter
-  myData.value = 0; // on envoie la couleur de la cible
-  esp_now_add_peer(addressCibleArriere, ESP_NOW_ROLE_COMBO, 1, NULL, 0);
-  esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-}
-
-
-void checkRestoreConnection() { 
-  checkRestoreConnectionAvant();
-  checkRestoreConnectionArriere();
-}
-
 
 void init_data() {
   player = EEPROM.read(30);
-  equipeChosen = true;// (EEPROM.read(100) == 1);
+  if (player < 1 || player > lasergame::kPlayers ||
+      lasergame::Mac(addressSelf) != lasergame::gunMac(player)) {
+    radio.ready = false;
+    player = 1; // Safe indexing; provisioning is required before radio use.
+    lcd.clear();
+    lcd.print("Provision gun");
+  }
   hue = EEPROM.read(99);
-
-  for(int i=0; i<6; i++) {
-    addressCibleAvant[i] = EEPROM.read(6+i);
-    addressCibleArriere[i] = EEPROM.read(12+i);
-    Serial.print(addressCibleAvant[i]);
-    Serial.print(":");
+  if (hue % 32) hue = 0;
+  equipeChosen = true;
+  started = EEPROM.read(100) == 1;
+  for (int i = 0; i < 6; ++i) {
+    addressCibleAvant[i] = EEPROM.read(6 + i);
+    addressCibleArriere[i] = EEPROM.read(12 + i);
   }
-  Serial.println("");
-
-  // Musique
-  for(int i=0; i<28; i++) {
-    musique[i] = EEPROM.read(201+i);
-    Serial.print("musique " + String(i) + " ");
-    Serial.println(musique[i]);
+  connection.restore(0, lasergame::Mac(addressCibleAvant));
+  connection.restore(1, lasergame::Mac(addressCibleArriere));
+  savedTargets[0] = connection.peers[0].mac;
+  savedTargets[1] = connection.peers[1].mac;
+  uint8_t controlAddress[6];
+  for (int i = 0; i < 6; ++i) controlAddress[i] = EEPROM.read(24 + i);
+  controller = lasergame::Mac(controlAddress);
+  if (!lasergame::isGun(controller)) controller = lasergame::gunMac(1);
+  for (int i = 0; i < 28; ++i) {
+    const uint8_t track = EEPROM.read(201 + i);
+    musique[i] = track >= 1 && track <= 28 ? track : i + 1;
   }
+  recupererParametres();
 }
-
 
 void define_pins() {
   pinMode(laser, OUTPUT);
@@ -774,113 +437,109 @@ void define_pins() {
   pinMode(led, OUTPUT);
 }
 
-
 void init_player() {
-  respawnsRestants = r_nbRespawns;
-  vie = r_viesMax;
-}
-
-
-void connect_to_other_guns() {
-  uint8_t adressGuns[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
-  for(int p=1; p<=9; p++) {
-    if(p != player) {
-      adressGuns[5] = p;
-      esp_now_add_peer(adressGuns, ESP_NOW_ROLE_COMBO, 1, NULL, 0);
-    }
+  respawnsRestants = started ? EEPROM.read(199) : r_nbRespawns;
+  vie = started ? min(int(EEPROM.read(198)), int(r_viesMax)) : r_viesMax;
+  nb_fois_pistolet_eteint = started ? EEPROM.read(200) : 0;
+  // A power cycle after exhausted respawns consumes an allowed base return.
+  if (started && vie == 0 && respawnsRestants == 0 && nb_fois_pistolet_eteint < r_nbMortsDefinitives) {
+    ++nb_fois_pistolet_eteint;
+    respawnsRestants = r_nbRespawns;
+    vie = r_viesMax;
+    EEPROM.write(198, vie);
+    EEPROM.write(199, respawnsRestants);
+    EEPROM.write(200, nb_fois_pistolet_eteint);
+    EEPROM.commit();
   }
+  munitions = started && !munitions_illim ? 0 : munitionsMax[weapon];
+  vivant = vie > 0;
+  timeDeath = timeGameStarted = millis();
 }
 
-
-void envoyerDataCibles() {
-  for(int j=0; j<redondanceEnvoi; j++) {
-      esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-      esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-      
-      verifierConnexion();
-    }
-}
 void setup() {
   EEPROM.begin(EEPROM_SIZE);
   Serial.begin(115200);
   define_pins();
   irsend.begin();
   init_lcd();
+  // Hold blue + black during boot for password-protected Wi-Fi maintenance.
+  maintenanceMode = checkButtonPressed(0) && checkButtonPressed(3);
+  if (maintenanceMode) {
+    const uint32_t heldAt = millis();
+    while (!lasergame::elapsed(millis(), heldAt, 200)) {
+      if (!checkButtonPressed(0) || !checkButtonPressed(3)) { maintenanceMode = false; break; }
+      delay(1);
+    }
+  }
+  if (maintenanceMode) {
+    digitalWrite(laser, LOW);
+    if (!maintenance.begin("gun")) {
+      lcd.clear();
+      lcd.print("Set OTA password");
+    } else {
+      lcd.clear();
+      lcd.print("WiFi maintenance");
+    }
+    return;
+  }
   init_wifi();
   init_df_player();
   init_data();
   init_player();
-  checkRestoreConnection();
-  connect_to_other_guns();
-}
-
-
-void sendSingleTimeParametersCibles() {
-  if(not(entrainEnvoyer) or not(nbEnvoisRestants > 0)) return;
-
-  nbEnvoisRestants--;
-  if(nbEnvoisRestants == 0) entrainEnvoyer = false;
-  myData.idMessage = 45;
-  if(light_on)
-    myData.value = 1;
-  else
-    myData.value = 0;
-  envoyerDataCibles();
 }
 
 void sendParametersCibles() {
-  entrainEnvoyer = true;
-  nbEnvoisRestants = redondanceEnvoi;
+  connection.state = lasergame::targetState(hue, equipeChosen, vivant, started, light_on);
+  for (auto& peer : connection.peers) peer.lastPing = millis() - lasergame::kHeartbeatMs;
 }
 
 void sendParameters()
 {
   sendParametersCibles();
-          
+
   uint8_t adressGuns[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
   for(int j=0; j<redondanceEnvoi; j++) {
     for(int p=1; p<=9; p++) {
       if(p != player) {
         adressGuns[5] = p;
-  
+
         // NB respawns
         myData.idMessage = 40;
         myData.value = r_nbRespawns;
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
-  
+
         // NB morts definitives
         myData.idMessage = 41;
         myData.value = r_nbMortsDefinitives;
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
-  
+
         // Temps de respawn
         myData.idMessage = 42;
         myData.value = (float)(r_timeRespawn / 1000.0);
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
-  
+
         // Temps de jeu
         myData.idMessage = 43;
         myData.value = r_timeGameDuration / 60000;
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
-  
+
         // gilets allumés
         myData.idMessage = 44;
         if(light_on)
           myData.value = 1;
         else
           myData.value = 0;
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
       }
       verifierConnexion();
     }
   }
 }
-
 
 void chooseRules() {
   //if(player != 1) return;
@@ -890,18 +549,15 @@ void chooseRules() {
   r_nbMortsDefinitives = 1   * chooseValue("Nb. morts defs  ", r_nbMortsDefinitives, 1, "");
   r_timeGameDuration = 60000 * chooseValue("Temps de jeu    ", r_timeGameDuration/60000, 1, "min");
   light_on           =        chooseBinary("Gilets allumes ?", light_on);
-  
+
   sendParameters();
 }
-
-
-
 
 long chooseValue(String titre, int baseValue, long multiplier, String unite) {
   lcd.clear();
   lcd.setCursor(0,0);
   lcd.print(titre);
-  
+
   int k = baseValue;
   int inc = 1;
   bool changed = true;
@@ -953,12 +609,11 @@ long chooseValue(String titre, int baseValue, long multiplier, String unite) {
   return k * multiplier;
 }
 
-
 bool chooseBinary(String titre, bool baseValue) {
   lcd.clear();
   lcd.setCursor(0,0);
   lcd.print(titre);
-  
+
   int k = baseValue;
   bool changed = true;
 
@@ -977,21 +632,19 @@ bool chooseBinary(String titre, bool baseValue) {
       if(k)
         lcd.print("Oui");
       else
-        lcd.print("Non");   
+        lcd.print("Non");
     }
     changed = false;
     verifierConnexion();
     delay(20);
   }
-  
+
   return k;
 }
 
-
-
 bool checkButtonPressed(int i) {
-  /* Renvoie si le bouton i est enfoncé ou non */
-  
+  if (i < 0 || i >= 4) return false;
+
   bool state = false;
 
   if(i == 0)
@@ -1005,15 +658,13 @@ bool checkButtonPressed(int i) {
   return state;
 }
 
-
 bool checkButtonPress(int i) {
-  /* Renvoie si le bouton i vient d'être enfoncé ou non */
+  if (i < 0 || i >= 4) return false;
 
   bool prevState = buttonStates[i];
   bool state = checkButtonPressed(i);
   return (not(prevState) && state);
 }
-
 
 void startReload() {
   if(isReloading)
@@ -1024,7 +675,6 @@ void startReload() {
   myDFPlayer.play(musique[soundReload[weapon]-1]);
 }
 
-
 void finishReload() {
   if(not(isReloading))
     return;
@@ -1034,21 +684,12 @@ void finishReload() {
   needRefreshMunitions = true;
 }
 
-
-void changeWeapon() {
-  isReloading = false;
-  weapon = (weapon+1)%1; // weapon = (weapon+1)%3; // CHANGEMENT
-  munitions = 0;
-  if(munitions_illim)
-  munitions = munitionsMax[weapon];
-  else
-    startReload();
-  needRefreshMunitions = true;
-  needRefreshWeapon = true;
-}
-
-
 void shoot() {
+  if (!hasBeenConnectedCible && !started) {
+    irsend.sendNEC(lasergame::encodeShot(player, 0, role, hue / 32));
+    timeLastShot = millis();
+    return; // Pairing does not consume ammunition or require a reload.
+  }
   isReloading = false;
   timeLastShot = millis();
 
@@ -1056,18 +697,9 @@ void shoot() {
     if(weapon != 2) {
       if(!(munitions_illim)) munitions -= 1;
       myDFPlayer.play(musique[soundShoot[weapon]-1]);
-      irsend.sendNEC(0x0000866 + pow(16,6)*player + (1+weapon)*pow(16,5)*(connectedCibleAvant and connectedCibleArriere) + role*pow(16,4) + uint8_t(hue/32.0)*pow(16,3));
+      irsend.sendNEC(lasergame::encodeShot(player, started && connection.ready() ? 1 + weapon : 0, role, hue / 32));
       needRefreshMunitions = true;
 
-      //if(weapon == 1) { // CHANGEMENT
-      if(weapon == 0) {
-        long timeStartShotgun = millis();
-        while(millis() - timeStartShotgun <= 100) {
-          irsend.sendNEC(0x0000866 + pow(16,6)*player + (1+weapon)*pow(16,5)*(connectedCibleAvant and connectedCibleArriere) + role*pow(16,4) + uint8_t(hue/32.0)*pow(16,3));
-          verifierConnexion();
-          delay(20);
-        }
-      }
     }
     else if(not(isShootingLoop)) {
       isShootingLoop = true;
@@ -1080,47 +712,34 @@ void shoot() {
 }
 
 void estTouche(uint8_t playerShoot, uint8_t weaponShoot, uint8_t roleShoot, uint8_t typeCibleShoot, uint8_t equipeShoot) {
+  if(playerShoot < 1 || playerShoot > lasergame::kPlayers || weaponShoot < 1 || weaponShoot > 3 || roleShoot < 1 || roleShoot > 2 || typeCibleShoot < 1 || typeCibleShoot > 2 || equipeShoot > 7) return;
   if(not(vivant))
     return;
 
   if(not(started))
     return;
-  
+
   if(player != playerShoot) { // Si on ne s'est pas tiré dessus
     // On enregistre l'equipe du joueur
-    //s_equipe[playerShoot] = equipeShoot; // CHANGEMENT
 
     // Si on a été touché par un allié mais que on a pas friendlyFire d'activé, le tir n'est pas comptabilisé
-    // CHANGEMENT
-    /*
-    if(not(r_friendlyFire) and (equipeShoot==uint8_t(hue/32.0)))
-      return;
-      */
+
+    if (!r_friendlyFire && equipeShoot == hue / 32) return;
 
     // On gere l'immunité (pour ne pas perdre toutes ses vies d un coup)
     if(isImmune) {
       if(millis() - timeStartedBeingImmune > TIME_IMMUNE)
         isImmune = false;
-    } 
+    }
     if(isImmune)
       return;
 
     // pour regen plus tard
     timeLastBeingSemiShot = millis();
-    
+
     int viePrevInt = int(vie);
 
-    // CHANGEMENT 
-    vie -= 1;
-    /*
-    if(weaponShoot == 1)
       vie -= 1;
-    else if(weaponShoot == 2)
-      vie -= 3;
-    else if(weaponShoot == 3) {
-      Serial.println("LASER");
-      vie -= 0.05;
-    }*/
 
     if((vie > 0) and (vie < viePrevInt)) // On perd au moins une vie mais on est pas mort
       perdreUneVie(playerShoot, typeCibleShoot, (equipeShoot == uint8_t(hue/32.0)));
@@ -1131,7 +750,6 @@ void estTouche(uint8_t playerShoot, uint8_t weaponShoot, uint8_t roleShoot, uint
     Serial.println("Tir sur soi meme");
 }
 
-
 void perdreUneVie(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie) {
   // Pour l'affichage
   tue = false;
@@ -1141,7 +759,7 @@ void perdreUneVie(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie
   timeStartedAffichageTue = millis();
   dureeAffichageTue = 2000;
   afficherTue = true;
-      
+
   // On rend le joueur immunisé pour ne pas qu'il reperde une autre vie instantanément
   isImmune = true;
   timeStartedBeingImmune = millis();
@@ -1153,7 +771,6 @@ void perdreUneVie(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie
   // Musique
   myDFPlayer.play(musique[12-1]);
 }
-
 
 void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint8_t roleShoot) {
   // Pour l'affichage
@@ -1172,7 +789,7 @@ void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint
     score += r_ennemyBeingShotScore;
   needRefreshScore = true;
   needRefreshAll = true;
-  
+
   if(typeCibleShoot == 1) { // Avant
     if(roleShoot == 1) // Principal
        s_nbTouchesAvant[playerShoot-1] = s_nbTouchesAvant[playerShoot-1] + 1;
@@ -1206,130 +823,57 @@ void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint
     EEPROM.commit();
   }
 
-  // On dit au cibles de mourir
-  myData.idMessage = 11;
-  myData.value = 0; // VALEUR ARBITRAIRE
-  esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-  esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
+  sendParametersCibles();
 
   // On indique au tueur qu on a été tué
   uint8_t addressTueur[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
   addressTueur[5] = tueur;
   myData.idMessage = 35;
   myData.value = player + 16*uint8_t(shooterAllie) +32 *cibleTueur;
-  esp_now_send(addressTueur, (uint8_t *) &myData, sizeof(myData));
+  sendGamePacket(addressTueur, (uint8_t *) &myData, sizeof(myData));
 }
-
 
 void revivre() {
   if(respawnsRestants > 0) {
     myDFPlayer.play(musique[14-1]);
-    long timeStartSong = millis();
+    uint32_t timeStartSong = millis();
     while(millis() - timeStartSong <= 500) {
       verifierConnexion();
       delay(20);
     }
-  
-    myData.idMessage = 12;
-    myData.value = 0; // VALEUR ARBITRAIRE
-    esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-    esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
+
+
     vivant = true;
+    isImmune = true;
+    timeStartedBeingImmune = millis();
+    sendParametersCibles();
     respawnsRestants -= 1;
     vie = r_viesMax;
     munitions = munitionsMax[weapon];
     needRefreshAll = true;
     tue = false;
-    
+
     EEPROM.write(199,respawnsRestants);
     EEPROM.write(198,vie);
     EEPROM.commit();
   }
 }
 
-
 void gererAttenteDeConnexion() {
-  if(waitingConnectionAnswer) {
-    int valueChoice = 0;
-      long timeStartedChoice = millis();
-
-      // CHANGEMENT
-      valueChoice = 1;
-
-      while((millis() - timeStartedChoice <= 5000) and (valueChoice == 0)) {     
-        if (millis() - timeLedLastUpdate >= ledBlinkWainting) {
-          ledState = not(ledState);
-          timeLedLastUpdate = millis();
-          digitalWrite(led, ledState);
-        }
-        
-        if(checkButtonPress(0)) {
-          Serial.println("ACCEPTER");
-          valueChoice = 1; // Accepter
-        }
-        else if(checkButtonPress(3)) {
-          Serial.println("REFUS");
-          valueChoice = 2; // Refuser
-        }
-
-        delay(10);
-      }
-
-
-    if(valueChoice == 0) {
-      valueChoice = 2;
-      Serial.println("REFUS PAR DEFAUT");
+  if (connection.ready()) ledState = true;
+  else if (connectedCibleAvant || connectedCibleArriere) {
+    if (lasergame::elapsed(millis(), timeLedLastUpdate, ledBlinkOneConnected)) {
+      ledState = !ledState;
+      timeLedLastUpdate = millis();
     }
-
-    if (valueChoice == 1) {
-      connectedCibleAvant = true;
-      hasBeenConnectedCible = true;
-      lastConnectionConfirmationAvant = millis();
-      lastConnectionCheckAvant = millis();
-      lastConnectionConfirmationArriere = millis();
-      lastConnectionCheckArriere = millis();
-
-      for(int i=0; i<6; i++) {
-          addressCibleAvant[i] = addressReceived[i];
-          EEPROM.write(6+i, addressCibleAvant[i]);
-      }
-      EEPROM.commit();
-    }
-
-    waitingConnectionAnswer = false;
-    esp_now_add_peer(addressReceived, ESP_NOW_ROLE_COMBO, 1, NULL, 0);
-    myData.idMessage = 2; // ID pour dire qu'on demande a se connecter
-    myData.value = valueChoice; // Accepter ou refuser
-    esp_now_send(addressReceived, (uint8_t *) &myData, sizeof(myData));
-
-    needRefreshAll = true;
-  }
-  else {
-    if((connectedCibleAvant) and (connectedCibleArriere))
-      ledState = true;
-    else if(connectedCibleAvant) {
-      if (millis() - timeLedLastUpdate >= ledBlinkOneConnected) {
-        ledState = not(ledState);
-        timeLedLastUpdate = millis();
-        digitalWrite(led, ledState);
-      }
-    }
-    else
-      ledState = false;
-
-    digitalWrite(led, ledState);
-  }
+  } else ledState = false;
+  digitalWrite(led, ledState);
 }
 
-
-
 void affichage() {
-  if(waitingConnectionAnswer)
-    return;
-  
+
   if(needRefreshAll)
     lcd.clear();
-
 
   if(enteringCodeMenu) {
     if(needRefreshAll) {
@@ -1427,48 +971,28 @@ void affichage() {
       }
       return;
     }
-  
+
     // Score
     if(needRefreshAll or needRefreshScore) {
-      /*
+
       needRefreshScore = false;
       lcd.setCursor(0, 0);
-      String sScore = "S:";
-      for(int i=0; i<5-String(score).length(); i++)
-        sScore += " ";
-      lcd.print(sScore + String(score));*/
-      
-      needRefreshScore = false;
-      lcd.setCursor(0, 0);
-      if(invincible) 
+      if(invincible)
         lcd.print("INVINC");
       else
         lcd.print("Vie:" + String(respawnsRestants + vivant));
     }
-  
+
     if(afficherTue) {
       if(tue) {
-        // CHANGEMENT
-        lcd.setCursor(0,1);
+              lcd.setCursor(0,1);
         Serial.print("cibleTueur = ");
         Serial.println(cibleTueur);
         if(cibleTueur == 1)
           lcd.print("Tue cible avant ");
         else
           lcd.print("Tue cible arr.  ");
-        /*
-        lcd.setCursor(0,1);
-        if(not(tueurAllie)) {
-          lcd.print(" Tue par P" + String(tueur) + "   ");
-          lcd.setCursor(14,1);
-          if(cibleTueur == 1)
-            lcd.print("Av");
-          else
-            lcd.print("Ar");
-        }
-        else
-          lcd.print("Tue par allie P" + String(tueur));
-         */
+
       }
       else {
         lcd.setCursor(0,1);
@@ -1485,7 +1009,7 @@ void affichage() {
       }
     }
     else {
-  
+
       // Arme
       if(needRefreshAll or needRefreshWeapon) {
         needRefreshWeapon = false;
@@ -1507,51 +1031,33 @@ void affichage() {
             lcd.print("Laser  ");
         }
       }
-        
-    
+
       // Munitions
       if(needRefreshAll or needRefreshMunitions) {
         needRefreshMunitions = false;
         lcd.setCursor(8,1);
-        
+
         if(munitions_illim)
           lcd.print("Illim");
         else {
           String sMun = "";
-          for(int i=0; i<2-String(munitions).length(); i++)
+          for(int i=String(munitions).length(); i<2; i++)
             sMun += "0";
           sMun += String(munitions) + "/";
-          for(int i=0; i<2-String(munitionsMax[weapon]).length(); i++)
+          for(int i=String(munitionsMax[weapon]).length(); i<2; i++)
             sMun += "0";
           lcd.print(sMun + String(munitionsMax[weapon]));
         }
       }
-    
+
       // Numero du joeur
       if(needRefreshAll) {
         lcd.setCursor(14,1);
         lcd.print("P" + String(player));
       }
     }
-  
+
     // Avancement de la partie
-   /*
-   if(started) {
-      int pourcent = int(100.0 * (timeGameStarted+r_timeGameDuration - millis())  / float(r_timeGameDuration));
-      if((pourcent != lastPourcent) or needRefreshAll) {
-        lcd.setCursor(13,0);
-        String sPourcent = "";
-        for(int i=0; i<2-String(pourcent).length(); i++)
-          sPourcent += "0";
-        lcd.print(sPourcent + String(pourcent) + "%");
-        lastPourcent = pourcent;
-      }
-      
-    }
-    else if(needRefreshAll) {
-      lcd.setCursor(13,0);
-      lcd.print(" NS");
-    }*/
 
     lcd.setCursor(7,0);
     lcd.print("Respawn:" + String(nb_fois_pistolet_eteint));
@@ -1560,57 +1066,56 @@ void affichage() {
   needRefreshAll = false;
 }
 
-
-
 void verifierConnexion() {
-  if(connectedCibleAvant) {
-    if(millis() - lastConnectionConfirmationAvant >= TIME_WAIT_MAX_CHECK_CONNECTION) {
-      connectedCibleAvant = false;
-      needRefreshAll = true;
+  if (servicingNetwork || maintenanceMode) return;
+  servicingNetwork = true;
+  // Preserve menu/broadcast payloads while handling incoming game events.
+  const Packet previous = myData;
+  const uint32_t now = millis();
+  lasergame::Received event;
+  uint8_t processed = 0;
+  while (processed++ < 16 && radio.pop(event)) {
+    const bool wasPairing = connection.pairing;
+    connection.receive(event.from, event.packet, now);
+    if (!wasPairing && connection.pairing) {
+      hue = connection.pairHue;
+      equipeChosen = true;
+      EEPROM.write(99, hue);
+      EEPROM.commit();
     }
-    else if ((millis() - lastConnectionConfirmationAvant >= TIME_WAIT_CHECK_CONNECTION) and (millis() - lastConnectionCheckAvant >= TIME_WAIT_BEFORE_SENDING_AGAIN)) {
-      myData.idMessage = 5;
-      myData.value = uint32_t(float(millis() / 1000.0));
-      lastCheckValueAvant = myData.value;
-      lastConnectionCheckAvant = millis();
-      esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-    }
+    radio.flush(connection.out);
+    handleGameMessage(event);
   }
-
-  if(connectedCibleArriere) {
-    if(millis() - lastConnectionConfirmationArriere >= TIME_WAIT_MAX_CHECK_CONNECTION) {
-      connectedCibleArriere = false;
-      needRefreshAll = true;
+  connection.state = lasergame::targetState(hue, equipeChosen, vivant, started, light_on);
+  connection.tick(now);
+  radio.flush(connection.out);
+  bool changed = false;
+  for (int slot = 0; slot < 2; ++slot) {
+    auto& peer = connection.peers[slot];
+    if (peer.paired && peer.mac != savedTargets[slot]) {
+      savedTargets[slot] = peer.mac;
+      for (int i = 0; i < 6; ++i) EEPROM.write(6 + slot * 6 + i, peer.mac.bytes[i]);
+      changed = true;
     }
-    else if ((millis() - lastConnectionConfirmationArriere >= TIME_WAIT_CHECK_CONNECTION) and (millis() - lastConnectionCheckArriere >= TIME_WAIT_BEFORE_SENDING_AGAIN)) {
-      myData.idMessage = 5;
-      myData.value = uint32_t(float(millis() / 1000.0));
-      lastCheckValueArriere = myData.value;
-      lastConnectionCheckArriere = millis();
-      esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
-    }
+    memcpy(slot == 0 ? addressCibleAvant : addressCibleArriere, peer.mac.bytes, 6);
   }
-
-
-  // Reconnexion si on a qu'une seule des 2 cibles connectées
-  if(hasBeenConnectedCible) {
-    if(connectedCibleArriere and not(connectedCibleAvant)) {
-      if (millis() - lastConnectionCheckAvant >= TIME_WAIT_CHECK_CONNECTION) {
-        checkRestoreConnectionAvant();
-        lastConnectionCheckAvant = millis();
-      }
-    }
-
-    if(connectedCibleAvant and not(connectedCibleArriere)) {
-      if (millis() - lastConnectionCheckArriere >= TIME_WAIT_CHECK_CONNECTION) {
-        checkRestoreConnectionArriere();
-        lastConnectionCheckArriere = millis();
-      }
-    }
+  if (changed) EEPROM.commit();
+  if (connectedCibleAvant != connection.peers[0].online ||
+      connectedCibleArriere != connection.peers[1].online) needRefreshAll = true;
+  connectedCibleAvant = connection.peers[0].online;
+  connectedCibleArriere = connection.peers[1].online;
+  hasBeenConnectedCible = connection.peers[0].paired || connection.peers[1].paired;
+  if (lasergame::elapsed(now, lastTelemetry, 1000)) {
+    const uint32_t status = hue | (uint32_t(connectedCibleAvant) << 8) |
+      (uint32_t(connectedCibleArriere) << 9) | (uint32_t(started) << 10) |
+      (uint32_t(vivant) << 11) | (uint32_t(light_on) << 12) |
+      (uint32_t(uint8_t(munitions)) << 16) | (uint32_t(uint8_t(respawnsRestants)) << 24);
+    radio.send(lasergame::gatewayMac(), Packet(lasergame::Telemetry, status));
+    lastTelemetry = now;
   }
+  myData = previous;
+  servicingNetwork = false;
 }
-
-
 
 void choixEquipe() {
   digitalWrite(laser, LOW);
@@ -1650,12 +1155,9 @@ void choixEquipe() {
         s += " ";
 
       lcd.print(s+couleur+ "    ");
-      newColor = false; 
+      newColor = false;
 
-      myData.idMessage = 20;
-      myData.value = hue;
-      esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-      esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
+      sendParametersCibles();
     }
 
     if(checkButtonPress(0)) { // Bleu
@@ -1676,9 +1178,8 @@ void choixEquipe() {
       uint32_t timeStart = millis();
       uint8_t choix = 0;
 
-      // CHANGEMENT
-      choix = 1;
-      
+          choix = 1;
+
       while((choix == 0) and (millis() - timeStart <= 5000)) {
         verifierConnexion();
         if(checkButtonPress(0)) // Bleu
@@ -1692,10 +1193,7 @@ void choixEquipe() {
         confirme = true;
         equipeChosen = true;
 
-        myData.idMessage = 9; // ID pour dire qu'on demande a se connecter
-        myData.value = hue; // on envoie la couleur de la cible
-        esp_now_send(addressCibleAvant, (uint8_t *) &myData, sizeof(myData));
-        esp_now_send(addressCibleArriere, (uint8_t *) &myData, sizeof(myData));
+        sendParametersCibles();
 
         EEPROM.write(99, hue);
         EEPROM.commit();
@@ -1716,12 +1214,14 @@ void choixEquipe() {
   needRefreshAll = true;
 }
 
-
-
 void loop() {
+  if (maintenanceMode) { maintenance.handle(); delay(1); return; }
+  if (!radio.ready) { digitalWrite(laser, LOW); delay(10); return; }
+  verifierConnexion();
+  if (started && r_timeGameDuration > 0 && lasergame::elapsed(millis(), timeGameStarted, r_timeGameDuration)) stopperPartie();
   //Serial.println("hue = " + String(hue));
-  if(entrainEnvoyer) sendSingleTimeParametersCibles();
-  
+
+
   // ADMIN Mode
   if(inAdminMenu)
     menuAdmin();
@@ -1733,7 +1233,7 @@ void loop() {
     else
       menuCode();
   }
-  else if((analogRead(0) >= 100) and not(digitalRead(2)) and not(digitalRead(3))) {
+  else if((analogRead(0) >= 100) and not(digitalRead(2)) and not(digitalRead(buttons[2]))) {
     digitalWrite(laser, LOW);
     if(enteringCodeMenu) {
       if(millis() - timeStartedEnteringCodeMenu > timeToEnterCodeMenu*(1.0-0.7*admin)) {
@@ -1763,13 +1263,11 @@ void loop() {
   // Si on est pas en attente de connexion gère l'affichage de la LED
   verifierConnexion();
   gererAttenteDeConnexion();
-  
-
 
   if(connectedCibleAvant and connectedCibleArriere and not(equipeChosen))
     choixEquipe();
 
-  if(equipeChosen and not(started)) {
+  if(equipeChosen and not(started) && connection.ready()) {
     affichage();
 
     if(!checkButtonPressed(2)) { // Cette condition sert à rentrer plus facilement dans le menu admin
@@ -1787,7 +1285,7 @@ void loop() {
                 adressGuns[5] = p;
                 myData.idMessage = 30;
                 myData.value = 1;
-                esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+                sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
                 delay(5);
               }
             }
@@ -1809,13 +1307,13 @@ void loop() {
   }
 
   // ============= GERE les actions des 4 boutons ================ //
-  if((vivant) and not(enteringCodeMenu)) {
+  if((vivant) and not(enteringCodeMenu) && ((!hasBeenConnectedCible && !started) || (connection.ready() && started))) {
     if((checkButtonPress(1)) and (millis() - timeLastShot >= (1.0 - 0.7*rapidFire)*timeBetweenShots[weapon]))
-      shoot();    
+      shoot();
     else if(checkButtonPress(3))
       startReload();//changeWeapon();
     else if(checkButtonPress(0))
-      startReload();   
+      startReload();
 
     // Gère la fin du chargement
     if (isReloading) {
@@ -1829,12 +1327,11 @@ void loop() {
       myDFPlayer.pause();
     }
     if(isShootingLoop) {
-      irsend.sendNEC(0x0000866 + pow(16,6)*player + (1+weapon)*pow(16,5)*(connectedCibleAvant and connectedCibleArriere) + role*pow(16,4) + uint8_t(hue/32.0)*pow(16,3));
+      irsend.sendNEC(lasergame::encodeShot(player, started && connection.ready() ? 1 + weapon : 0, role, hue / 32));
       delay(15);
     }
   }
   // ============================================================ //
-    
 
   // Rafraichit l'ecran LCD si besoin, sinon ne fait rien
   if(afficherTue) {
@@ -1852,22 +1349,14 @@ void loop() {
       revivre();
 
     // Si cela fait plusieurs secondes que l'on a pas été touché, on reprend la vie EN COURS (par exemple si on a 2.4 / 5, on va regen jusqu'a 3/5)
-    /*
-    if((int(vie) != vie) and (millis() - timeLastBeingSemiShot >= r_timeStartSemiRegen)) {
-      int viePrev = int(vie);
-      vie += 0.01;
-      if(vie >= viePrev)
-        vie = int(vie);
-    }*/
+
   }
 
   delay(4);
 }
 
-
-
 void menuCode() {
-  
+
   // Rouge
   if((longueurCodeTape < 16) and checkButtonPress(2)) {
     codeTape[longueurCodeTape] = 2;
@@ -1891,10 +1380,7 @@ void menuCode() {
 
   // Validation
   if(checkButtonPress(1)) {
-    bool same = (longueurCodeTape == 11);
-    for(int i=0; i<longueurCodeTape; i++) {
-      if(code[i] != codeTape[i]) same = false;
-    }
+    const bool same = lasergame::matchesCode(code, sizeof(code), codeTape, longueurCodeTape);
 
     if(same) {
       inAdminMenu = true;
@@ -1912,9 +1398,13 @@ void menuCode() {
   }
 }
 
-
 void stopperPartie() {
   started = false;
+  vivant = true;
+  vie = r_viesMax;
+  isReloading = isShootingLoop = false;
+  digitalWrite(laser, LOW);
+  sendParametersCibles();
 
   // Reset cheats and rights
   admin = false;
@@ -1937,16 +1427,16 @@ void stopperPartie() {
   needRefreshAll = true;
 }
 
-void stopAll() { 
+void stopAll() {
   myData.idMessage = 30;
   myData.value = 2;
   uint8_t adressGuns[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
-  
+
   for(int j=0; j<redondanceEnvoi; j++) {
     for(int p=1; p<=9; p++) {
       if(p != player) {
-        adressGuns[5] = p; 
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        adressGuns[5] = p;
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
       }
       verifierConnexion();
@@ -1975,19 +1465,17 @@ void menuAdmin() {
   enteringCodeMenu = false;
 }
 
-
 void chooseCheats() {
   r_timeRespawn      = 1000 *  chooseValue("Duree de la mort", r_timeRespawn/1000, 1, "s");
   r_nbRespawns       = 1    *  chooseValue("Nb. de respawns ", r_nbRespawns, 1, "");
   r_nbMortsDefinitives = 1   * chooseValue("Nb. morts defs  ", r_nbMortsDefinitives, 1, "");
   bool new_light_on           =        chooseBinary("Gilet allumé ?", light_on);
-  if(new_light_on != light_on) { sendParametersCibles(); sendSingleTimeParametersCibles(); light_on = new_light_on; }
+  if(new_light_on != light_on) { light_on = new_light_on; sendParametersCibles(); }
   invincible           =        chooseBinary("Invincible ?", invincible);
   munitions_illim           =        chooseBinary("Mun. illimités ?", munitions_illim);
   rapidFire           =        chooseBinary("Tir rapide ?", rapidFire);
   if(started) { if(chooseBinary("OS adversaires ?", false)) doom(); }
 
-  
    vie = r_viesMax;
    respawnsRestants = min(r_nbRespawns, uint8_t(254)) + 1;
    if(munitions_illim) munitions = munitionsMax[weapon];
@@ -2003,7 +1491,7 @@ void chooseCheats() {
    // Regles
    EEPROM.write(193, r_nbRespawns);
    EEPROM.write(194, r_nbMortsDefinitives);
-   EEPROM.write(195, r_timeRespawn);
+   EEPROM.write(195, r_timeRespawn / 1000);
    EEPROM.write(197, light_on);
 
    // Etat partie
@@ -2015,17 +1503,16 @@ void chooseCheats() {
    needRefreshAll = true;
 }
 
-
 void doom() {
   myData.idMessage = 60;
   myData.value = hue;
   uint8_t adressGuns[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
-  
+
   for(int j=0; j<redondanceEnvoi; j++) {
     for(int p=1; p<=9; p++) {
       if(p != player) {
-        adressGuns[5] = p; 
-        esp_now_send(adressGuns, (uint8_t *) &myData, sizeof(myData));
+        adressGuns[5] = p;
+        sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
         delay(delaiEnvoi);
       }
       verifierConnexion();

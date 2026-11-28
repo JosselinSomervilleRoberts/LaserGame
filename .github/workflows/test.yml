@@ -1,0 +1,19 @@
+name: Firmware and host tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install platformio==6.2.0
+      - run: make test SANITIZERS=address,undefined
+      - run: pio run
+      - run: pio run -e gun -e plastron -e gateway
+        env:
+          PLATFORMIO_BUILD_FLAGS: '-I config -DLASERGAME_PASSWORD=\"ci-test-password-only\"'

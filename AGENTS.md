@@ -1,0 +1,45 @@
+# Working on LaserGame
+
+This is a personal ESP8266 laser-tag project, not a Mistral project. Local
+firmware builds and host tests are appropriate. Do not use a GPU cluster.
+
+## Map
+
+- `gun/`: gun firmware, LCD, buttons, DFPlayer, game rules.
+- `plastron/`: front/back target firmware, IR receiver and LEDs.
+- `gun_init/`, `plastron_init/`: destructive, one-time EEPROM provisioning.
+- `check_new_mac/`: diagnostic sketch.
+- `lib/`: shared protocol and connection logic; keep hardware-independent
+  logic separate from Arduino adapters.
+- `tests/`: host-side regression tests.
+- `docs/`: hardware, protocol, maintenance and bench-test instructions.
+- `PCB/`, `SolidWorks/`, `Photos/`, `Sounds/`: hardware and source assets.
+
+## Rules
+
+1. Read the README and `docs/protocol.md` before changing communication.
+2. These boards are ESP8266, with ESP8266 ESP-NOW callbacks. Do not silently
+   change the platform or pinout to ESP32.
+3. Keep changes small and functional. No frameworks, invented features, or
+   documentation filler. Explain intentional protocol incompatibilities.
+4. Receive callbacks only validate/copy into a bounded queue. Process packets
+   in the main loop, never perform LCD, EEPROM, LED animation or sends there.
+5. A send succeeding is not proof the other application is connected. Use
+   application replies, bounded retries and wrap-safe unsigned timers.
+6. Check packet size, sender, message values, IR protocol and field ranges
+   before using input. Never index player arrays with unchecked radio input.
+7. Persist configuration only when it changes. Do not write heartbeats to flash.
+   Do not erase identity or game state on an ordinary radio timeout.
+8. Service networking inside legacy button menus. Do not introduce long waits
+   or repeated IR transmissions that starve IR reception / ESP-NOW.
+9. Keep OTA password-protected and separate from gameplay. Never commit Wi-Fi
+   credentials. Never flash hardware, provision EEPROM, start real games or
+   restart real devices without the user's explicit request.
+
+## Verification
+
+Run `make test` and `pio run` for all firmware environments. Add regression
+tests for fixes, especially lost/reordered packets, either device restarting,
+both targets dropping, stale heartbeats and malformed IR. Tests without
+hardware cannot prove range, wiring or timing: record those limitations and
+follow `docs/bench-tests.md` before calling firmware field-tested.

@@ -1,187 +1,95 @@
 # LaserGame
 
-For more details about the project, please visit: https://josselinsomervilleroberts.github.io/
+DIY laser tag by Josselin Somerville Roberts. Each player uses one gun and a
+configured front/back target pair. The existing hardware is **ESP8266 / Wemos
+D1 mini**, not ESP32. Guns transmit IR; targets report hits over ESP-NOW.
 
-![image](https://github.com/JosselinSomervilleRoberts/JosselinSomervilleRoberts.github.io/blob/main/images/projects/laser%20game/playing.jpg)
-<br>
+[Project photos and background](https://josselinsomervilleroberts.github.io/)
 
-## Auteur
+## Build and test
 
-Josselin SOMERVILLE ROBERTS
+Install Python 3, Node.js 22+ and a C++ compiler, then:
 
-<br><br>
+```sh
+python -m pip install platformio==6.2.0
+make test
+pio run
+```
 
-## Câblage
+PlatformIO pins the board/core and firmware libraries. All six environments
+are built: `gun`, `plastron`, `gateway`, both initializers and `check_new_mac`.
+`make test` runs host regression tests and dashboard tests. On Linux, use
+`make test SANITIZERS=address,undefined` for both sanitizers; the local Apple
+AddressSanitizer runtime can hang before main, so the default uses UBSan.
 
-### Pistolet
+## First installation
 
-| Pin | Valeur du pin dans Arduino | Nom de la variable | Composant                                                                                      |
-| --- | -------------------------- | ------------------ | ---------------------------------------------------------------------------------------------- |
-| D0  | 16                         | buttons[0]         | Bouton 1: **Gachette**                                                                         |
-| D1  | 5                          | -                  | I2C Ecran                                                                                      |
-| D2  | 4                          | -                  | I2C Ecran                                                                                      |
-| D3  | 0                          | buttons[2]         | Bouton 3: **Noir**                                                                             |
-| D4  | 2                          | buttons[1]         | Bouton 2: **Rouge**                                                                            |
-| D5  | 14                         | laser              | Laser de visée                                                                                 |
-| D6  | 12                         | kIrLed             | Led IR de tir                                                                                  |
-| D7  | 13                         | df_player          | Pin d'envoi de données au DF Player (le pin de réception n'est pas utilisé par manque de pins) |
-| D8  | 15                         | led                | Led de connexion                                                                               |
-| A0  | A0                         | -                  | Bouton 0: **Bleu**                                                                             |
+1. Label the hardware. Choose unique gun IDs 1–9, unique target IDs 1–254,
+   reciprocal sibling IDs, front/back positions and a shared base hue.
+2. Edit the constants in `gun_init/gun_init.ino` or
+   `plastron_init/plastron_init.ino`. Check the gun's DFPlayer track map.
+3. Connect the intended board over USB, then flash its initializer:
+   `pio run -e gun_init -t upload --upload-port YOUR_SERIAL_PORT`
+   (or `-e plastron_init`). **This erases identity, pairing and saved game state.**
+4. Flash the normal role: `pio run -e gun -t upload --upload-port YOUR_SERIAL_PORT`
+   or `-e plastron`. Monitor with `pio device monitor -b 115200`.
 
-### Plastron
+For an already provisioned board, ordinary firmware updates do not need the
+initializer. Update each gun and **both targets together**: v3 is not supported
+mixed with v2. Existing custom identities and EEPROM offsets are retained.
 
-| Pin | Valeur du pin dans Arduino | Nom de la variable | Composant                         |
-| --- | -------------------------- | ------------------ | --------------------------------- |
-| D2  | 4                          | ledPin             | Bandeau Led                       |
-| D4  | 2                          | krecvPin           | Récepteur IR                      |
-| D5  | 14                         | led1               | Led **Rouge** *(plastron allumé)* |
-| D6  | 12                         | led2               | Led **Verte** *(vivant)*          |
-| D7  | 13                         | led3               | Led **Bleue** *(connexion)*       |
+## Play
 
-## <br><br>
+- Turn on both targets. Aim an unpaired gun at the **front** target and press
+  the trigger. Pairing is automatic; the rear joins through its configured
+  sibling. Both links must be online before gameplay shots are allowed.
+- The connection LED is solid for both links, blinking for one, off for neither.
+  Lost links retry automatically, even after both targets drop or a device reboots.
+- The controller gun (default ID 1) starts games and sets rules with its button
+  menus. A gateway can also start/stop games and control target lights.
+- Trigger shoots; blue or black reloads; red controls the aiming laser.
+  Before a game, black selects team on a non-admin gun. Only pistol is enabled.
+- Hold blue/red/black to enter the existing admin-code menu. The legacy code is
+  `red red red black blue black red blue black black red`, then trigger.
+  This is a convenience menu, not a security boundary.
+- Unpair explicitly from the admin menu. Ordinary radio timeouts preserve the pair
+  and saved health/respawns. See the hardware notes for restored-game timer limits.
 
-## Communication
+## Wi-Fi updates and dashboard
 
-### Communication IR
+Set a private password in Git-ignored `config/secrets.h` (use the example file).
+First install is USB; later uploads use ArduinoOTA in a dedicated maintenance
+mode. Gameplay is disabled while updating.
 
-Les pistolets doivent être identifiables à la fois par **leur adresse MAC** mais également par **le code IR qu'ils envoient**. Comme tous les pistolets partagent les mêmes 3 premiers octets pour leurs adresses MAC, il suffit d'envoyer que les 3 derniers. On peut facilement envoyer 4 octets en IR, on envoie donc les 3 derniers octets de l'adresse MAC du pistolet suivit de ***0x66*** permettant d'identifier qu'il s'agit d'un pistolet du jeu.**
+The dashboard runs on one spare ESP8266 with `gateway` firmware. Connect to
+`LaserGame-Control`, open `http://192.168.4.1`, and log in as `admin`.
+It shows gun/target presence and partial links, with start/stop and light controls.
+Without configured credentials the gateway and maintenance AP stay disabled.
 
-<br>
+Preview the UI without hardware with `node scripts/preview.mjs --demo`, then
+open `http://127.0.0.1:8766`. The page clearly labels these as demo fixtures;
+demo controls never send radio commands. Edit `web/index.html`, then run
+`node scripts/embed-dashboard.mjs` to update the embedded version.
 
-### Communcation WiFi
+[Upload steps, maintenance entry and gateway setup](docs/maintenance.md)
 
-#### Structure des messages
+## Repository
 
-Les messages sont seulement composés de :
+| Path | Purpose |
+| --- | --- |
+| `gun/`, `plastron/` | hardware/game sketches |
+| `lib/LaserGame/` | packet validation, pairing, retries, hit delivery and radio adapters |
+| `firmware/` | ordinary C++ build entry points for the sketches |
+| `gateway/`, `web/` | ESP-NOW gateway and small embedded dashboard |
+| `tests/` | host protocol/connection and dashboard regression tests |
+| `PCB/`, `SolidWorks/` | EasyEDA circuits and mechanical parts |
+| `Sounds/`, `Photos/` | original audio projects and hardware photos |
 
-- l'adresse MAC de l'expéditeur
+[Hardware/pinout and EEPROM](docs/hardware.md) ·
+[Protocol](docs/protocol.md) ·
+[Code map and original failures](docs/architecture.md) ·
+[Hardware acceptance checklist](docs/bench-tests.md)
 
-- un identifiant *(idMessage)*
-
-- une valeur *(value - optionnelle)*
-
-#### Liste des messages
-
-| idMessage ***(uint8_t)*** | value ***(uint32_t)***                                                                                                | Expéditeur                  | Récepteur                   | Decription                                                                                                                                                                                                                                                                                       |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1                         | Couleur **hue** de la cible                                                                                           | Cible avant                 | Pistolet                    | Demande de nouvelle connexion.                                                                                                                                                                                                                                                                   |
-| 2                         | **Confirmation :** - 1=acceptée ; <br/>- 2=refusée                                                                    | Pistolet                    | Cible avant                 | **Réponse** à une demande de nouvelle connexion ***(id 1)***.                                                                                                                                                                                                                                    |
-| 3                         | 3 derniers octets de l'adresse MAC du pistolet                                                                        | Cible avant                 | Cible arrière               | Indique à la cible secondaire de demander à se connecter à un pistolet (suite à une confirmation de connexion ***(id 2)***).                                                                                                                                                                     |
-| 4                         | -                                                                                                                     | Cible avant / Cible arrière | Pistolet                    | Demande de reconnexion (notamment quand on rallume une cible).                                                                                                                                                                                                                                   |
-| 5                         | Temps en secondes                                                                                                     | Pistolet                    | Cible avant / Cible arrière | Vérification que la connexion pistolet - cible est toujours active.                                                                                                                                                                                                                              |
-| 6                         | Temps en seconde                                                                                                      | Cible avant / Cible arrière | Pistolet                    | **Réponse** à demande de vérification de la validité de la connexion ***(id 5)***. La valeur ens econdes sert à vérifier qu'on obtient bien la confirmation de la denière demande. (si après une demande à *t=17s* on obtient une confirmation pour *t=13s*, il y a un problème : *lag de 4s.*). |
-| 7                         | -                                                                                                                     | Pistolet                    | Cible avant / Cible arrière | Demande de reconnexion (notamment quand onr allume le pistolet).                                                                                                                                                                                                                                 |
-| 8                         | Couleur **hue** de la cible                                                                                           | Cible avant / Cible arrière | Pistolet                    | **Réponse** à la demande de reconnexion du pistolet ***(id 7)*** : la reconnexion ets acceptée.                                                                                                                                                                                                  |
-| 9                         | Couleur **hue** de la cible                                                                                           | Pistolet                    | Cible avant / Cible arrière | Le pistolet a fait un choix d'équipe *(et donc les cibles doivent potentiellement changer de couleur)*.                                                                                                                                                                                          |
-| 10                        | 3 derniers octets de l'adresse MAC du pistolet qui a touché puis un octer qui vaut 1 si c'est la cible avant, 2 sinon | Cible avant / Cible arrière | Pistolet                    | Cible touchée.                                                                                                                                                                                                                                                                                   |
-| 11                        | -                                                                                                                     | Pistolet                    | Cible avant / Cible arrière | Mourir.                                                                                                                                                                                                                                                                                          |
-| 12                        | -                                                                                                                     | Pistolet                    | Cible avant / Cible arrière | Revivre.                                                                                                                                                                                                                                                                                         |
-| 13                        | -                                                                                                                     | Cible avant / Cible arrière | L'autre cible               | Demande de si l'autre cible est connectée à un pistolet ou non *(si quand on rallume la cible, elle n'a pas de pistolet en mémoire, elle peut demander à l'autre cible si elle est déja connectée à un pistolet)*.                                                                               |
-| 14                        | - 1SB: couleur **hue**<br/>- 2LSB(1/2): hasBeenConnected?<br/>- 2LSB(2/2): equipeChosen?                              | Cible avant / Cible arrière | L'autre cible               | **Réponse** à la demande si la cible a été connectée à un pistolet ***(id 13)***.                                                                                                                                                                                                                |
-| 20                        | Couleur **hue** de la cible                                                                                           | Pistolet                    | Cible avant / Cible arrière | Changement de couleur *(sans confirmation du choix d'équipe contrairement à **(id 9)**)*.                                                                                                                                                                                                        |
-| 30                        | - 1: pour commencer<br/>- 2: pour finir                                                                               | Pistolet **principal**      | Autres pîstolets            | Changement d'état de la partie.                                                                                                                                                                                                                                                                  |
-| 31                        | - 1: pour commencer<br/>- 2: pour finir                                                                               | Pistolet                    | Cible avant / Cible arrière | Changement d'état de la partie.                                                                                                                                                                                                                                                                  |
-| 35                        | RANDOM JUNK ATM                                                                                                       | Pistolet touché             | Pistolet qui a touché       | Avoir tué quelqu'un.                                                                                                                                                                                                                                                                             |
-| 40                        | Nombre de respawns max                                                                                                | Pistolet **principal**      | Autres pistolets            | **Changement de règle:** nombre de respawns max.                                                                                                                                                                                                                                                 |
-| 41                        | Nombre de morts définitives max                                                                                       | Pistolet **principal**      | Autres pistolets            | **Changement de règle:** nombre de morts définitives max.                                                                                                                                                                                                                                        |
-| 42                        | Temps de respawn ***(en secondes)***                                                                                  | Pistolet **principal**      | Autres pistolets            | **Changement de règle:** temps de respawn.                                                                                                                                                                                                                                                       |
-| 43                        | Temps de jeu ***(en minutes)***                                                                                       | Pistolet **principal**      | Autres pistolets            | **Changement de règle:** temps d'une partie.                                                                                                                                                                                                                                                     |
-| 44                        | - 0: Plastrons allumés<br/>- 1: Plastrons éteints                                                                     | Pistolet **principal**      | Autres pistolets            | **Changement de règle:** allumage des lumières des plastrons.                                                                                                                                                                                                                                    |
-| 45                        | - 0: Plastrons allumés<br/>- 1: Plastrons éteints                                                                     | Pistolet                    | Cible avant / Cible arrière | Eteindre ou allumer la lumière des plastrons.                                                                                                                                                                                                                                                    |
-| 50                        | -                                                                                                                     | Pistolet                    | Cible avant / Cible arrière | Déconnexion.                                                                                                                                                                                                                                                                                     |
-| 60                        | Couleur **hue** de la cible                                                                                           | Pisotlet **admin**          | Autres pistolets            | **DOOM:** OS tous les adversaires (un joueur est considéré adversaire s'il a une couleur **hue** différente de celle envoyée par le pistolet admin)                                                                                                                                              |
-
-<br><br>
-
-## Stockage des données
-
-    Certaines données sont stockées dans la **mémoire EEPROM** afin d'être conservée même si la carte est éteinte. Cela sert notamment a restaurer la connexion si le pistolet ou une cible s'éteint et à s'assurer qu'un joueur ne triche pas en éteignant osn pistolet pour récupérer toute sa vie. Cela permet également de stocker les paramètres de la partie *(temps de respawn, nombre de respawns max, ...)*. Enfin certaines données ***statiques*** sont stockées dans cette mémoire *(id du pistolet, adresse MAC, numéro des musiques, ...)*. Cela permet de ne pas avoir à changer dans le programme certaines variables comme l'identifiant d'un pistolet et ainsi d'avoir un seul programme pour tous les pistolets et un autre pour toutes les cibles (avant et arrière).
-
-    Le score était enregistré mais cette fonctionnalité n'est plus utilisée étant donnée que la comptabilisation du score est désactivée pour une meilleure réception des signaux IR.
-
-    Il faut bien faire attention à ne pas enregistrer trop souvent des données dans la mémoire EEPROM car sa durée de vie est limitée (entre 100 000 et 1 000 000 d'enregistrements pour chaque octets).
-
-<br>
-
-### Pistolet
-
-| Plage d'octets (inclus) | Variable stockée                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0 - 5                   | **Adresse MAC** du pistolet                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 6 - 11                  | **Adresse MAC** de la dernière cible avant connectée                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 12 - 17                 | **Adresse MAC** de la dernière cible arrière connectée                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| 18 - 23                 | **Adresse MAC** du dernier pistolet secondaire connecté ***UNUSED***                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 24 - 29                 | **Adresse MAC** du pistolet de référence ***UNUSED***                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 30                      | ID du pistolet                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| 31                      | ID du pistolet principal *(référence)* ***UNUSED***                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 98                      | **Etat partie :** Role *(principal / secondaire)*  ***UNUSED***                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 99                      | **Etat partie :** ID de l'équipe                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| 100                     | **Etat partie :** Partie commencée ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 101 - 172               | **Score :** Pattern x8 :<br/>- 101: Nombre de tirs sur le joueur 1 - cible avant<br/>- 102: Nombre de tirs sur le joueur 1 - cible avant - pistolet secondaire<br/>- 103: Nombre de tirs sur le joueur 1 - cible arrière<br/>- 104: Nombre de tirs sur le joueur 1 - cible arrière - pistolet secondaire<br/>- 105: Nombre de fois touché par joueur 1 cible avant<br/>- 106: Nombre de fois touché par joueur 1 cible avant - pistolet secondaire<br/>- 107: Nombre de fois touché par joueur 1 cible arrière<br/>- 108: Nombre de fois touché par joueur 1 cible arrière - pistolet secondaire<br/>***UNUSED*** |
-| 189                     | **Setting :** Admin ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 190                     | **Cheat :** Invincible ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| 191                     | **Cheat :** Munitions illimités ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 192                     | **Cheat :** Tir rapide ? **NOT WORKING**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| 193                     | **Règle :** Nombre de respawns max                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 194                     | **Règle :** Nombre de morts définitives max                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 195                     | **Règle :** Délai de respawn *(en secondes)*                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 196                     | **Règle :** Duréed'une partie *(en minutes)*                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 197                     | **Règle :** Lumières des plastons allumées ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 198                     | **Etat partie :** Nombre de vies du joueur                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 199                     | **Etat partie :** Nombre de respawns restants du joueur                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 200                     | **Etat partie :** Nombre de morts définitives restantes du joueur                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 201 - 229               | Numéro des 28 musiques ***(la numérotation diffère pour certains DF players, d'ou l'intéret)***                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-
-<br>
-
-### Plastron
-
-| Plage d'octets (inclus) | variable stockée                                                     |
-| ----------------------- | -------------------------------------------------------------------- |
-| 0 - 5                   | **Adresse MAC** de la cible                                          |
-| 6 - 11                  | **Adresse MAC** de l'autre cible                                     |
-| 12 - 17                 | **Adresse MAC** du dernier pistolet connecté                         |
-| 18 - 23                 | **Adresse MAC** du dernier psitolet secondaire connecté ***UNUSED*** |
-| 24                      | Type de la cible<br/>- 1 : AVANT<br/>- 2 : ARRIERE                   |
-| 25                      | Couleur **hue**                                                      |
-
-<br><br>
-
-## Musiques et effets sonores
-
-    Les effets sonores sont gérés par la carte DF Player qui lit les fichiers MP3 stockés sur la carte SD contenue dans le pistolet. 
-
-    Pour une raison étonnante, certains DF Player ne lisent pas les fichiers dans le bon ordre (normalement *myDFPlayer.play(1)* est censé jouer le morceau *0001.wav* mais ce n'est pas le cas pour tous les modèles). C'est pour ça que l'ordre des musiques est stocké dans le mémoire EEPROM pour chaque pistolet.
-
-    Voici la liste des effets sonores disponibles :
-
-| Fichier *(.wav)* | Effet sonore                       |
-| ---------------- | ---------------------------------- |
-| 0001             | Tirer pistoler                     |
-| 0002             | Tirer shotgun                      |
-| 0003             | Tirer laser *(2 s)*                |
-| 0004             | Tirer pistolet - plus de munitions |
-| 0005             | Tirer shotgun - plus de munitions  |
-| 0006             | Tirer laser - plus de munitions    |
-| 0007             | Recharger pistolet                 |
-| 0008             | Recharger shotgun                  |
-| 0009             | Recharger laser                    |
-| 0010             | Toucher ennemi                     |
-| 0011             | Toucher allié                      |
-| 0012             | Perdre une vie                     |
-| 0013             | Mourir                             |
-| 0014             | Revivre                            |
-| 0015             | Gagner une vie                     |
-| 0016             | Le médecin fait revivre quelqu'un  |
-| 0017             | Mort définitive                    |
-| 0018             | Début partie                       |
-| 0019             | Fin partie                         |
-| 0020             | Power up 1                         |
-| 0021             | Power down 1                       |
-| 0022             | Power up 2                         |
-| 0023             | Power down 2                       |
-| 0024             | Power up 3                         |
-| 0025             | Power down 3                       |
-| 0026             | Power up 4                         |
-| 0027             | Power down 4                       |
-| 0028             | Mort 2                             |
+The host tests and firmware builds are not a substitute for testing physical
+boards. RF range, simultaneous IR/LED timing, power stability and actual OTA
+uploads still need the bench checklist before this firmware is field-tested.
