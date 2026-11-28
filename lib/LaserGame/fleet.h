@@ -9,6 +9,8 @@ struct Device {
   int32_t score = 0;
   uint32_t scoreAt = 0, statsAt = 0, rx = 0, drops = 0, uptime = 0;
   uint32_t diagnosticsAt = 0, resourcesAt = 0, uptimeAt = 0;
+  uint32_t capabilitiesAt = 0;
+  uint8_t capabilities = 0;
   uint8_t protocol = 0;
   bool seen = false, hasStatus = false, hasScore = false, hasStats = false;
   bool hasDiagnostics = false, hasResources = false, hasUptime = false;
@@ -28,7 +30,7 @@ class Fleet {
     return nullptr;
   }
   void receive(const Mac& from, const Packet& packet, uint32_t now) {
-    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || packet.idMessage > Uptime ||
+    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || packet.idMessage > Capabilities ||
         packet.idMessage == KillCredit) return;
     if (packet.idMessage == Telemetry) {
       if (isGun(from)) {
@@ -67,6 +69,9 @@ class Fleet {
       case Uptime:
         entry->uptime = packet.value; entry->hasUptime = true; entry->uptimeAt = now;
         break;
+      case Capabilities:
+        if (packet.value <= 3) { entry->capabilities = packet.value; entry->capabilitiesAt = now; }
+        break;
       default: break;
     }
   }
@@ -80,6 +85,11 @@ class Fleet {
     for (const auto& device : devices)
       if (isGun(device.mac) && device.statusFresh(now) && (device.status & (1 << 10)) && device.match) return device.match;
     return 0;
+  }
+  bool anyPlaying(uint32_t now) const {
+    for (const auto& device : devices)
+      if (isGun(device.mac) && device.statusFresh(now) && (device.status & (1 << 10))) return true;
+    return false;
   }
 };
 inline bool parsePlayer(const char* text, uint8_t& player) {

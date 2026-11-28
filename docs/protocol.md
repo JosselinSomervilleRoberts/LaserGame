@@ -106,6 +106,8 @@ saturate at 65535. Match IDs distinguish rounds, not cryptographic replay defens
 | 74 | equipment → host gun | validated RX low16 / invalid+overflow high16 |
 | 75 | equipment → host gun | free heap low16 / longest service gap high16 |
 | 76 | equipment → host gun | uptime seconds |
+| 77 | equipment → host gun | bit 0 OTA configured; bit 1 remote update entry supported |
+| 80 / 81 | host ↔ equipment | update request token / echoed token plus low-byte status |
 
 Status (70): gun hue low8; front/rear online bits 8/9; playing/alive/lights bits
 10/11/12; ammo bits 16..23; respawns 24..31. Gun status includes match metadata.

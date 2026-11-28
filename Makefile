@@ -8,5 +8,9 @@ test:
 	.build/test_protocol
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_scoring.cpp -o .build/test_scoring
 	.build/test_scoring
-	$(NODE) scripts/embed-dashboard.mjs --check
 	$(NODE) --test tests/*.test.mjs
+.PHONY: build ui
+build:
+	uv run pio run
+ui:
+	$(NODE) scripts/preview.mjs

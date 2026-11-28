@@ -8,6 +8,7 @@
 #include <connection.h>
 #include <hits.h>
 #include <maintenance.h>
+#include <update_mode.h>
 
 constexpr uint16_t kLedPin = 4, kRecvPin = 2;
 constexpr uint8_t kPowerLed = 14, kAliveLed = 12, kLinkLed = 13;
@@ -19,6 +20,8 @@ lasergame::Radio radio;
 lasergame::TargetConnection connection;
 lasergame::HitDelivery hitDelivery;
 lasergame::Mac savedGun;
+lasergame::UpdateMode updateMode;
+uint8_t selfId = 0;
 uint32_t lastLedUpdate = 0, lastHit = 0, lastTelemetry = 0;
 uint32_t deathAnimationStarted = 0;
 bool wasAlive = true, deathAnimation = false, hadHit = false;
@@ -101,19 +104,7 @@ void setup() {
   digitalWrite(kPowerLed, HIGH);
   digitalWrite(kAliveLed, LOW);
   digitalWrite(kLinkLed, LOW);
-  // For maintenance: disconnect the receiver, boot normally, then ground GPIO2
-  // during this window. GPIO2 must be HIGH at reset to boot the ESP8266.
   pinMode(kRecvPin, INPUT_PULLUP);
-  delay(2000);
-  maintenanceMode = digitalRead(kRecvPin) == LOW;
-  if (maintenanceMode) {
-    const uint32_t heldAt = millis();
-    while (!lasergame::elapsed(millis(), heldAt, 200)) {
-      if (digitalRead(kRecvPin) != LOW) { maintenanceMode = false; break; }
-      delay(1);
-    }
-  }
-  if (maintenanceMode) { maintenance.begin("target"); return; }
   EEPROM.begin(256);
   uint8_t self[6], sibling[6], gun[6];
   for (int i = 0; i < 6; ++i) {
@@ -122,6 +113,7 @@ void setup() {
     gun[i] = EEPROM.read(12 + i);
   }
   connection.position = EEPROM.read(24);
+  selfId = self[5];
   connection.baseHue = EEPROM.read(25);
   connection.sibling = lasergame::Mac(sibling);
   if (!lasergame::isTarget(lasergame::Mac(self)) || !lasergame::isTarget(connection.sibling) ||
@@ -147,10 +139,24 @@ void loop() {
   lasergame::Received event;
   uint8_t processed = 0;
   while (processed++ < 16 && radio.pop(event)) {
+    const uint8_t reply = updateMode.receive(event.from, event.packet, bool(connection.state & (1 << 10)), lasergame::passwordConfigured(), now);
+    if (reply) radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::MaintenanceReply, lasergame::updateReply(event.packet.value, reply)));
     if (event.from == connection.gun && event.packet.idMessage == lasergame::HitAck)
       hitDelivery.acknowledge(event.packet.value);
     connection.receive(event.from, event.packet, now);
     radio.flush(connection.out);
+  }
+  if (updateMode.pending && (connection.state & (1 << 10))) {
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::MaintenanceReply, lasergame::updateReply(updateMode.token, lasergame::UpdateBusy)));
+    updateMode.pending = false;
+  }
+  if (updateMode.ready(now)) {
+    updateMode.pending = false;
+    irrecv.disableIRIn(); esp_now_deinit(); radio.ready = false;
+    digitalWrite(kAliveLed, LOW); digitalWrite(kLinkLed, HIGH);
+    fill_solid(leds, kLedCount, CRGB::Black); FastLED.show();
+    maintenanceMode = true; maintenance.begin("target", selfId);
+    return;
   }
   connection.tick(now);
   radio.flush(connection.out);
@@ -170,6 +176,7 @@ void loop() {
     radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Resources,
       min(uint32_t(ESP.getFreeHeap()), uint32_t(65535)) | (min(maxServiceGap, uint32_t(65535)) << 16)));
     radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Uptime, now / 1000));
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Capabilities, 2 | uint32_t(lasergame::passwordConfigured())));
     maxServiceGap = 0;
     lastTelemetry = now;
   }

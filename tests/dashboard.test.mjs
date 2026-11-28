@@ -2,15 +2,16 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {rankPlayers,deviceState,confirmed,uptime,scoreKnown} from '../web/model.mjs';
+import {rankPlayers,deviceState,confirmed,uptime,scoreKnown,playerRoster,playerSignals} from '../web/model.mjs';
 
 const model=readFileSync(new URL('../web/model.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
-const script=readFileSync(new URL('../web/app.js',import.meta.url),'utf8').replace(/^import .*?;\n/,'').replace(/poll\(\);\s*$/,'');
+const demoScript=readFileSync(new URL('../web/demo.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
+const script=readFileSync(new URL('../web/app.js',import.meta.url),'utf8').replace(/^import .*?;\n/gm,'').replace(/poll\(\);\s*$/,'');
 function page(fetch=async()=>{throw new Error('offline');}){
   const elements=new Map();
   const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',dataset:{},className:'',hidden:false,disabled:false,handlers:{},addEventListener(event,handler){this.handlers[event]=handler;},focus(){this.focused=true;},classList:{toggle(){}},setAttribute(){}});return elements.get(id);};
-  const context=vm.createContext({fetch,URLSearchParams,AbortSignal,Date,Blob,URL,location:{hash:''},confirm(){return true;},setTimeout(){},document:{getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
-  vm.runInContext(model+'\n'+script,context);
+  const context=vm.createContext({fetch,URLSearchParams,AbortSignal,AbortController,Date,Blob,URL,structuredClone,clearTimeout(){},location:{hash:''},confirm(){return true;},setTimeout(){},document:{getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
+  vm.runInContext(model+'\n'+demoScript+'\n'+script,context);
   return {elements,run(code){return vm.runInContext(code,context);}};
 }
 const gun={kind:'gun',protocol:4,id:1,mac:'32:32:32:32:32:01',online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
@@ -60,7 +61,7 @@ test('queued is not confirmed until matching reported state arrives',()=>{
   assert.equal(confirmed({players:[1],action:'lights-off'},[{...gun,lights:0}]),true);
 });
 test('match confirmation is nonblocking and waits for reported equipment state',async()=>{
-  const p=page(async(url)=>({ok:true,json:async()=>url==='/api/match'?{queued:true,action:'stop',players:[1],match:0}:{demo:true,hostPlayer:1,devices:[{...gun,playing:0}],events:[]}}));
+  const p=page(async(url)=>({ok:true,json:async()=>url==='/api/match'?{queued:true,action:'stop',players:[1],match:0}:{demo:false,hostPlayer:1,devices:[{...gun,playing:0}],events:[]}}));
   p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,playing:1}]));p.run('render()');
   await p.elements.get('matchButton').handlers.click();
   assert.equal(p.elements.get('stopConfirm').hidden,false);
@@ -79,9 +80,34 @@ test('uptime format is consistent and unknown values stay unknown',()=>{assert.e
 test('no-op rendering preserves existing controls',()=>{
   const p=page();p.run('devices='+JSON.stringify([gun]));p.run('render()');const before=p.elements.get('playerDetail').innerHTML;p.run('render()');assert.equal(p.elements.get('playerDetail').innerHTML,before);
 });
-test('all setup topics are present in the embedded page',()=>{
-  const html=readFileSync(new URL('../lib/LaserGame/dashboard.h',import.meta.url),'utf8');
+test('setup topics are served by the website, not embedded in firmware',()=>{
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   for(const topic of ['connectGuide','usbGuide','otaGuide','protocolGuide'])assert.ok(html.includes(topic));
-  assert.ok(html.includes('No extra board'));assert.ok(html.includes('ESP-NOW'));assert.ok(html.includes('espota.py'));
-  assert.ok(!html.includes('src="./app.js"')&&!html.includes('href="./style.css"'));
+  assert.ok(html.includes('No extra board'));assert.ok(html.includes('espota.py'));
+  const api=readFileSync(new URL('../lib/LaserGame/console.h',import.meta.url),'utf8');
+  assert.ok(!api.includes('dashboard.h')&&!api.includes('text/html'));
+});
+test('all nine player slots have three independent signals',()=>{
+  const roster=playerRoster([gun]);
+  assert.equal(roster.length,9);assert.equal(roster[8].seen,false);
+  assert.deepEqual(playerSignals(roster[0],[]).map(s=>s.state),['on','on','on']);
+  assert.deepEqual(playerSignals(roster[8],[]).map(s=>s.state),['unknown','unknown','unknown']);
+  const states=playerSignals({...gun,seen:true},[{kind:'target',gun:1,position:'Front',online:false,age:8},{kind:'target',gun:1,position:'Back',online:true,linked:false,age:0}]);
+  assert.deepEqual(states.map(s=>s.state),['on','off','warn']);
+});
+test('demo never fetches or controls hardware',async()=>{
+  let calls=0;const p=page(async()=>{calls++;throw new Error('No hardware');});
+  p.run('dataMode="demo"');await p.run('poll()');await p.run('send(1,"stop")');
+  assert.equal(calls,0);assert.equal(p.elements.get('feed').textContent,'Demo');
+});
+test('real mode refuses simulated responses',async()=>{
+  const p=page(async()=>({ok:true,json:async()=>({demo:true,devices:[gun]})}));
+  await p.run('poll()');assert.equal(p.elements.get('gunsCount').textContent,0);assert.match(p.elements.get('notice').textContent,/refused simulated/);
+});
+test('switching mode clears old data and rejects an old in-flight response',async()=>{
+  let resolve;const p=page(()=>new Promise(r=>{resolve=r;}));
+  const oldPoll=p.run('poll()');p.run('chooseSource("demo")');
+  resolve({ok:true,json:async()=>({demo:false,devices:[{...gun,score:99999}]})});
+  await oldPoll;
+  assert.equal(p.elements.get('feed').textContent,'Demo');assert.doesNotMatch(p.elements.get('players').innerHTML,/99,999/);
 });

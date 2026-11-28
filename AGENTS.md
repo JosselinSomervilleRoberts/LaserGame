@@ -12,8 +12,8 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 - `lib/`: shared protocol and connection logic; keep hardware-independent
   logic separate from Arduino adapters.
 - `tests/`: host-side regression tests.
-- `web/`: dark scoreboard, diagnostics and setup UI; embedded by
-  `scripts/embed-dashboard.mjs`. No CDN or browser framework.
+- `web/`: laptop-hosted dark scoreboard, diagnostics and setup UI.
+  Firmware exposes an API only. No CDN or browser framework.
 - `docs/`: hardware, protocol, maintenance and bench-test instructions.
 - `PCB/`, `SolidWorks/`, `Photos/`, `Sounds/`: hardware and source assets.
 
@@ -39,6 +39,8 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
    restart real devices without the user's explicit request.
 10. The configured host gun runs the console and still plays. Do not require
     a spare gateway. Keep its AP on channel 1 and HTTP handlers nonblocking.
+    Keep gameplay/scoring independent of the laptop. Use `uv sync --locked`
+    and `uv run pio ...` for Python/firmware tooling.
 11. Scores are match-scoped cumulative counters. Duplicate/reordered reports
     must not add kills; missing score/diagnostic reports are unknown, not zero.
 

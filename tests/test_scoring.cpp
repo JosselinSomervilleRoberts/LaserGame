@@ -4,8 +4,12 @@
 #include "commands.h"
 #include "fleet.h"
 #include "game_validation.h"
+#include "update_mode.h"
 using namespace lasergame;
 int main() {
+  assert(passwordsValid("short", "long-wifi-key"));
+  assert(!passwordsValid("short", "short"));
+  assert(!passwordsValid("", "long-wifi-key"));
   Scores shooter, victim;
   shooter.reset(123); victim.reset(123);
   assert(shooter.valid() && victim.valid());
@@ -74,5 +78,21 @@ int main() {
   assert(queue.add(9,Packet(Game,2),UINT32_MAX-10));
   assert(queue.next(UINT32_MAX-10,outgoing));
   assert(queue.next(240,outgoing)); // Retry timer rollover.
+  UpdateMode mode;
+  const auto request=Packet(EnterMaintenance,123);
+  assert(mode.receive(gunMac(2),request,false,true,100)==0);
+  assert(mode.receive(hostMac(),request,true,true,100)==UpdateBusy);
+  assert(mode.receive(hostMac(),request,false,false,100)==UpdateDisabled);
+  assert(!mode.pending);
+  assert(mode.receive(hostMac(),request,false,true,100)==UpdateAccepted);
+  assert(!mode.ready(3099)&&mode.ready(3100));
+  assert(mode.receive(hostMac(),request,false,true,200)==UpdateAccepted&&mode.requestedAt==100);
+  assert(mode.receive(hostMac(),Packet(EnterMaintenance,124),false,true,200)==UpdateBusy);
+  assert(updateReply(123,UpdateAccepted)==(123u<<8|1));
+  UpdateMode wrap;wrap.receive(hostMac(),request,false,true,UINT32_MAX-100);assert(wrap.ready(2900));
+  uint8_t deviceId;
+  assert(parseDeviceId("254",deviceId)&&deviceId==254);assert(!parseDeviceId("255",deviceId));assert(!parseDeviceId("01",deviceId));assert(!parseDeviceId("20x",deviceId));
+  const uint8_t targetBytes[]={0x32,0x32,0x32,0x32,0x50,19};
+  assert(queue.addDevice(Mac(targetBytes),request,400));assert(queue.next(400,outgoing)&&outgoing.to==Mac(targetBytes));
   puts("Scoring, match isolation, persistence layout, score freshness and command retry tests passed");
 }

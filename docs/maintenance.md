@@ -3,13 +3,16 @@
 ## Access on an existing gun
 
 Create `config/secrets.h` from `config/secrets.example.h`. Set a private
-8–63 character password and `LASERGAME_HOST_PLAYER` to one existing gun ID
-(default 1). Prefer the controller gun as host. The file is Git-ignored.
+API/OTA password and `LASERGAME_HOST_PLAYER` to one existing gun ID (default 1).
+Wi-Fi requires 8–63 characters; optionally set `LASERGAME_WIFI_PASSWORD`
+separately. By default both use `LASERGAME_PASSWORD`. Prefer the controller gun
+as host. The file is Git-ignored.
 
 After uploading gun firmware, the configured host serves `LaserGame-1` (or
-your ID). Join it, open `http://192.168.4.1`, sign in as `admin` with your
-password. It still plays; no gun/target needs to be sacrificed as a gateway.
-The browser's setup view contains the same operating steps.
+your ID). Join it, run the laptop website with `node scripts/preview.mjs`, and open
+`http://127.0.0.1:8766`. Select Real and enter the API address
+`http://192.168.4.1` and configured password. The gun provides an API only.
+See `docs/api.md` for the stable API and Android/laptop data path.
 
 The radio stays on channel 1 in AP+STA mode; STA is **not** associated to a router.
 ESP-NOW uses the custom station MAC; browsers use the AP. Do not connect the host
@@ -21,7 +24,7 @@ asynchronous and enqueue commands; only the main loop changes game state.
 Stop games. Connect one board with a USB data cable:
 
 ```sh
-python3 -m platformio device list
+uv run pio device list
 ```
 
 If there is no port, try another data cable / USB port and check CH340 driver
@@ -30,14 +33,14 @@ support. NodeMCU V3 uses the `nodemcuv2` PlatformIO ESP-12E profile.
 Check actual flash size before making a backup:
 
 ```sh
-python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT flash_id
+uv run python ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT flash_id
 ```
 
 For a confirmed 4 MB board:
 
 ```sh
 mkdir -p backups
-python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT \
+uv run python ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT \
   read_flash 0x0 0x400000 backups/GUN01-before.bin
 ```
 
@@ -45,9 +48,9 @@ Backups may contain passwords/configuration. Keep them private; `backups/` is
 Git-ignored. Do not erase flash or re-provision during an ordinary firmware update.
 
 ```sh
-python3 -m platformio run -e gun -t upload --upload-port YOUR_PORT
-python3 -m platformio run -e plastron -t upload --upload-port YOUR_PORT
-python3 -m platformio device monitor --port YOUR_PORT -b 115200
+uv run pio run -e gun -t upload --upload-port YOUR_PORT
+uv run pio run -e plastron -t upload --upload-port YOUR_PORT
+uv run pio device monitor --port YOUR_PORT -b 115200
 ```
 
 Use only the command matching the connected role. Update a gun and both targets
@@ -59,23 +62,23 @@ physical labels, IDs, sibling IDs and each DFPlayer track order.
 First install firmware containing ArduinoOTA and your private password via USB.
 Maintenance disables gameplay; it does not share the live console AP.
 
-- Gun: boot normally, then hold blue+black during the two-second startup window
-  shown on the LCD. GPIO0 must be high at reset: do not hold black through reset.
-  Hold until "WiFi maintenance".
-- Target: disconnect the IR receiver, boot with GPIO2 high, then pull GPIO2 low
-  during the two-second window for at least 200 ms. Do not short a driven receiver
-  output. Remove the jumper once maintenance starts.
-- Join `lasergame-gun-<chip>` or `lasergame-target-<chip>` with your password.
-  Open `http://192.168.4.1` for maintenance/restart.
+- Stop the match. In Real mode open Device debug, choose Wi-Fi update beside
+  the gun or target, and confirm. Wait for the device acknowledgement.
+- After three seconds, join `lasergame-gun-<id>` or `lasergame-target-<id>`
+  with your password. No receiver disconnection or pin jumper is needed.
+  Update the API host last.
+- The first installation still needs the NodeMCU USB data port. Old firmware
+  cannot acquire an OTA updater wirelessly; if only the charger is accessible,
+  one initial service opening may be required.
 
 ```sh
-python3 -m platformio run -e gun
-python3 ~/.platformio/packages/framework-arduinoespressif8266/tools/espota.py \
+uv run pio run -e gun
+uv run python ~/.platformio/packages/framework-arduinoespressif8266/tools/espota.py \
   -i 192.168.4.1 -p 8266 -f .pio/build/gun/firmware.bin -a YOUR_PRIVATE_PASSWORD
 ```
 
 For a target use `-e plastron` and `.pio/build/plastron/firmware.bin`. Keep the
-computer on the AP until completion. Restart without the maintenance gesture.
+computer on the AP until completion. Restart to return to normal gameplay.
 Never upload an initializer or the wrong role. Keep USB recovery available.
 Password arguments may be saved in shell history; use a private machine.
 OTA is password-protected, not signed/encrypted end-to-end.

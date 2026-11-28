@@ -8,12 +8,12 @@ IR carries shots; ESP-NOW carries hits, links, state and scores.
 
 ## Build and test
 
-Install Python 3, Node.js 22+ and a C++ compiler:
+Install uv, Node.js 22+ and a C++ compiler. uv manages Python 3.12 and PlatformIO:
 
 ```sh
-python3 -m pip install platformio==6.2.0
+uv sync --locked
 make test
-python3 -m platformio run
+uv run pio run
 ```
 
 PlatformIO installs the pinned board/core and libraries; the board profile is
@@ -25,14 +25,15 @@ the local Apple AddressSanitizer runtime can hang before main.
 
 ## Console: use an existing gun
 
-No spare microcontroller needed. The configured host gun serves the dark
-scoreboard and still participates in the game.
+No spare microcontroller needed. The configured host gun provides the game API and still participates in the game.
+The website runs on the laptop, independently of firmware.
 
 1. Create `config/secrets.h` from the example and set a private password.
 2. Set `LASERGAME_HOST_PLAYER` to an existing gun ID; default is 1.
 3. Build/upload the normal gun/target firmware by USB.
-4. Join `LaserGame-1` (or your host ID), open `http://192.168.4.1`, sign in as
-   `admin` with the configured password. Stay connected despite "no internet".
+4. Join `LaserGame-1` (or your host ID). Run `node scripts/preview.mjs`, open
+   `http://127.0.0.1:8766`, select Real, and connect to `http://192.168.4.1`
+   using the configured password. Stay connected despite "no internet".
 
 The UI has live score/K/D, front/rear links, device presence, match controls,
 lights, packet/resource diagnostics, JSON export and setup/protocol instructions.
@@ -53,10 +54,10 @@ Back up the old flash first; [backup and upload steps](docs/maintenance.md).
 For already provisioned equipment, **do not run initializers**:
 
 ```sh
-python3 -m platformio device list
-python3 -m platformio run -e gun -t upload --upload-port YOUR_PORT
+uv run pio device list
+uv run pio run -e gun -t upload --upload-port YOUR_PORT
 # Targets:
-python3 -m platformio run -e plastron -t upload --upload-port YOUR_PORT
+uv run pio run -e plastron -t upload --upload-port YOUR_PORT
 ```
 
 Update the gun and both targets together, while games are stopped. Protocol v4
@@ -84,21 +85,21 @@ admin code is red/red/red/black/blue/black/red/blue/black/black/red, then trigge
 [Hardware checklist](docs/bench-tests.md) · [Pinout / EEPROM](docs/hardware.md) ·
 [Protocol and scores](docs/protocol.md)
 
-No physical boards were flashed or tested during implementation. RF range,
-power stability, IR/WS2812 timing, concurrent web traffic and actual OTA still
-require the bench checklist.
+One gun has passed USB upload, configuration read-back and API startup checks.
+RF range, target compatibility, power stability, IR/WS2812 timing, concurrent
+web traffic and actual OTA still require the bench checklist.
 
 ## UI development
 
 ```sh
-node scripts/preview.mjs --demo
+node scripts/preview.mjs
 # Open http://127.0.0.1:8766
 ```
 
 Preview fixtures are labeled demo; controls never send radio commands.
-Edit `web/index.html`, `web/style.css`, `web/model.mjs`, `web/app.js`, then
-run `node scripts/embed-dashboard.mjs`. The firmware embeds all assets into one
-page; no CDN, npm framework or separate web server is required.
+Edit `web/` and reload the website; no firmware upload is needed for UI changes.
+Demo is client-side; Real uses the gun API through the local authenticated proxy.
+[API / Android / standalone-game architecture](docs/api.md)
 
 Shared firmware logic is in `lib/LaserGame/`; build entry points in `firmware/`.
 PCBs, CAD, sound projects and photos remain in their original directories.

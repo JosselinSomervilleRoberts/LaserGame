@@ -68,7 +68,8 @@ enum Message : uint8_t {
   Game = 30, GameState = 31, Kill = 35, Respawns = 40, Deaths = 41,
   RespawnTime = 42, Duration = 43, LightsRule = 44, Lights = 45,
   Unpair = 50, Doom = 60, Telemetry = 70, ScorePoints = 71, ScoreStats = 72,
-  KillCredit = 73, Diagnostics = 74, Resources = 75, Uptime = 76
+  KillCredit = 73, Diagnostics = 74, Resources = 75, Uptime = 76, Capabilities = 77,
+  EnterMaintenance = 80, MaintenanceReply = 81
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {

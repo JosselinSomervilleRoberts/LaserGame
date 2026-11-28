@@ -3,7 +3,7 @@
 #include "radio.h"
 #include "fleet.h"
 #include "commands.h"
-#include "dashboard.h"
+#include "update_mode.h"
 
 namespace lasergame {
 struct RadioEvent { Mac from; uint32_t at = 0, value = 0; uint8_t id = 0; uint16_t match = 0; };
@@ -15,17 +15,16 @@ class Console {
   uint16_t currentMatch = 0;
   uint16_t lastMatch = 0;
   uint32_t lastStart = 0;
+  void end() { server.end(); enabled = false; }
   bool begin(const Mac& self) {
     if (self != hostMac() || !passwordConfigured()) return false;
     WiFi.mode(WIFI_AP_STA);
     const String ssid = "LaserGame-" + String(LASERGAME_HOST_PLAYER);
-    if (!WiFi.softAP(ssid.c_str(), LASERGAME_PASSWORD, kChannel, false, 2)) return false;
+    if (!WiFi.softAP(ssid.c_str(), LASERGAME_WIFI_PASSWORD, kChannel, false, 2)) return false;
     host = self;
     server.on("/", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
-      auto* response = request->beginResponse_P(200, "text/html", kDashboard);
-      response->addHeader("Cache-Control", "no-store");
-      request->send(response);
+      request->send(200, "application/json", "{\"apiVersion\":1,\"protocol\":4,\"devices\":\"/api/devices\",\"controls\":\"/api/control\",\"matches\":\"/api/match\",\"maintenance\":\"/api/maintenance\"}");
     });
     server.on("/api/devices", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
@@ -40,20 +39,23 @@ class Console {
     });
     server.on("/api/control", HTTP_POST, [this](AsyncWebServerRequest* request) { control(request); });
     server.on("/api/match", HTTP_POST, [this](AsyncWebServerRequest* request) { matchControl(request); });
+    server.on("/api/maintenance", HTTP_POST, [this](AsyncWebServerRequest* request) { maintenanceControl(request); });
     server.onNotFound([this](AsyncWebServerRequest* request) {
       if (authorize(request)) request->send(404, "text/plain", "Not found");
     });
     server.begin(); enabled = true;
-    Serial.printf("Dashboard: %s / http://192.168.4.1 (admin)\n", ssid.c_str());
+    Serial.printf("Game API: %s / http://192.168.4.1 (admin)\n", ssid.c_str());
     return true;
   }
   void observe(const Received& event, uint32_t now) {
     fleet.receive(event.from, event.packet, now);
+    if (event.packet.idMessage == MaintenanceReply && event.from == updateDevice &&
+        event.packet.reserved[0] == kProtocolVersion && (event.packet.value >> 8) == updateToken) updateStatus = event.packet.value & 255;
     const auto* reported = fleet.find(event.from);
     if (event.packet.idMessage == Telemetry && reported && isGun(event.from) &&
         reported->protocol == kProtocolVersion && reported->match && (reported->status & (1 << 10))) lastMatch = reported->match;
     if (!enabled || event.packet.idMessage == Ping || event.packet.idMessage == Pong ||
-        (event.packet.idMessage >= Telemetry && event.packet.idMessage <= Uptime && event.packet.idMessage != KillCredit)) return;
+        (event.packet.idMessage >= Telemetry && event.packet.idMessage <= Capabilities && event.packet.idMessage != KillCredit)) return;
     if (event.packet.idMessage == KillCredit) {
       for (int i = 0; i < eventCount; ++i) {
         const auto& previous = events[(eventHead + 20 - 1 - i) % 20];
@@ -94,6 +96,12 @@ class Console {
   uint8_t eventHead = 0, eventCount = 0;
   uint32_t rx = 0, queued = 0, delivered = 0, sendErrors = 0, deliveryErrors = 0;
   uint32_t invalid = 0, overflow = 0, serviceGap = 0;
+  Mac updateDevice;
+  uint32_t updateToken = 0, updateAt = 0;
+  uint8_t updateStatus = 0;
+  bool updateTransition() const {
+    return updateToken && (updateStatus == 0 || updateStatus == UpdateAccepted) && !elapsed(millis(), updateAt, 6000);
+  }
   bool authorize(AsyncWebServerRequest* request) {
     if (request->authenticate("admin", LASERGAME_PASSWORD)) return true;
     request->requestAuthentication(AsyncAuthType::AUTH_BASIC, "LaserGame");
@@ -107,7 +115,7 @@ class Console {
   }
   void writeSnapshot(Print& json) const {
     const uint32_t now = millis();
-    json.print("{\"demo\":false,\"hostPlayer\":" + String(LASERGAME_HOST_PLAYER) +
+    json.print("{\"apiVersion\":1,\"demo\":false,\"hostPlayer\":" + String(LASERGAME_HOST_PLAYER) +
       ",\"protocol\":4,\"match\":" + String(fleet.runningMatch(now) ? fleet.runningMatch(now) : lastMatch) +
       ",\"uptime\":" + String(now / 1000) + ",\"heap\":" + String(ESP.getFreeHeap()) +
       ",\"rx\":" + String(rx) + ",\"queued\":" + String(queued) + ",\"delivered\":" + String(delivered) +
@@ -129,6 +137,7 @@ class Console {
         ",\"age\":" + String(uint32_t(now - device.lastSeen) / 1000) + ",\"hue\":" + String(uint8_t(value)) +
         ",\"protocol\":" + String(device.protocol) + ",\"match\":" + String(device.match) +
         ",\"statusFresh\":" + (fresh ? "true" : "false") +
+        ",\"updateReady\":" + ((device.capabilities == 3 && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
         ",\"uptime\":" + (uptimeFresh ? String(device.uptime) : "null") +
         ",\"rx\":" + (diagnosticsFresh ? String(device.rx) : "null") +
         ",\"drops\":" + (diagnosticsFresh ? String(device.drops) : "null") +
@@ -156,7 +165,50 @@ class Console {
       json.print("{\"at\":" + String(event.at) + ",\"from\":\"" + macString(event.from) +
               "\",\"id\":" + String(event.id) + ",\"match\":" + String(event.match) + ",\"value\":" + String(event.value) + '}');
     }
-    json.print("]}");
+    json.print("],\"update\":");
+    if (updateToken) {
+      const String kind = isGun(updateDevice) ? "gun" : "target";
+      const char* state = updateStatus == UpdateAccepted ? "accepted" : updateStatus == UpdateBusy ? "busy" :
+                          updateStatus == UpdateDisabled ? "disabled" : elapsed(now, updateAt, 6000) ? "timeout" : "queued";
+      json.print("{\"token\":" + String(updateToken) + ",\"state\":\"" + state + "\",\"kind\":\"" + kind +
+                 "\",\"id\":" + String(updateDevice.bytes[5]) + ",\"ap\":\"lasergame-" + kind + "-" + String(updateDevice.bytes[5]) + "\"}");
+    } else json.print("null");
+    json.print('}');
+  }
+  void maintenanceControl(AsyncWebServerRequest* request) {
+    if (!authorize(request)) return;
+    if (!request->hasHeader("X-LaserGame-Control") || request->getHeader("X-LaserGame-Control")->value() != "1") {
+      request->send(403, "text/plain", "Missing control header"); return;
+    }
+    if (request->contentLength() > 256 || !request->hasParam("kind", true) || !request->hasParam("id", true)) {
+      request->send(400, "text/plain", "Invalid device"); return;
+    }
+    uint8_t id;
+    const String kind = request->getParam("kind", true)->value();
+    if (!parseDeviceId(request->getParam("id", true)->value().c_str(), id) ||
+        (kind != "gun" && kind != "target") || (kind == "gun" && id > kPlayers)) {
+      request->send(400, "text/plain", "Invalid device"); return;
+    }
+    Mac mac = gunMac(id);
+    if (kind == "target") mac.bytes[4] = 0x50;
+    const auto* device = fleet.find(mac);
+    if (!device || !device->online(millis()) || device->protocol != kProtocolVersion) {
+      request->send(409, "text/plain", "Device offline or outdated"); return;
+    }
+    if (device->capabilities != 3 || elapsed(millis(), device->capabilitiesAt, 4000)) {
+      request->send(409, "text/plain", "Remote update unavailable: install current firmware and configure its OTA password first"); return;
+    }
+    if (fleet.anyPlaying(millis())) { request->send(409, "text/plain", "Stop the match before updating"); return; }
+    if (updateToken && !updateStatus && !elapsed(millis(), updateAt, 6000)) {
+      request->send(409, "text/plain", "Update request pending"); return;
+    }
+    const uint32_t token = (os_random() & 0xffffff) | 1;
+    if (!commands.addDevice(mac, Packet(EnterMaintenance, token), millis())) {
+      request->send(409, "text/plain", "Command pending"); return;
+    }
+    updateDevice = mac; updateToken = token; updateAt = millis(); updateStatus = 0;
+    request->send(202, "application/json", "{\"token\":" + String(token) + ",\"kind\":\"" + kind +
+      "\",\"id\":" + String(id) + ",\"ap\":\"lasergame-" + kind + "-" + String(id) + "\"}");
   }
   void control(AsyncWebServerRequest* request) {
     if (!authorize(request)) return;
@@ -172,6 +224,7 @@ class Console {
     }
     const String action = request->getParam("action", true)->value();
     const bool start = action == "start";
+    if (start && updateTransition()) { request->send(409, "text/plain", "Device is entering update mode"); return; }
     Packet packet;
     if (start) packet = Packet(Game, 1).inSession(matchForStart(millis()));
     else if (action == "stop") {
@@ -195,6 +248,7 @@ class Console {
     }
     const String action = request->getParam("action", true)->value();
     const bool start = action == "start";
+    if (start && updateTransition()) { request->send(409, "text/plain", "Device is entering update mode"); return; }
     if (!start && action != "stop") { request->send(400, "text/plain", "Unknown action"); return; }
     if (start && fleet.runningMatch(millis())) { request->send(409, "text/plain", "Stop the current match first"); return; }
     uint8_t selected[kPlayers], count = 0;

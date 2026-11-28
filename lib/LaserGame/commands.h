@@ -9,12 +9,23 @@ struct Command {
   uint32_t lastSend = 0;
 };
 struct CommandQueue {
-  Command items[kPlayers];
+  Command items[32];
   bool add(uint8_t player, const Packet& packet, uint32_t now) {
     if (player < 1 || player > kPlayers || items[player - 1].remaining) return false;
     auto& entry = items[player - 1];
     entry.to = gunMac(player); entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
     return true;
+  }
+  bool addDevice(const Mac& mac, const Packet& packet, uint32_t now) {
+    if (isGun(mac)) return add(mac.bytes[5], packet, now);
+    if (!isTarget(mac)) return false;
+    for (int i = kPlayers; i < 32; ++i) if (items[i].to == mac && items[i].remaining) return false;
+    for (int i = kPlayers; i < 32; ++i) if (!items[i].remaining) {
+      auto& entry = items[i];
+      entry.to = mac; entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
+      return true;
+    }
+    return false;
   }
   bool next(uint32_t now, Outgoing& outgoing) {
     for (auto& entry : items) if (entry.remaining && elapsed(now, entry.lastSend, 250)) {

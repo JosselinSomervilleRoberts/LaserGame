@@ -1,7 +1,17 @@
-import {colors,esc,gunLabel,ready,scoreKnown,number,uptime,rankPlayers,deviceState,confirmed,messages,activeMatch,currentScore} from './model.mjs';
+import {colors,esc,gunLabel,ready,scoreKnown,number,uptime,rankPlayers,deviceState,confirmed,messages,activeMatch,currentScore,playerRoster,playerSignals} from './model.mjs';
+import {createDemoSource} from './demo.mjs';
 
 const byId = id => document.getElementById(id);
 let devices = [], meta = {}, feedHealthy = false, busy = false, selected = null, pending = null;
+const isPreview=['localhost','127.0.0.1','::1'].includes(location.hostname);
+let dataMode=isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,updateChoice=null;
+function chooseSource(mode) {
+  if(busy||pending||pendingUpdate||!['real','demo'].includes(mode))return;
+  dataMode=mode;generation++;inflight?.abort();clearTimeout(pollTimer);
+  devices=[];meta={};selected=null;feedHealthy=false;byId('notice').textContent='';
+  byId('realConnect').hidden=!(isPreview&&mode==='real');
+  byId('realPassword').value='';byId('feed').textContent=mode==='real'?'Real · connecting':'Demo';byId('hostMode').textContent=mode==='real'?'Connecting to game API':'Simulation · no device commands';render();poll();
+}
 const dot = online => '<span aria-hidden="true" class="status-dot' + (online ? ' on' : '') + '"></span>';
 const link = (on,name) => '<span aria-label="' + (name==='F'?'Front':'Rear') + (on?' linked':' unlinked') + '"><i aria-hidden="true" class="link-mark' + (on ? ' on' : '') + '"></i>' + name + '</span>';
 function put(id, html) {
@@ -17,13 +27,22 @@ function selectView(view) {
   if (!['scores','debug','guide'].includes(view)) return;
   for (const name of ['scores','debug','guide']) byId(name + 'View').hidden = name !== view;
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active',button.dataset.view === view));
-  byId('pageTitle').textContent = {scores:'Scoreboard',debug:'Device debug',guide:'Setup & protocol'}[view];
+  byId('pageTitle').textContent = {scores:'Players',debug:'Device debug',guide:'Setup & protocol'}[view];
   byId('matchButton').hidden = view !== 'scores';
 }
 function render() {
   const current = meta.match || activeMatch(devices);
+  const roster=playerRoster(devices);
   const guns = rankPlayers(devices,current), targets = devices.filter(d => d.kind === 'target').sort((a,b) => a.id-b.id);
-  if (!guns.some(d => d.id === selected)) selected = guns[0]?.id ?? null;
+  if(!roster.some(d=>d.id===selected))selected=guns[0]?.id??1;
+  for(const mode of ['real','demo']) {
+    byId(mode+'Source').setAttribute('aria-pressed',String(dataMode===mode));
+    byId(mode+'Source').disabled=busy||!!pending||!!pendingUpdate;
+  }
+  put('playerOverview',roster.map(d=>{
+    const signals=playerSignals(d,devices),state=d.seen?deviceState(d):'Not seen';
+    return '<button class="equipment-card '+(d.id===selected?'selected ':'')+(!d.seen?'never-seen':'')+'" data-select="'+d.id+'" aria-label="Select '+gunLabel(d.id)+'"><header><strong>'+gunLabel(d.id)+'</strong><span>'+esc(state)+'</span></header><div class="signals">'+signals.map(signal=>'<span class="signal '+signal.state+'"><i aria-hidden="true"></i><strong>'+signal.label+'</strong><small>'+signal.text+'</small></span>').join('')+'</div><footer>'+(scoreKnown(d)?number(d.score)+' points · '+number(d.kills)+(d.kills===1?' kill':' kills'):'No score report')+'</footer></button>';
+  }).join(''));
   byId('gunsCount').textContent = guns.filter(d => d.online).length;
   byId('readyCount').textContent = guns.filter(ready).length;
   byId('targetsCount').textContent = targets.filter(d => d.online).length;
@@ -31,23 +50,25 @@ function render() {
   byId('killCount').textContent = liveScores.length ? number(liveScores.reduce((sum,d) => sum + d.kills,0)) : '—';
   const playing = guns.filter(d => d.online && d.playing);
   byId('matchButton').textContent = playing.length ? 'Stop match' : 'Start match';
-  byId('matchButton').disabled = busy || !!pending || !feedHealthy || !(playing.length || guns.some(ready));
+  byId('matchButton').disabled = busy || !!pending || !!pendingUpdate || !feedHealthy || !(playing.length || guns.some(ready));
   byId('matchLabel').textContent = current ? (playing.length?'Match ':'Last match ') + current.toString(16).toUpperCase().padStart(4,'0') : playing.length?'Match unknown':'No active match';
   put('players', guns.length ? guns.map((d,index) => {
     const state = deviceState(d), known = scoreKnown(d), live = currentScore(d,current);
     return '<tr class="' + (selected === d.id ? 'selected' : '') + '"><td class="rank mono">' + (live ? index+1 : '—') + '</td><td><button class="player-select" data-select="' + esc(d.id) + '" aria-label="Select ' + gunLabel(d.id) + '"><span class="team-mark" style="background:' + colors[(d.hue >>> 5)&7] + '"></span><span><span class="player-name">' + gunLabel(d.id) + '</span><span class="links">' + link(d.online&&d.front,'F') + link(d.online&&d.back,'B') + '</span></span></button></td><td class="numeric score' + (!live ? ' stale' : '') + '" title="' + (live ? 'Live score' : known ? 'Last reported score' : 'No score report') + '">' + (known ? number(d.score) : '—') + '</td><td class="numeric muted">' + (known ? number(d.kills) + ' / ' + number(d.deaths) : '— / —') + '</td><td><span class="state' + (!d.online ? ' offline' : !ready(d) ? ' warning' : '') + '">' + dot(d.online) + esc(state) + '</span></td></tr>';
   }).join('') : '<tr><td colspan="5" class="empty">No gun reports · power on the equipment</td></tr>');
-  const d = guns.find(d => d.id === selected);
+  const d = roster.find(d => d.id === selected);
   byId('playerTitle').textContent = d ? gunLabel(d.id) : 'Player';
-  byId('playerProtocol').textContent = d ? 'Protocol ' + d.protocol : '—';
-  const disabled = busy || !!pending || !feedHealthy || !d?.online || d?.protocol !== 4 || d?.statusFresh === false;
-  put('playerDetail', d ? '<div class="identity mono">' + esc(d.mac) + '</div><div class="detail-grid"><div><span class="label">Score' + (current&&d.match!==current ? ' · previous match' : !d.scoreFresh ? ' · last report' : '') + '</span><strong>' + (scoreKnown(d) ? number(d.score) : '—') + '</strong></div><div><span class="label">Kills / deaths</span><strong>' + (scoreKnown(d) ? number(d.kills)+' / '+number(d.deaths) : '— / —') + '</strong></div><div><span class="label">Ammo</span><strong>' + (d.online ? number(d.ammo) : '—') + '</strong></div><div><span class="label">Respawns</span><strong>' + (d.online ? number(d.respawns) : '—') + '</strong></div></div><div class="detail-links"><span>' + dot(d.online&&d.front) + 'Front</span><span>' + dot(d.online&&d.back) + 'Back</span></div><div class="detail-actions"><button class="button primary" data-player="' + d.id + '" data-action="' + (d.playing ? 'stop' : 'start') + '"' + (disabled || (!d.playing&&!ready(d)) ? ' disabled' : '') + '>' + (d.playing ? 'Stop game' : playing.length ? 'Join match' : 'Start game') + '</button><button class="button" data-player="' + d.id + '" data-action="' + (d.lights ? 'lights-off' : 'lights-on') + '"' + (disabled ? ' disabled' : '') + '>' + (d.lights ? 'Lights off' : 'Lights on') + '</button></div><div class="detail-meta"><span>' + esc(deviceState(d)) + ' · last seen ' + esc(d.age) + 's ago</span><span>Uptime ' + uptime(d.uptime) + '</span></div>' : '<p class="empty">Select a player</p>');
+  byId('playerProtocol').textContent = d?.seen ? 'Protocol ' + d.protocol : 'Not seen';
+  const disabled = busy || !!pending || !!pendingUpdate || !feedHealthy || !d?.online || d?.protocol !== 4 || d?.statusFresh === false;
+  put('playerDetail', d ? '<div class="identity mono">' + (d.mac?esc(d.mac):'No device report') + '</div><div class="detail-grid"><div><span class="label">Score' + (current&&d.match!==current ? ' · previous match' : d.seen&&!d.scoreFresh ? ' · last report' : '') + '</span><strong>' + (scoreKnown(d) ? number(d.score) : '—') + '</strong></div><div><span class="label">Kills / deaths</span><strong>' + (scoreKnown(d) ? number(d.kills)+' / '+number(d.deaths) : '— / —') + '</strong></div><div><span class="label">Ammo</span><strong>' + (d.online ? number(d.ammo) : '—') + '</strong></div><div><span class="label">Respawns</span><strong>' + (d.online ? number(d.respawns) : '—') + '</strong></div></div><div class="detail-links"><span>' + dot(d.online&&d.front) + 'Front</span><span>' + dot(d.online&&d.back) + 'Back</span></div><div class="detail-actions"><button class="button primary" data-player="' + d.id + '" data-action="' + (d.playing ? 'stop' : 'start') + '"' + (disabled || (!d.playing&&!ready(d)) ? ' disabled' : '') + '>' + (d.playing ? 'Stop game' : playing.length ? 'Join match' : 'Start game') + '</button><button class="button" data-player="' + d.id + '" data-action="' + (d.lights ? 'lights-off' : 'lights-on') + '"' + (disabled ? ' disabled' : '') + '>' + (d.lights ? 'Lights off' : 'Lights on') + '</button></div><div class="detail-meta"><span>' + esc(deviceState(d)) + ' · last seen ' + esc(d.age) + 's ago</span><span>Uptime ' + uptime(d.uptime) + '</span></div>' : '<p class="empty">Select a player</p>');
   put('targets', targets.length ? targets.map(d => '<tr><td class="mono">' + esc(d.mac) + '</td><td>' + esc(d.position) + '</td><td><span class="state' + (!d.online ? ' offline' : '') + '">' + dot(d.online) + (d.online ? 'Online' : 'Offline') + '</span></td><td>' + (!d.online ? 'Unknown' : d.linked ? gunLabel(d.gun) : d.paired ? gunLabel(d.gun)+' · reconnecting' : 'Unpaired') + '</td><td class="numeric muted">' + esc(d.age) + 's</td></tr>').join('') : '<tr><td colspan="5" class="empty">No target reports</td></tr>');
   put('hostMetrics', [['RX packets',number(meta.rx),'Validated frames'],['TX delivered',number(meta.delivered),number(meta.deliveryErrors)+' radio failures'],['Host heap',Number.isFinite(meta.heap)?number(Math.round(meta.heap/1024))+' KB':'—','Free memory'],['Loop gap',number(meta.serviceGap)+' ms',number(meta.malformed)+' invalid · '+number(meta.overflow)+' overflow']].map(([label,value,note]) => '<div class="metric"><span class="label">'+label+'</span><strong>'+value+'</strong><small>'+note+'</small></div>').join(''));
-  put('equipment', devices.length ? [...devices].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id-b.id).map(d => '<tr><td><strong>'+ (d.kind==='gun'?gunLabel(d.id):'Target '+d.id) +'</strong><div class="mono muted small">'+esc(d.mac)+'</div></td><td>'+dot(d.online)+(d.online?'Online':'Offline')+'</td><td>'+esc(deviceState(d))+'</td><td class="numeric">'+uptime(d.uptime)+'</td><td class="numeric">'+(d.online&&Number.isFinite(d.heap)?number(Math.round(d.heap/1024))+' KB':'—')+'</td><td class="numeric'+(d.gap>=300?' warning-text':'')+'">'+(d.online&&Number.isFinite(d.gap)?number(d.gap)+' ms':'—')+'</td><td class="numeric'+(d.drops?' warning-text':'')+'">'+(d.online?number(d.rx)+' / '+number(d.drops):'—')+'</td></tr>').join('') : '<tr><td colspan="7" class="empty">No device reports</td></tr>');
+  const updatingBlocked=busy||!!pending||!!pendingUpdate||!feedHealthy||devices.some(d=>d.kind==='gun'&&d.online&&d.playing);
+  put('equipment', devices.length ? [...devices].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id-b.id).map(d => '<tr><td><strong>'+ (d.kind==='gun'?gunLabel(d.id):'Target '+d.id) +'</strong><div class="mono muted small">'+esc(d.mac)+'</div></td><td>'+dot(d.online)+(d.online?'Online':'Offline')+'</td><td>'+esc(deviceState(d))+'</td><td class="numeric">'+uptime(d.uptime)+'</td><td class="numeric">'+(d.online&&Number.isFinite(d.heap)?number(Math.round(d.heap/1024))+' KB':'—')+'</td><td class="numeric'+(d.gap>=300?' warning-text':'')+'">'+(d.online&&Number.isFinite(d.gap)?number(d.gap)+' ms':'—')+'</td><td class="numeric'+(d.drops?' warning-text':'')+'">'+(d.online?number(d.rx)+' / '+number(d.drops):'—')+'</td><td><button class="button update-button" data-update-id="'+d.id+'" data-kind="'+d.kind+'"'+(updatingBlocked||!d.online||!d.updateReady?' disabled':'')+' title="Stop the match first; current firmware and an OTA password are required">Wi-Fi update</button></td></tr>').join('') : '<tr><td colspan="8" class="empty">No device reports</td></tr>');
   put('trace', meta.events?.length ? meta.events.map(event => '<tr><td class="muted">'+uptime(event.at/1000)+'</td><td>'+esc(event.from)+'</td><td>'+esc(messages[event.id]??'Message '+event.id)+' <span class="muted">'+event.id+'</span></td><td class="numeric muted">0x'+Number(event.value).toString(16).padStart(8,'0')+'</td></tr>').join('') : '<tr><td colspan="4" class="empty">No application events yet</td></tr>');
 }
 async function send(player,action) {
+  if(dataMode==='demo')return demo.control(action,player);
   const response = await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({player,action}),signal:AbortSignal.timeout(3500)});
   if (!response.ok) throw new Error(await response.text());
   return response.json();
@@ -59,7 +80,8 @@ async function control(action,player=null,stopConfirmed=false) {
   busy=true; render();
   try {
     let result;
-    if (player!==null) result=await send(player,action);
+    if(dataMode==='demo')result=demo.control(action,player);
+    else if (player!==null) result=await send(player,action);
     else {
       const response=await fetch('/api/match',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({action}),signal:AbortSignal.timeout(3500)});
       if(!response.ok) throw new Error(await response.text());
@@ -71,25 +93,79 @@ async function control(action,player=null,stopConfirmed=false) {
   finally{busy=false;render();}
 }
 async function poll() {
+  const epoch=generation,mode=dataMode;
   try {
-    const response=await fetch('/api/devices',{cache:'no-store',signal:AbortSignal.timeout(3500)});
-    if(!response.ok) throw new Error('Host returned '+response.status);
-    const data=await response.json();
-    if(!Array.isArray(data.devices)) throw new Error('Invalid device report');
+    let data;
+    if(mode==='demo')data=demo.snapshot();
+    else {
+      inflight=new AbortController();
+      const controller=inflight,timeout=setTimeout(()=>controller.abort(),3500);
+      let response;
+      try{response=await fetch('/api/devices',{cache:'no-store',signal:controller.signal});}finally{clearTimeout(timeout);}
+      if(!response.ok)throw new Error('Real host unavailable');
+      data=await response.json();
+      if(data.demo!==false)throw new Error('Real mode refused simulated data');
+    }
+    if(epoch!==generation)return;
+    if(!Array.isArray(data.devices))throw new Error('Invalid device report');
     devices=data.devices;meta=data;feedHealthy=true;
-    byId('feed').textContent=data.demo?'Demo':'Live';
-    byId('feedDot').className='status-dot '+(data.demo?'demo':'on');
-    byId('hostMode').textContent=data.demo?'Preview · no hardware':'AP + ESP-NOW · channel 1';
+    byId('feed').textContent=mode==='demo'?'Demo':'Real · connected';
+    byId('feedDot').className='status-dot '+(mode==='demo'?'demo':'on');
+    byId('hostMode').textContent=mode==='demo'?'Simulation · no device commands':'AP + ESP-NOW · channel 1';
     byId('hostLabel').textContent=gunLabel(data.hostPlayer??1);
     byId('apName').textContent='LaserGame-'+(data.hostPlayer??1);
-    document.querySelector('.topbar').dataset.feed=data.demo?'Demo':'Live';
     byId('updated').textContent=new Date().toLocaleTimeString('en-GB');
-    if(pending && confirmed(pending,devices)) {pending=null;byId('notice').textContent='Confirmed by device reports';}
-    else if(pending && Date.now()>pending.until) {pending=null;byId('notice').textContent='Not confirmed · check device links';}
+    if(mode==='real')byId('realConnect').hidden=true;
+    if(pending&&confirmed(pending,devices)){pending=null;byId('notice').textContent=mode==='demo'?'Demo state updated':'Confirmed by device reports';}
+    else if(pending&&Date.now()>pending.until){pending=null;byId('notice').textContent='Not confirmed · check device links';}
+    if(pendingUpdate&&data.update?.token===pendingUpdate.token&&data.update.state!=='queued') {
+      const job=data.update;
+      byId('notice').textContent=job.state==='accepted'?(mode==='demo'?'Demo update mode simulated · no hardware changed':'Accepted · wait 3 seconds, then join '+job.ap+' and use the Wi-Fi update guide'):'Update not accepted · '+job.state;
+      pendingUpdate=null;
+    }
     render();
-  }catch(error){feedHealthy=false;devices=devices.map(d=>({...d,online:false,scoreFresh:false}));byId('feed').textContent='Host unavailable';byId('feedDot').className='status-dot';document.querySelector('.topbar').dataset.feed='Offline';render();}
-  finally{setTimeout(poll,1000);}
+  } catch(error) {
+    if(epoch!==generation)return;
+    feedHealthy=false;devices=devices.map(d=>({...d,online:false,scoreFresh:false}));
+    byId('feed').textContent='Real · unavailable';byId('feedDot').className='status-dot';
+    if(isPreview&&mode==='real')byId('realConnect').hidden=false;
+    byId('notice').textContent=error.message;
+    if(pending&&Date.now()>pending.until)pending=null;
+    if(pendingUpdate&&Date.now()>pendingUpdate.until){byId('notice').textContent='No update confirmation · check the requested device Wi-Fi AP';pendingUpdate=null;}
+    render();
+  } finally {if(epoch===generation)pollTimer=setTimeout(poll,1000);}
 }
+async function requestUpdate(kind,id,confirmedUpdate=false) {
+  if(busy||pending||pendingUpdate||!feedHealthy)return;
+  if(!confirmedUpdate){updateChoice={kind,id};byId('updateQuestion').textContent='Enter Wi-Fi update mode on '+(kind==='gun'?gunLabel(id):'target '+id)+'?';byId('updateConfirm').hidden=false;return;}
+  byId('updateConfirm').hidden=true;busy=true;render();
+  try {
+    let result;
+    if(dataMode==='demo')result=demo.maintenance(kind,id);
+    else {
+      const response=await fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({kind,id}),signal:AbortSignal.timeout(3500)});
+      if(!response.ok)throw new Error(await response.text());
+      result=await response.json();
+    }
+    pendingUpdate={...result,until:Date.now()+6000};
+    byId('notice').textContent='Update mode queued · waiting for device acknowledgement';
+  }catch(error){byId('notice').textContent='Update failed · '+error.message;}
+  finally{busy=false;render();}
+}
+document.querySelectorAll('[data-source]').forEach(button=>button.addEventListener('click',()=>chooseSource(button.dataset.source)));
+byId('connectForm').addEventListener('submit',async event=>{
+  event.preventDefault();if(busy)return;generation++;inflight?.abort();clearTimeout(pollTimer);devices=[];meta={};feedHealthy=false;dataMode='real';busy=true;render();
+  try {
+    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({url:byId('realAddress').value,password:byId('realPassword').value}),signal:AbortSignal.timeout(5000)});
+    if(!response.ok)throw new Error(await response.text());
+    busy=false;chooseSource('real');
+  }catch(error){busy=false;chooseSource('real');byId('notice').textContent=error.message;}
+  finally{byId('realPassword').value='';busy=false;render();}
+});
+byId('playerOverview').addEventListener('click',event=>{const button=event.target.closest('[data-select]');if(button){selected=Number(button.dataset.select);render();}});
+byId('equipment').addEventListener('click',event=>{const button=event.target.closest('[data-update-id]');if(button&&!button.disabled)requestUpdate(button.dataset.kind,Number(button.dataset.updateId));});
+byId('cancelUpdate').addEventListener('click',()=>{byId('updateConfirm').hidden=true;updateChoice=null;});
+byId('confirmUpdate').addEventListener('click',()=>{if(updateChoice)requestUpdate(updateChoice.kind,updateChoice.id,true);});
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>selectView(button.dataset.view)));
 document.querySelector('.brand').addEventListener('click',event=>{event.preventDefault();selectView('scores');});
 document.querySelectorAll('[data-topic]').forEach(button=>button.addEventListener('click',()=>{
@@ -102,7 +178,7 @@ byId('matchButton').addEventListener('click',()=>control(devices.some(d=>d.kind=
 byId('cancelStop').addEventListener('click',()=>{byId('stopConfirm').hidden=true;byId('matchButton').focus();});
 byId('confirmStop').addEventListener('click',()=>control('stop',null,true));
 byId('export').addEventListener('click',()=>{
-  const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),feedHealthy,...meta,devices},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({source:dataMode,exportedAt:new Date().toISOString(),feedHealthy,...meta,devices},null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download='lasergame-diagnostics.json';anchor.click();URL.revokeObjectURL(url);
 });
 selectView(location.hash.slice(1)||'scores');

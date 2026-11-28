@@ -24,6 +24,9 @@ The signature is the front/rear pair of indicators next to each gun.
 - Motion: short surface/color changes only; reduced-motion support.
 
 Preview fixtures are explicitly labeled demo and never control radio hardware.
-Firmware serves the same UI as one embedded page, without an asset server.
+The laptop serves the UI; firmware serves only a stable API. The homepage has
+all nine supported player slots with separate gun/front/rear status strips.
+Real and Demo are separate data sources; Demo never sends hardware commands.
+At the user's request, localized neon-style light is confined to those strips.
 
 Applied with **unslop by Damir Sokolovsky (@heydamir)**, CC BY 4.0.

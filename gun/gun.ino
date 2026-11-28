@@ -143,12 +143,23 @@ lasergame::GunConnection connection;
 lasergame::HitReceiver hitReceiver;
 lasergame::Scores scores;
 lasergame::Console fieldConsole;
+lasergame::UpdateMode updateMode;
 lasergame::Mac controller;
 lasergame::Mac savedTargets[2];
 uint32_t lastTelemetry = 0;
 bool servicingNetwork = false;
 uint32_t lastService = 0, maxServiceGap = 0, lastCreditReport = 0;
 uint8_t creditPlayer = 1;
+void enterRequestedMaintenance() {
+  if (!updateMode.ready(millis())) return;
+  updateMode.pending = false;
+  fieldConsole.end();
+  esp_now_deinit(); radio.ready = false;
+  digitalWrite(laser, LOW);
+  maintenanceMode = true;
+  maintenance.begin("gun", player);
+  lcd.clear(); lcd.print("WiFi maintenance");
+}
 
 void persistScores() {
   EEPROM.put(101, scores);
@@ -204,7 +215,15 @@ void handleGameMessage(const lasergame::Received& event) {
 }
 
 void handleValidatedGameMessage(const lasergame::Received& event) {
-  if(myData.idMessage == 10) { // On est touché
+  if (myData.idMessage == lasergame::EnterMaintenance) {
+    const uint8_t reply = updateMode.receive(event.from, myData, started, lasergame::passwordConfigured(), millis());
+    if (reply) {
+      const Packet ack(lasergame::MaintenanceReply, lasergame::updateReply(myData.value, reply));
+      if (lasergame::Mac(addressSelf) == lasergame::hostMac()) fieldConsole.observe({lasergame::Mac(addressSelf), ack}, millis());
+      else radio.send(lasergame::hostMac(), ack);
+    }
+  }
+  else if(myData.idMessage == 10) { // On est touché
     lasergame::Shot shot;
     uint8_t target;
     const int slot = connection.slot(event.from);
@@ -217,6 +236,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
   }
 
   else if (myData.idMessage == lasergame::Game) {
+    if (updateMode.pending && myData.value == 1) return;
     if (!lasergame::validGamePacket(myData, scores.match)) return;
     if (!started && myData.value == 1 && connection.ready()) startGame(myData.session());
     else if (started && myData.value == 2 && myData.session() == scores.match) stopperPartie();
@@ -299,7 +319,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
 }
 
 void startGame(uint16_t match) {
-  if (!match) return;
+  if (!match || maintenanceMode || updateMode.pending) return;
   if (scores.match != match) scores.reset(match);
   fieldConsole.lastMatch = match;
   Serial.printf("Match %04x started\n", match);
@@ -340,7 +360,7 @@ void startGame(uint16_t match) {
 void recupererParametres() {
 
   // ADMIN rights
-   admin = (EEPROM.read(189) == 1);
+   admin = (EEPROM.read(189) == 1) || (lasergame::Mac(addressSelf) == controller);
 
    // Cheats
    invincible = ((EEPROM.read(190) == 1) and admin);
@@ -469,7 +489,7 @@ void setup() {
   }
   if (maintenanceMode) {
     digitalWrite(laser, LOW);
-    if (!maintenance.begin("gun")) {
+    if (!maintenance.begin("gun", EEPROM.read(30))) {
       lcd.clear();
       lcd.print("Set OTA password");
     } else {
@@ -561,7 +581,7 @@ long chooseValue(String titre, int baseValue, long multiplier, String unite) {
   lcd.setCursor(0,1);
   lcd.print("<              >");
 
-  while(not(checkButtonPress(1))) {
+  while(!maintenanceMode && not(checkButtonPress(1))) {
     if(checkButtonPress(0)) { // Bleu
       if(k < 10)
         inc = 1;
@@ -614,7 +634,7 @@ bool chooseBinary(String titre, bool baseValue) {
   int k = baseValue;
   bool changed = true;
 
-  while(not(checkButtonPress(1))) {
+  while(!maintenanceMode && not(checkButtonPress(1))) {
     if(checkButtonPress(0)) { // Bleu
       k = true;
       changed = true;
@@ -1041,7 +1061,8 @@ void affichage() {
 }
 
 void verifierConnexion() {
-  if (servicingNetwork || maintenanceMode) return;
+  if (maintenanceMode) { maintenance.handle(); return; }
+  if (servicingNetwork) return;
   servicingNetwork = true;
   // Preserve menu/broadcast payloads while handling incoming game events.
   const Packet previous = myData;
@@ -1099,6 +1120,7 @@ void verifierConnexion() {
     publish(Packet(lasergame::Resources, min(uint32_t(ESP.getFreeHeap()), uint32_t(65535)) |
             (min(maxServiceGap, uint32_t(65535)) << 16)));
     publish(Packet(lasergame::Uptime, now / 1000));
+    publish(Packet(lasergame::Capabilities, 2 | uint32_t(lasergame::passwordConfigured())));
     fieldConsole.metrics(radio, maxServiceGap);
     maxServiceGap = 0;
     lastTelemetry = now;
@@ -1118,6 +1140,7 @@ void verifierConnexion() {
   }
   myData = previous;
   servicingNetwork = false;
+  enterRequestedMaintenance();
 }
 
 void choixEquipe() {
@@ -1218,6 +1241,7 @@ void choixEquipe() {
 }
 
 void loop() {
+  enterRequestedMaintenance();
   if (maintenanceMode) { maintenance.handle(); delay(1); return; }
   if (!radio.ready) { digitalWrite(laser, LOW); delay(10); return; }
   verifierConnexion();
@@ -1410,7 +1434,7 @@ void stopperPartie() {
   sendParametersCibles();
 
   // Reset cheats and rights
-  admin = false;
+  admin = (lasergame::Mac(addressSelf) == controller);
   invincible = false;
   munitions_illim = false;
   rapidFire = false;
@@ -1419,7 +1443,7 @@ void stopperPartie() {
   EEPROM.write(100, 0);
 
   // ADMIN rights
-   EEPROM.write(189, 0); // false
+   EEPROM.write(189, admin);
 
    // Cheats
    EEPROM.write(190, invincible);

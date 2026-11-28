@@ -3,7 +3,8 @@
 Host tests cover the shared packet/state machines and dashboard rendering.
 Firmware builds validate the actual ESP8266 API and library versions. Neither
 proves wiring, battery stability, RF range, WS2812 interrupt timing or real OTA.
-No physical boards were flashed or tested during this cleanup.
+One gun has passed USB upload, configuration read-back and API startup checks.
+The full target/game/OTA acceptance checklist has not been run.
 
 Before a game, test one gun and a reciprocal front/back pair, then all players:
 

@@ -16,6 +16,7 @@ export function rankPlayers(devices,match=activeMatch(devices)) {
   });
 }
 export function deviceState(d) {
+  if (d.seen === false) return 'Not seen';
   if (!d.online) return 'Offline';
   if (d.protocol !== 4) return 'Update firmware';
   if (d.statusFresh === false) return 'Status stale';
@@ -34,4 +35,21 @@ export function confirmed(pending, devices) {
     return !!d.lights === (pending.action === 'lights-on');
   });
 }
-export const messages = {1:'Pair front',2:'Pair accepted',3:'Invite rear',4:'Reconnect',5:'Heartbeat',6:'Heartbeat reply',7:'Probe',8:'Probe reply',10:'Hit',15:'Pair rear',16:'Target state',18:'Hit ack',30:'Game control',40:'Respawns',41:'Base returns',42:'Respawn time',43:'Game duration',44:'Lights',50:'Unpair',60:'Eliminate',73:'Kill credit'};
+export function playerRoster(devices) {
+  return Array.from({length:9},(_,index)=> {
+    const id=index+1,gun=devices.find(d=>d.kind==='gun'&&d.id===id);
+    return gun?{...gun,seen:true}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0};
+  });
+}
+export function playerSignals(gun,devices) {
+  const result=[{label:'Gun',state:gun.seen===false?'unknown':gun.online?'on':'off',text:gun.seen===false?'Not seen':gun.online?'Online':'Offline'}];
+  for(const [position,field] of [['Front','front'],['Back','back']]) {
+    const target=devices.filter(d=>d.kind==='target'&&d.gun===gun.id&&d.position===position).sort((a,b)=>Number(b.online)-Number(a.online)||(a.age??Infinity)-(b.age??Infinity))[0];
+    let state='unknown',text='Not seen';
+    if(target){state=!target.online?'off':target.linked&&gun.online&&gun.statusFresh!==false&&gun[field]?'on':'warn';text=state==='off'?'Offline':state==='on'?'Linked':'No link';}
+    else if(gun.online&&gun.statusFresh!==false){state=gun[field]?'on':'warn';text=gun[field]?'Linked':'No link';}
+    result.push({label:position,state,text});
+  }
+  return result;
+}
+export const messages = {1:'Pair front',2:'Pair accepted',3:'Invite rear',4:'Reconnect',5:'Heartbeat',6:'Heartbeat reply',7:'Probe',8:'Probe reply',10:'Hit',15:'Pair rear',16:'Target state',18:'Hit ack',30:'Game control',40:'Respawns',41:'Base returns',42:'Respawn time',43:'Game duration',44:'Lights',50:'Unpair',60:'Eliminate',73:'Kill credit',77:'Capabilities',80:'Enter update mode',81:'Update acknowledgement'};
