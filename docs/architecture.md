@@ -1,13 +1,15 @@
 # Code map and cleanup scope
 
 The original project has five Arduino sketches. The gun owns health, ammo,
-respawns and game rules; targets report IR hits and mirror the gun's state.
+respawns, scores and game rules; targets report IR hits and mirror gun state.
 Front/back targets are a configured pair. ESP-NOW uses custom station MACs;
 normal Wi-Fi association is not needed during play.
 
 The gun's LCD menus are still button-driven. Only the pistol is enabled;
-shotgun/continuous-laser code and legacy score arrays are historical, not a
-reason to enable new game modes. The DFPlayer's per-board track order is stored
+shotgun/continuous-laser code is historical, not a reason to enable new game modes.
+Legacy score arrays were replaced with match-scoped cumulative credit counters.
+The configured existing host gun serves the async console while still playing.
+The DFPlayer's per-board track order is stored
 in EEPROM. Provisioning sketches are separate because they overwrite identity
 and saved state. CAD, PCB and sound-project files are source assets, not code.
 

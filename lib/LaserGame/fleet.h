@@ -4,36 +4,82 @@
 namespace lasergame {
 struct Device {
   Mac mac;
-  uint32_t status = 0, lastSeen = 0;
-  bool seen = false;
+  uint32_t status = 0, lastSeen = 0, statusAt = 0;
+  uint16_t match = 0, kills = 0, deaths = 0, heap = 0, gap = 0;
+  int32_t score = 0;
+  uint32_t scoreAt = 0, statsAt = 0, rx = 0, drops = 0, uptime = 0;
+  uint32_t diagnosticsAt = 0, resourcesAt = 0, uptimeAt = 0;
+  uint8_t protocol = 0;
+  bool seen = false, hasStatus = false, hasScore = false, hasStats = false;
+  bool hasDiagnostics = false, hasResources = false, hasUptime = false;
   bool online(uint32_t now) const { return seen && !elapsed(now, lastSeen, 4000); }
+  bool statusFresh(uint32_t now) const { return hasStatus && !elapsed(now, statusAt, 4000); }
+  bool scoreKnown() const { return match && hasScore && hasStats; }
+  bool scoreFresh(uint32_t now) const {
+    return scoreKnown() && statusFresh(now) && !elapsed(now, scoreAt, 4000) && !elapsed(now, statsAt, 4000);
+  }
 };
 class Fleet {
  public:
   Device devices[32];
   uint32_t dropped = 0;
-  void receive(const Mac& from, const Packet& packet, uint32_t now) {
-    if (packet.idMessage != Telemetry || (!isGun(from) && !isTarget(from))) return;
-    if (isGun(from)) {
-      if ((packet.value & 0xe000) || (uint8_t(packet.value) % 32) ||
-          ((packet.value >> 16) & 255) > 50) return;
-    } else if ((packet.value & 0xff00f800) || (uint8_t(packet.value) % 32) ||
-               ((packet.value >> 16) & 255) > kPlayers) return;
-    Device* entry = find(from);
-    if (!entry) {
-      for (auto& candidate : devices) if (!candidate.seen) { entry = &candidate; break; }
-    }
-    if (!entry) { ++dropped; return; }
-    entry->mac = from; entry->status = packet.value; entry->lastSeen = now; entry->seen = true;
-  }
   Device* find(const Mac& mac) {
     for (auto& device : devices) if (device.seen && device.mac == mac) return &device;
     return nullptr;
   }
+  void receive(const Mac& from, const Packet& packet, uint32_t now) {
+    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || packet.idMessage > Uptime ||
+        packet.idMessage == KillCredit) return;
+    if (packet.idMessage == Telemetry) {
+      if (isGun(from)) {
+        if ((packet.value & 0xe000) || (uint8_t(packet.value) % 32) ||
+            ((packet.value >> 16) & 255) > 50) return;
+      } else if ((packet.value & 0xff00f800) || (uint8_t(packet.value) % 32) ||
+                 ((packet.value >> 16) & 255) > kPlayers) return;
+    } else if (packet.reserved[0] != kProtocolVersion) return;
+    Device* entry = find(from);
+    if (!entry) for (auto& candidate : devices) if (!candidate.seen) { entry = &candidate; break; }
+    if (!entry) { ++dropped; return; }
+    entry->mac = from; entry->lastSeen = now; entry->seen = true;
+    switch (packet.idMessage) {
+      case Telemetry:
+        if (entry->match != packet.session()) entry->hasScore = entry->hasStats = false;
+        entry->match = packet.session();
+        entry->protocol = packet.reserved[0];
+        entry->status = packet.value; entry->statusAt = now; entry->hasStatus = true;
+        break;
+      case ScorePoints:
+      case ScoreStats:
+        if (!isGun(from) || !entry->hasStatus || !entry->match || packet.session() != entry->match) return;
+        if (packet.idMessage == ScorePoints) {
+          entry->score = static_cast<int32_t>(packet.value); entry->scoreAt = now; entry->hasScore = true;
+        } else {
+          entry->kills = packet.value & 65535; entry->deaths = packet.value >> 16;
+          entry->statsAt = now; entry->hasStats = true;
+        }
+        break;
+      case Diagnostics:
+        entry->rx = packet.value & 65535; entry->drops = packet.value >> 16; entry->hasDiagnostics = true; entry->diagnosticsAt = now;
+        break;
+      case Resources:
+        entry->heap = packet.value & 65535; entry->gap = packet.value >> 16; entry->hasResources = true; entry->resourcesAt = now;
+        break;
+      case Uptime:
+        entry->uptime = packet.value; entry->hasUptime = true; entry->uptimeAt = now;
+        break;
+      default: break;
+    }
+  }
   bool canControl(const Mac& mac, uint32_t now, bool start) {
     Device* device = find(mac);
-    return isGun(mac) && device && device->online(now) &&
+    return isGun(mac) && device && device->online(now) && device->statusFresh(now) &&
+           device->protocol == kProtocolVersion &&
            (!start || ((device->status & 0x300) == 0x300));
+  }
+  uint16_t runningMatch(uint32_t now) const {
+    for (const auto& device : devices)
+      if (isGun(device.mac) && device.statusFresh(now) && (device.status & (1 << 10)) && device.match) return device.match;
+    return 0;
   }
 };
 inline bool parsePlayer(const char* text, uint8_t& player) {

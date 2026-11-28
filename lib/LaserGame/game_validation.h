@@ -4,7 +4,7 @@
 namespace lasergame {
 inline bool isControl(uint8_t id) { return id == Game || (id >= Respawns && id <= LightsRule) || id == Doom; }
 inline bool validControl(const Mac& from, const Mac& controller, const Packet& packet) {
-  if (from != controller && from != gatewayMac()) return false;
+  if (from != controller && from != hostMac()) return false;
   switch (packet.idMessage) {
     case Game: return packet.value == 1 || packet.value == 2;
     case Respawns: case Deaths: case RespawnTime: case Duration: return packet.value <= 255;
@@ -16,6 +16,11 @@ inline bool validControl(const Mac& from, const Mac& controller, const Packet& p
 inline bool validKill(const Mac& from, uint32_t value) {
   const uint8_t victim = value & 15, target = (value >> 5) & 3;
   return isGun(from) && victim == from.bytes[5] && (target == 1 || target == 2) && value < 128;
+}
+inline bool validGamePacket(const Packet& packet, uint16_t currentMatch) {
+  if (packet.idMessage != Game || packet.reserved[0] != kProtocolVersion) return false;
+  if (packet.value == 1) return packet.session() != 0;
+  return packet.value == 2 && packet.session() == currentMatch;
 }
 inline bool matchesCode(const uint8_t* expected, size_t length, const uint8_t* entered, size_t enteredLength) {
   return enteredLength == length && memcmp(expected, entered, length) == 0;

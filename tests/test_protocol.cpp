@@ -5,6 +5,8 @@
 #include "fleet.h"
 #include "hits.h"
 #include "game_validation.h"
+#include "scoring.h"
+#include "commands.h"
 
 using namespace lasergame;
 static int checks = 0;
@@ -197,14 +199,14 @@ int main() {
   connectionTests();
   pairingTests();
   CHECK(validControl(gunMac(1), gunMac(1), Packet(Game, 1)));
-  CHECK(validControl(gatewayMac(), gunMac(1), Packet(Game, 2)));
+  CHECK(validControl(hostMac(), gunMac(1), Packet(Game, 2)));
   CHECK(!validControl(gunMac(2), gunMac(1), Packet(Game, 1)));
   CHECK(!validControl(targetMac(1), gunMac(1), Packet(Game, 1)));
-  CHECK(!validControl(gatewayMac(), gunMac(1), Packet(Game, 3)));
-  CHECK(validControl(gatewayMac(), gunMac(1), Packet(RespawnTime, 255)));
-  CHECK(!validControl(gatewayMac(), gunMac(1), Packet(RespawnTime, 256)));
-  CHECK(!validControl(gatewayMac(), gunMac(1), Packet(LightsRule, 2)));
-  CHECK(!validControl(gatewayMac(), gunMac(1), Packet(Doom, 31)));
+  CHECK(!validControl(hostMac(), gunMac(1), Packet(Game, 3)));
+  CHECK(validControl(hostMac(), gunMac(1), Packet(RespawnTime, 255)));
+  CHECK(!validControl(hostMac(), gunMac(1), Packet(RespawnTime, 256)));
+  CHECK(!validControl(hostMac(), gunMac(1), Packet(LightsRule, 2)));
+  CHECK(!validControl(hostMac(), gunMac(1), Packet(Doom, 31)));
   CHECK(validKill(gunMac(9), 9 | (2 << 5)));
   CHECK(!validKill(gunMac(8), 9 | (2 << 5)));
   CHECK(!validKill(gunMac(9), 9));

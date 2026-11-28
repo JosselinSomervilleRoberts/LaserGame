@@ -2,10 +2,12 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include "settings.h"
 
 namespace lasergame {
 constexpr uint8_t kChannel = 1;
 constexpr uint8_t kPlayers = 9;
+constexpr uint8_t kProtocolVersion = 4;
 constexpr uint32_t kHeartbeatMs = 300;
 constexpr uint32_t kRetryMs = 1000;
 constexpr uint32_t kTimeoutMs = 3000;
@@ -36,6 +38,7 @@ inline Mac gatewayMac() {
   const uint8_t bytes[] = {0x32,0x32,0x32,0x32,0x40,1};
   return Mac(bytes);
 }
+inline Mac hostMac() { return gunMac(LASERGAME_HOST_PLAYER); }
 inline bool isGun(const Mac& mac) {
   return mac.bytes[5] >= 1 && mac.bytes[5] <= kPlayers && mac == gunMac(mac.bytes[5]);
 }
@@ -48,10 +51,12 @@ inline bool isTarget(const Mac& mac) {
 // Explicit padding preserves the original ESP8266 eight-byte packet layout.
 struct Packet {
   uint8_t idMessage = 0;
-  uint8_t reserved[3] = {};
+  uint8_t reserved[3] = {kProtocolVersion, 0, 0};
   uint32_t value = 0;
   Packet() = default;
   Packet(uint8_t id, uint32_t data) : idMessage(id), value(data) {}
+  uint16_t session() const { return reserved[1] | (uint16_t(reserved[2]) << 8); }
+  Packet& inSession(uint16_t id) { reserved[1] = id & 255; reserved[2] = id >> 8; return *this; }
 };
 static_assert(sizeof(Packet) == 8, "Radio packet layout changed");
 static_assert(offsetof(Packet, value) == 4, "Radio value offset changed");
@@ -62,7 +67,8 @@ enum Message : uint8_t {
   Die = 11, Revive = 12, JoinBack = 15, State = 16, HitAck = 18,
   Game = 30, GameState = 31, Kill = 35, Respawns = 40, Deaths = 41,
   RespawnTime = 42, Duration = 43, LightsRule = 44, Lights = 45,
-  Unpair = 50, Doom = 60, Telemetry = 70
+  Unpair = 50, Doom = 60, Telemetry = 70, ScorePoints = 71, ScoreStats = 72,
+  KillCredit = 73, Diagnostics = 74, Resources = 75, Uptime = 76
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {

@@ -1,6 +1,7 @@
 # Hardware and saved configuration
 
-The existing boards are Wemos D1 mini / ESP8266. ESP32 is not pin-compatible
+The PCB schematic identifies NodeMCU V3 CH340 / ESP8266 boards. PlatformIO uses
+`nodemcuv2`, its NodeMCU ESP-12E profile. ESP32 is not pin-compatible
 with these PCBs and uses a different ESP-NOW API. Do not select an ESP32 board
 in the uploader for this firmware.
 
@@ -42,7 +43,9 @@ ESP8266; bench-test reception with LEDs on and off. All pin numbers are GPIOs.
 | 198..200 | health / remaining respawns / used base returns |
 | 201..228 | DFPlayer track mapping |
 
-Legacy secondary-gun and score storage is unused. EEPROM 195 stores **seconds**;
+Legacy secondary-gun storage is unused. EEPROM 101..178 now holds the 78-byte
+score record (match ID, deaths and cumulative given/received credits). Byte 230
+marks score schema v4. An erased/old score record is ignored. EEPROM 195 stores **seconds**;
 zero game minutes means no automatic time limit. Old erased rule bytes get
 defaults where appropriate. A restored game preserves health/respawns; its
 duration and dead-player respawn countdown restart at boot (no real-time clock).

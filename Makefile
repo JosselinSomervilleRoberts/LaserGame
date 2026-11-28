@@ -6,5 +6,7 @@ test:
 	mkdir -p .build
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_protocol.cpp -o .build/test_protocol
 	.build/test_protocol
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_scoring.cpp -o .build/test_scoring
+	.build/test_scoring
 	$(NODE) scripts/embed-dashboard.mjs --check
-	$(NODE) --test tests/dashboard.test.mjs
+	$(NODE) --test tests/*.test.mjs

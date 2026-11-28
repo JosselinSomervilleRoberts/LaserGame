@@ -7,6 +7,10 @@
 #ifndef LASERGAME_PASSWORD
 #define LASERGAME_PASSWORD ""
 #endif
+#ifndef LASERGAME_HOST_PLAYER
+#define LASERGAME_HOST_PLAYER 1
+#endif
+static_assert(LASERGAME_HOST_PLAYER >= 1 && LASERGAME_HOST_PLAYER <= 9, "Host player must be 1..9");
 namespace lasergame {
 inline bool passwordConfigured() {
   const size_t size = strlen(LASERGAME_PASSWORD);

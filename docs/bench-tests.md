@@ -26,8 +26,16 @@ Before a game, test one gun and a reciprocal front/back pair, then all players:
       Verify respawn seconds and game minutes after power cycling.
 - [ ] Explicitly unpair; all targets eventually forget the gun, even if one
       was off during unpair. Pair again several times without peer exhaustion.
-- [ ] On the gateway, distinguish offline devices from online-but-unlinked
-      targets. Unplug the gateway: browser controls disable and status is stale.
+- [ ] On the host gun's console, distinguish offline devices from online-but-
+      unlinked targets. Unplug the host: browser controls disable and score data
+      goes stale; other kits keep running their local game state.
+- [ ] Start a shared match, make enemy/friendly kills and check +100 / −50 kill
+      credit and −50 / 0 death penalties. Repeated reports must not add kills.
+- [ ] Stop/start a new match: scores reset together. Reboot a gun mid-match:
+      scores survive. Check that old match reports cannot change the new score.
+- [ ] Keep the host UI open while shooting and receiving hit reports. Download
+      its diagnostics snapshot and compare maximum loop gap with heartbeat time.
+      Repeat with two browser clients and check heap and packet loss.
 - [ ] Test HTTP controls with correct/wrong credentials, unknown player, offline
       gun, unknown action and missing control header. Invalid requests do nothing.
 - [ ] First install via USB; enter maintenance and upload matching-role firmware

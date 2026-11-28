@@ -23,6 +23,7 @@ uint32_t lastLedUpdate = 0, lastHit = 0, lastTelemetry = 0;
 uint32_t deathAnimationStarted = 0;
 bool wasAlive = true, deathAnimation = false, hadHit = false;
 uint8_t currentLed = 0;
+uint32_t lastService = 0, maxServiceGap = 0;
 
 void OnDataRecv(uint8_t* mac, uint8_t* data, uint8_t len) {
   radio.receive(mac, data, len);
@@ -141,6 +142,8 @@ void loop() {
   if (maintenanceMode) { maintenance.handle(); delay(1); return; }
   if (!radio.ready) { delay(10); return; }
   const uint32_t now = millis();
+  if (lastService) maxServiceGap = max(maxServiceGap, uint32_t(now - lastService));
+  lastService = now;
   lasergame::Received event;
   uint8_t processed = 0;
   while (processed++ < 16 && radio.pop(event)) {
@@ -161,7 +164,13 @@ void loop() {
     const uint32_t status = connection.baseHue | (uint32_t(connection.online) << 8) |
       (uint32_t(connection.position == 2) << 9) | (uint32_t(connection.paired) << 10) |
       (uint32_t(connection.gun.bytes[5]) << 16);
-    radio.send(lasergame::gatewayMac(), lasergame::Packet(lasergame::Telemetry, status));
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Telemetry, status));
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Diagnostics,
+      min(uint32_t(radio.received), uint32_t(65535)) | (min(uint32_t(radio.malformed + radio.overflow), uint32_t(65535)) << 16)));
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Resources,
+      min(uint32_t(ESP.getFreeHeap()), uint32_t(65535)) | (min(maxServiceGap, uint32_t(65535)) << 16)));
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Uptime, now / 1000));
+    maxServiceGap = 0;
     lastTelemetry = now;
   }
   delay(1);

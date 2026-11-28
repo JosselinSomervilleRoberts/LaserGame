@@ -9,7 +9,9 @@ struct Received { Mac from; Packet packet; };
 class Radio {
  public:
   volatile uint32_t malformed = 0, overflow = 0;
+  volatile uint32_t received = 0, delivered = 0, deliveryErrors = 0;
   uint32_t sendErrors = 0;
+  uint32_t queued = 0;
   bool ready = false;
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
     WiFi.persistent(false);
@@ -20,6 +22,12 @@ class Radio {
     wifi_set_channel(kChannel);
     if (esp_now_init() != 0) return false;
     esp_now_set_self_role(ESP_NOW_ROLE_COMBO);
+    active() = this;
+    esp_now_register_send_cb([](uint8_t*, uint8_t status) {
+      if (!active()) return;
+      if (status == 0) ++active()->delivered;
+      else ++active()->deliveryErrors;
+    });
     esp_now_register_recv_cb(callback);
     ready = true;
     return true;
@@ -27,6 +35,7 @@ class Radio {
   void receive(uint8_t* mac, uint8_t* data, uint8_t len) {
     Packet packet;
     if (!mac || !decodePacket(data, len, packet)) { ++malformed; return; }
+    ++received;
     const uint8_t next = (head + 1) % 32;
     if (next == tail) { ++overflow; return; }
     inbox[head] = {Mac(mac), packet};
@@ -64,6 +73,7 @@ class Radio {
       ++sendErrors;
       return false;
     }
+    ++queued;
     return true;
   }
   void flush(Outbox& out) {
@@ -71,6 +81,7 @@ class Radio {
     out.count = 0;
   }
  private:
+  static Radio*& active() { static Radio* instance = nullptr; return instance; }
   Received inbox[32];
   volatile uint8_t head = 0, tail = 0;
   Mac peers[16];

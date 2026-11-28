@@ -1,13 +1,12 @@
 // Keep the sketch path stable, but compile it as ordinary C++ with declarations.
 #include <Arduino.h>
 #include <radio.h>
-void startGame();
+void startGame(uint16_t match);
 void recupererParametres();
 void sendParametersCibles();
 void verifierConnexion();
 void handleValidatedGameMessage(const lasergame::Received& event);
 void estTouche(uint8_t,uint8_t,uint8_t,uint8_t,uint8_t);
-void avoirTuerQqn(uint8_t,uint8_t,uint8_t);
 void stopperPartie();
 long chooseValue(String,int,long,String);
 bool chooseBinary(String,bool);

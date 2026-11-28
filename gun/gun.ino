@@ -13,6 +13,8 @@
 #include <connection.h>
 #include <hits.h>
 #include <game_validation.h>
+#include <scoring.h>
+#include <console.h>
 #include <maintenance.h>
 
 #define ledBlinkWainting 150
@@ -20,7 +22,7 @@
 
 #define TIME_IMMUNE 200
 
-const String softwareVersion = "3.0";
+const String softwareVersion = "3.1";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;    // D6
@@ -82,10 +84,7 @@ bool isImmune = false;
 uint32_t timeStartedBeingImmune = 0;
 
 // Stats
-int score = 0;
 int vie = 0;
-uint8_t kills = 0;
-uint8_t deaths = 0;
 bool vivant = true;
 uint32_t timeDeath = 0;
 uint8_t player = 1;
@@ -103,23 +102,8 @@ bool needRefreshWeapon = false;
 bool needRefreshMunitions = false;
 int lastPourcent = 100;
 
-// Score
-uint8_t s_nbTirsAvant[lasergame::kPlayers] = {};
-uint8_t s_nbTirsAvantSecondaire[lasergame::kPlayers] = {};
-uint8_t s_nbTirsArriere[lasergame::kPlayers] = {};
-uint8_t s_nbTirsArriereSecondaire[lasergame::kPlayers] = {};
-uint8_t s_nbTouchesAvant[lasergame::kPlayers] = {};
-uint8_t s_nbTouchesAvantSecondaire[lasergame::kPlayers] = {};
-uint8_t s_nbTouchesArriere[lasergame::kPlayers] = {};
-uint8_t s_nbTouchesArriereSecondaire[lasergame::kPlayers] = {};
-uint8_t s_equipe[lasergame::kPlayers] = {};
-
 // Rules
 bool r_friendlyFire = true;
-int r_friendlyShootScore = - 50;
-int r_ennemyShootScore = +100;
-int r_friendlyBeingShotScore = 0;
-int r_ennemyBeingShotScore = -50;
 uint32_t r_timeRespawn = 8000;
 uint8_t r_nbMortsDefinitives = 255;
 uint8_t r_viesMax = 1;
@@ -157,10 +141,27 @@ Packet myData;
 lasergame::Radio radio;
 lasergame::GunConnection connection;
 lasergame::HitReceiver hitReceiver;
+lasergame::Scores scores;
+lasergame::Console fieldConsole;
 lasergame::Mac controller;
 lasergame::Mac savedTargets[2];
 uint32_t lastTelemetry = 0;
 bool servicingNetwork = false;
+uint32_t lastService = 0, maxServiceGap = 0, lastCreditReport = 0;
+uint8_t creditPlayer = 1;
+
+void persistScores() {
+  EEPROM.put(101, scores);
+  EEPROM.write(230, lasergame::kProtocolVersion);
+}
+
+void publish(Packet packet) {
+  packet.inSession(scores.match);
+  const auto self = lasergame::Mac(addressSelf);
+  if (self == lasergame::hostMac()) fieldConsole.observe({self, packet}, millis());
+  else radio.send(lasergame::hostMac(), packet);
+}
+
 
 void OnDataRecv(uint8_t* mac, uint8_t* data, uint8_t len) {
   radio.receive(mac, data, len);
@@ -196,7 +197,7 @@ void handleGameMessage(const lasergame::Received& event) {
   memcpy(addressReceived, event.from.bytes, 6);
   const uint8_t id = myData.idMessage;
   if (lasergame::isControl(id) && !lasergame::validControl(event.from, controller, myData)) { myData = previous; return; }
-  if (id == 35 && !lasergame::validKill(event.from, myData.value)) { myData = previous; return; }
+
   // A separate local packet prevents nested game sends from corrupting radio state.
   handleValidatedGameMessage(event);
   myData = previous;
@@ -215,17 +216,20 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
       estTouche(shot.player, shot.weapon, shot.role, target, shot.team);
   }
 
-  else if (myData.idMessage == 30) { // Start the game
-    if(not(started) and (myData.value == 1) && connection.ready()) startGame();
-    else if((started) and (myData.value == 2)) stopperPartie();
+  else if (myData.idMessage == lasergame::Game) {
+    if (!lasergame::validGamePacket(myData, scores.match)) return;
+    if (!started && myData.value == 1 && connection.ready()) startGame(myData.session());
+    else if (started && myData.value == 2 && myData.session() == scores.match) stopperPartie();
   }
-
-  else if(myData.idMessage == 35) {
-    const uint8_t playerShoot = myData.value & 15;
-    const uint8_t tueurAllie = (myData.value >> 4) & 1;
-    const uint8_t cibleTueur = (myData.value >> 5) & 3;
-    if(playerShoot >= 1 && playerShoot <= lasergame::kPlayers && playerShoot == event.from.bytes[5] && player != playerShoot)
-      avoirTuerQqn(playerShoot, tueurAllie, cibleTueur);
+  else if (myData.idMessage == lasergame::KillCredit) {
+    if (!lasergame::isGun(event.from) || event.from == lasergame::Mac(addressSelf)) return;
+    const uint8_t victim = event.from.bytes[5];
+    const bool friendly = (myData.value >> 16) > scores.receivedFriendly[victim - 1];
+    if (scores.receive(victim, myData)) {
+      persistScores(); EEPROM.commit();
+      myDFPlayer.play(musique[(friendly ? 11 : 10) - 1]);
+      needRefreshScore = true;
+    }
   }
 
   else if (myData.idMessage == 40) { // changement du nombre de vie max
@@ -281,10 +285,8 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
 
       sendParametersCibles();
 
-      // On indique au tueur qu on a été tué
-      myData.idMessage = 35;
-      myData.value = player + 16*uint8_t(0) +32 *1;
-      sendGamePacket(addressReceived, (uint8_t *) &myData, sizeof(myData));
+      scores.died(0, false);
+      persistScores();
 
        EEPROM.write(198,vie);
        EEPROM.write(199,respawnsRestants);
@@ -296,7 +298,12 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
   }
 }
 
-void startGame() {
+void startGame(uint16_t match) {
+  if (!match) return;
+  if (scores.match != match) scores.reset(match);
+  fieldConsole.lastMatch = match;
+  Serial.printf("Match %04x started\n", match);
+  persistScores();
   inAdminMenu = false;
   inCodeMenu = false;
   enteringCodeMenu = false;
@@ -354,26 +361,6 @@ void recupererParametres() {
     sendParametersCibles();
 }
 
-// Callback when data is sent
-
-void avoirTuerQqn(uint8_t playerShoot, uint8_t tueurAllie, uint8_t cibleTueur) {
-
-  if(tueurAllie == 1) {
-    if(r_friendlyFire) {
-
-      myDFPlayer.play(musique[11-1]);
-    }
-    else
-      return;
-  }
-  else {
-
-    myDFPlayer.play(musique[10-1]);
-  }
-  needRefreshScore = true;
-
-}
-
 void init_lcd() {
   lcd.init();
   lcd.backlight();
@@ -426,6 +413,11 @@ void init_data() {
     const uint8_t track = EEPROM.read(201 + i);
     musique[i] = track >= 1 && track <= 28 ? track : i + 1;
   }
+  if (EEPROM.read(230) == lasergame::kProtocolVersion) {
+    lasergame::Scores saved;
+    EEPROM.get(101, saved);
+    if (saved.valid()) { scores = saved; fieldConsole.lastMatch = saved.match; }
+  }
   recupererParametres();
 }
 
@@ -462,7 +454,11 @@ void setup() {
   define_pins();
   irsend.begin();
   init_lcd();
-  // Hold blue + black during boot for password-protected Wi-Fi maintenance.
+  // GPIO0 must be high at reset. Give the user time to press black after boot,
+  // before the radio/game loop starts; never wait like this during gameplay.
+  lcd.setCursor(0,1);
+  lcd.print("Blue+black: OTA");
+  delay(2000);
   maintenanceMode = checkButtonPressed(0) && checkButtonPressed(3);
   if (maintenanceMode) {
     const uint32_t heldAt = millis();
@@ -486,6 +482,7 @@ void setup() {
   init_df_player();
   init_data();
   init_player();
+  if (radio.ready) fieldConsole.begin(lasergame::Mac(addressSelf));
 }
 
 void sendParametersCibles() {
@@ -782,30 +779,12 @@ void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint
   dureeAffichageTue = r_timeRespawn -20;
   afficherTue = true;
 
-  // Pour le score
-  if(tueurAllie)
-    score += r_friendlyBeingShotScore;
-  else
-    score += r_ennemyBeingShotScore;
-  needRefreshScore = true;
-  needRefreshAll = true;
-
-  if(typeCibleShoot == 1) { // Avant
-    if(roleShoot == 1) // Principal
-       s_nbTouchesAvant[playerShoot-1] = s_nbTouchesAvant[playerShoot-1] + 1;
-    else
-       s_nbTouchesAvantSecondaire[playerShoot-1] = s_nbTouchesAvantSecondaire[playerShoot-1] + 1;
-  }
-  else{
-    if(roleShoot == 1) // Principal
-      s_nbTouchesArriere[playerShoot-1] = s_nbTouchesArriere[playerShoot-1] + 1;
-    else
-      s_nbTouchesArriereSecondaire[playerShoot-1] = s_nbTouchesArriereSecondaire[playerShoot-1] + 1;
-  }
+  scores.died(playerShoot, shooterAllie);
+  persistScores();
+  needRefreshScore = needRefreshAll = true;
 
   // pour l'état du joueur
   isReloading = false;
-  deaths += 1;
   vie = 0;
   vivant = false;
   timeDeath = millis();
@@ -825,12 +804,7 @@ void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint
 
   sendParametersCibles();
 
-  // On indique au tueur qu on a été tué
-  uint8_t addressTueur[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
-  addressTueur[5] = tueur;
-  myData.idMessage = 35;
-  myData.value = player + 16*uint8_t(shooterAllie) +32 *cibleTueur;
-  sendGamePacket(addressTueur, (uint8_t *) &myData, sizeof(myData));
+
 }
 
 void revivre() {
@@ -1072,9 +1046,12 @@ void verifierConnexion() {
   // Preserve menu/broadcast payloads while handling incoming game events.
   const Packet previous = myData;
   const uint32_t now = millis();
+  if (lastService) maxServiceGap = max(maxServiceGap, uint32_t(now - lastService));
+  lastService = now;
   lasergame::Received event;
   uint8_t processed = 0;
   while (processed++ < 16 && radio.pop(event)) {
+    fieldConsole.observe(event, now);
     const bool wasPairing = connection.pairing;
     connection.receive(event.from, event.packet, now);
     if (!wasPairing && connection.pairing) {
@@ -1100,8 +1077,10 @@ void verifierConnexion() {
     memcpy(slot == 0 ? addressCibleAvant : addressCibleArriere, peer.mac.bytes, 6);
   }
   if (changed) EEPROM.commit();
-  if (connectedCibleAvant != connection.peers[0].online ||
-      connectedCibleArriere != connection.peers[1].online) needRefreshAll = true;
+  if (connectedCibleAvant != connection.peers[0].online || connectedCibleArriere != connection.peers[1].online) {
+    needRefreshAll = true;
+    Serial.printf("Links: front=%u rear=%u\n", connection.peers[0].online, connection.peers[1].online);
+  }
   connectedCibleAvant = connection.peers[0].online;
   connectedCibleArriere = connection.peers[1].online;
   hasBeenConnectedCible = connection.peers[0].paired || connection.peers[1].paired;
@@ -1110,8 +1089,32 @@ void verifierConnexion() {
       (uint32_t(connectedCibleArriere) << 9) | (uint32_t(started) << 10) |
       (uint32_t(vivant) << 11) | (uint32_t(light_on) << 12) |
       (uint32_t(uint8_t(munitions)) << 16) | (uint32_t(uint8_t(respawnsRestants)) << 24);
-    radio.send(lasergame::gatewayMac(), Packet(lasergame::Telemetry, status));
+    publish(Packet(lasergame::Telemetry, status));
+    if (scores.match) {
+      publish(Packet(lasergame::ScorePoints, uint32_t(scores.points())));
+      publish(Packet(lasergame::ScoreStats, scores.kills() | (uint32_t(scores.deaths) << 16)));
+    }
+    publish(Packet(lasergame::Diagnostics, min(uint32_t(radio.received), uint32_t(65535)) |
+            (min(uint32_t(radio.malformed + radio.overflow), uint32_t(65535)) << 16)));
+    publish(Packet(lasergame::Resources, min(uint32_t(ESP.getFreeHeap()), uint32_t(65535)) |
+            (min(maxServiceGap, uint32_t(65535)) << 16)));
+    publish(Packet(lasergame::Uptime, now / 1000));
+    fieldConsole.metrics(radio, maxServiceGap);
+    maxServiceGap = 0;
     lastTelemetry = now;
+  }
+  // Spread cumulative kill-credit reports across loops; a missed packet heals.
+  if (scores.match && lasergame::elapsed(now, lastCreditReport, 150)) {
+    if (creditPlayer != player && scores.credit(creditPlayer))
+      radio.send(lasergame::gunMac(creditPlayer), Packet(lasergame::KillCredit, scores.credit(creditPlayer)).inSession(scores.match));
+    creditPlayer = creditPlayer % lasergame::kPlayers + 1;
+    lastCreditReport = now;
+  }
+  lasergame::Outgoing command;
+  if (fieldConsole.next(now, command)) {
+    fieldConsole.observe({lasergame::hostMac(), command.packet}, now);
+    if (command.to == lasergame::Mac(addressSelf)) handleGameMessage({lasergame::hostMac(), command.packet});
+    else radio.send(command.to, command.packet);
   }
   myData = previous;
   servicingNetwork = false;
@@ -1279,17 +1282,17 @@ void loop() {
         if(checkButtonPress(0)) {// Bleu
           if(chooseBinary("Demarrer partie?", true)) {
             sendParameters();
+            const uint16_t match = fieldConsole.matchForStart(millis());
             uint8_t adressGuns[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
             for(int p=1; p<=9; p++) {
               if(p != player) {
                 adressGuns[5] = p;
-                myData.idMessage = 30;
-                myData.value = 1;
+                myData = Packet(lasergame::Game, 1).inSession(match);
                 sendGamePacket(adressGuns, (uint8_t *) &myData, sizeof(myData));
                 delay(5);
               }
             }
-            startGame();
+            startGame(match);
           }
           needRefreshAll = true;
         }
@@ -1428,8 +1431,7 @@ void stopperPartie() {
 }
 
 void stopAll() {
-  myData.idMessage = 30;
-  myData.value = 2;
+  myData = Packet(lasergame::Game, 2).inSession(scores.match);
   uint8_t adressGuns[] = {0x32, 0x32, 0x32, 0x32, 0x32, 0x00};
 
   for(int j=0; j<redondanceEnvoi; j++) {

@@ -1,0 +1,78 @@
+#include <assert.h>
+#include <stdio.h>
+#include "scoring.h"
+#include "commands.h"
+#include "fleet.h"
+#include "game_validation.h"
+using namespace lasergame;
+int main() {
+  Scores shooter, victim;
+  shooter.reset(123); victim.reset(123);
+  assert(shooter.valid() && victim.valid());
+  assert(shooter.points() == 0 && victim.deaths == 0);
+  victim.died(1,false);
+  assert(victim.points() == -50 && victim.deaths == 1 && victim.credit(1) == 1);
+  auto credit = Packet(KillCredit,victim.credit(1)).inSession(123);
+  assert(shooter.receive(2,credit));
+  assert(shooter.points() == 100 && shooter.kills() == 1);
+  assert(!shooter.receive(2,credit)); // Duplicate cannot add points.
+  victim.died(1,false); victim.died(1,false);
+  auto cumulative = Packet(KillCredit,victim.credit(1)).inSession(123);
+  assert(shooter.receive(2,cumulative)); // Two intermediate reports lost.
+  assert(shooter.points() == 300 && shooter.kills() == 3);
+  assert(!shooter.receive(2,credit)); // Old report cannot move counters back.
+  victim.died(1,true);
+  assert(victim.points() == -150 && victim.deaths == 4);
+  assert(shooter.receive(2,Packet(KillCredit,victim.credit(1)).inSession(123)));
+  assert(shooter.points() == 250 && shooter.kills() == 4);
+  assert(!shooter.receive(2,Packet(KillCredit,99).inSession(124)));
+  auto oldVersion=Packet(KillCredit,99).inSession(123); oldVersion.reserved[0]=3;
+  assert(!shooter.receive(2,oldVersion));
+  assert(!shooter.receive(0,cumulative) && !shooter.receive(10,cumulative));
+  assert(victim.credit(0)==0 && victim.credit(10)==0);
+  Scores restored=shooter;
+  assert(restored.valid() && restored.points()==250 && restored.kills()==4);
+  shooter.reset(124);
+  assert(shooter.points()==0 && shooter.kills()==0 && !shooter.receive(2,cumulative));
+  assert(!validGamePacket(Packet(Game,2).inSession(123),124));
+  assert(validGamePacket(Packet(Game,2).inSession(124),124));
+  assert(!validGamePacket(Packet(Game,1),124));
+  assert(validGamePacket(Packet(Game,1).inSession(125),124));
+  auto legacyStart=Packet(Game,1).inSession(125);legacyStart.reserved[0]=3;
+  assert(!validGamePacket(legacyStart,124));
+  victim.enemyDeaths=UINT16_MAX;
+  assert(!victim.valid());
+  Scores saturated;
+  saturated.reset(1); saturated.deaths=UINT16_MAX; saturated.enemyDeaths=UINT16_MAX;
+  saturated.died(1,false);
+  assert(saturated.deaths==UINT16_MAX && saturated.enemyDeaths==UINT16_MAX);
+  Fleet fleet;
+  auto status=Packet(Telemetry,0x300 | (1<<10)).inSession(123);
+  fleet.receive(gunMac(1),status,100);
+  fleet.receive(gunMac(1),Packet(ScorePoints,uint32_t(-50)).inSession(123),110);
+  assert(!fleet.find(gunMac(1))->scoreKnown());
+  fleet.receive(gunMac(1),Packet(ScoreStats,1|(3<<16)).inSession(123),120);
+  assert(fleet.find(gunMac(1))->scoreKnown());
+  assert(fleet.find(gunMac(1))->score==-50 && fleet.find(gunMac(1))->kills==1);
+  assert(fleet.runningMatch(200)==123 && fleet.runningMatch(4100)==0);
+  assert(!fleet.find(gunMac(1))->scoreFresh(4200));
+  fleet.receive(gunMac(1),Packet(Telemetry,0x300).inSession(124),4300);
+  fleet.receive(gunMac(1),Packet(ScoreStats,99).inSession(123),4310);
+  assert(!fleet.find(gunMac(1))->scoreKnown()); // Never mix games.
+  fleet.receive(gunMac(1),Packet(ScorePoints,0).inSession(124),4320);
+  fleet.receive(gunMac(1),Packet(ScoreStats,0).inSession(124),4330);
+  assert(fleet.find(gunMac(1))->scoreKnown() && fleet.find(gunMac(1))->score==0);
+  CommandQueue queue;
+  assert(queue.add(1,Packet(Game,1).inSession(124),100));
+  assert(!queue.add(1,Packet(Game,2),100));
+  assert(!queue.add(0,Packet(Game,2),100) && !queue.add(10,Packet(Game,2),100));
+  Outgoing outgoing;
+  assert(queue.next(100,outgoing) && outgoing.to==gunMac(1) && outgoing.packet.session()==124);
+  assert(!queue.next(200,outgoing));
+  assert(queue.next(350,outgoing) && queue.next(600,outgoing));
+  assert(!queue.next(900,outgoing));
+  assert(queue.add(9,Packet(Game,2),UINT32_MAX-10));
+  assert(queue.next(UINT32_MAX-10,outgoing));
+  assert(queue.next(240,outgoing)); // Retry timer rollover.
+  puts("Scoring, match isolation, persistence layout, score freshness and command retry tests passed");
+}
