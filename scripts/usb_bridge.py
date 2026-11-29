@@ -59,10 +59,12 @@ class Bridge:
         retry_at = time.monotonic() + 0.5
         retry_discovery = (request.get("connect") is True and request.get("method") == "GET"
                            and request.get("path") == "/api/devices")
+        response_prefix = f"LG1 response {request['id']} ".encode()
+        response_started = False
         while time.monotonic() < deadline:
             # Only read-only discovery is retried across a possible boot.
             # Never repeat a command after an ambiguous timeout.
-            if retry_discovery and time.monotonic() >= retry_at:
+            if retry_discovery and not response_started and time.monotonic() >= retry_at:
                 self.serial.write(outgoing)
                 retry_at = time.monotonic() + 0.5
             chunk = self.serial.read(max(1, min(self.serial.in_waiting, 4096)))
@@ -87,6 +89,11 @@ class Bridge:
                         raise BridgeError("INVALID_RESPONSE", "Malformed USB API response") from None
                 elif not self.discarding:
                     self.buffer.append(byte)
+                    if len(self.buffer) == len(response_prefix) and self.buffer.startswith(response_prefix):
+                        # A large snapshot can take longer than the discovery
+                        # retry interval. Do not queue duplicate replies while
+                        # this matching response is still draining from UART.
+                        response_started = True
                     if len(self.buffer) > MAX_REPLY:
                         self.buffer.clear()
                         self.discarding = True

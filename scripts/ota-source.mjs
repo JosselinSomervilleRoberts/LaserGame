@@ -3,7 +3,7 @@ import {readFileSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
-import {requestHost,ConnectionError} from './real-source.mjs';
+import {requestHost,validateHost,ConnectionError} from './real-source.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export function firmwareImage(kind){
   if(!['gun','target'].includes(kind))throw new ConnectionError('INVALID_DEVICE','Choose gun or target firmware.');
@@ -36,7 +36,7 @@ export class OtaUploads {
     try{
       const image=this.image(input.kind);
       const ip=input.ip??'192.168.4.1';
-      if(!/^192\.168\.4\.(1|2\d|3\d|4\d|50|51)$/.test(ip))throw new ConnectionError('INVALID_ADDRESS','Invalid shared maintenance address.');
+      validateHost('http://'+ip);
       await this.verify({origin:'http://'+ip,password},input.kind,input.id);
       this.job={...this.job,state:'uploading',bytes:image.bytes,sha256:image.sha256};
       const process=this.launch('uv',['run','--locked','python',fileURLToPath(new URL('./ota_upload.py',import.meta.url))],{cwd:root,stdio:['pipe','pipe','ignore']});

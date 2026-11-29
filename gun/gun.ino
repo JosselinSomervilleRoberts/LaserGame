@@ -192,7 +192,7 @@ void persistScores() {
 }
 
 void publish(Packet packet) {
-  packet.inSession(scores.match);
+  packet.inSession(packet.idMessage==lasergame::Capabilities?fieldConsole.role.id:scores.match);
   const auto self = lasergame::Mac(addressSelf);
   if (packet.idMessage!=lasergame::RulesStatus) packet.term=fieldConsole.role.generation;
   fieldConsole.observe({self, packet}, millis());
@@ -266,6 +266,8 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     if (!fieldConsole.role.controls(event.from,myData) || started || !lasergame::passwordConfigured() ||
         !myData.value || myData.value>0xffffff) return;
     if (player==fieldConsole.role.id) { fieldConsole.relaySelf=true; return; }
+    if(uint8_t(myData.value)<20 || uint8_t(myData.value)>51)return;
+    lasergame::saveRole(fieldConsole.role);if(fieldConsole.role.dirty)return;
     fieldConsole.end(); esp_now_deinit(); radio.ready=false; digitalWrite(laser,LOW);
     relayReceiver.begin(fieldConsole.role.id,radio.channel,myData.value,"gun",player);
     lcd.clear(); lcd.print("Updating"); return;
@@ -543,6 +545,8 @@ void init_player() {
 
 void setup() {
   EEPROM.begin(EEPROM_SIZE);
+  // A maximum LG1 request exceeds the core's default 256-byte RX buffer.
+  Serial.setRxBufferSize(1024);
   Serial.begin(115200);
   define_pins();
   irsend.begin();
@@ -734,9 +738,10 @@ void finishReload() {
 void shoot() {
   if (!started) {
     connection.requestPairing(millis());
+    myDFPlayer.play(musique[soundShoot[weapon]-1]);
     irsend.sendNEC(lasergame::encodeShot(player, 0, role, teamId) | (uint32_t(radio.channel)<<28));
     timeLastShot = millis();
-    return; // Pairing does not consume ammunition or require a reload.
+    return; // Pairing sounds like a shot, but consumes no ammunition.
   }
   isReloading = false;
   timeLastShot = millis();
@@ -920,6 +925,7 @@ void verifierConnexion() {
   if (servicingNetwork) return;
   servicingNetwork = true;
   fieldConsole.cache.service();
+  fieldConsole.serviceHttpWrites();
   usbConsole.service(fieldConsole);
   // Preserve menu/broadcast payloads while handling incoming game events.
   const Packet previous = myData;

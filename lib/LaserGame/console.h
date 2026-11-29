@@ -12,6 +12,7 @@
 #include "image_cache.h"
 #include "game_validation.h"
 #include "relay_receiver.h"
+#include "deferred_response.h"
 
 namespace lasergame {
 struct RadioEvent { Mac from; uint32_t at = 0, value = 0; uint8_t id = 0; uint16_t match = 0; };
@@ -50,6 +51,16 @@ class Console {
   bool networkBusy = false;
   bool mainReady = false;
   uint32_t httpRequests=0,httpReplies=0;
+  void serviceHttpWrites() {
+    if(!pendingHttpWrite)return;
+    auto* response=pendingHttpWrite;httpWriteRunning=true;
+    const ApiResult result=pendingHttpRoute==0?imageAction(pendingHttpFields):pendingHttpRoute==1?chunkAction(pendingHttpFields):
+      dispatchAction(pendingHttpFields.get("kind"),pendingHttpFields.get("id"),pendingHttpFields.get("recovery")&&!strcmp(pendingHttpFields.get("recovery"),"1"));
+    if(pendingHttpWrite==response)response->complete(result.status,result.body);
+    // A disconnect may have deleted the request while flash or TCP yielded.
+    if(pendingHttpWrite==response)pendingHttpWrite=nullptr;
+    httpWriteRunning=false;
+  }
   void beginLocal(const Mac& self) { selfId=self.bytes[5]; host=self; localEnabled = isGun(self) && passwordConfigured(); }
   ApiResult localRequest(const LocalRequest& request) {
     if (!localEnabled) return apiError(503, "USB API disabled on this gun");
@@ -79,7 +90,7 @@ class Console {
     if (!strcmp(request.path, "/api/config")) return configAction(fields.get("player"),fields.get("rule"),fields.get("value"));
     if (!strcmp(request.path, "/api/image")) return imageAction(fields);
     if (!strcmp(request.path, "/api/chunk")) return chunkAction(fields);
-    if (!strcmp(request.path, "/api/dispatch")) return dispatchAction(fields.get("kind"),fields.get("id"));
+    if (!strcmp(request.path, "/api/dispatch")) return dispatchAction(fields.get("kind"),fields.get("id"),fields.get("recovery") && !strcmp(fields.get("recovery"),"1"));
     return apiError(404, "Not found");
   }
   void end() { server.end(); enabled = false; localEnabled = false; }
@@ -139,8 +150,11 @@ class Console {
   }
   void observe(const Received& event, uint32_t now) {
     fleet.receive(event.from, event.packet, now);
-    if (event.packet.idMessage==FlashResult && event.packet.value==relayToken && event.from==relayDevice &&
-        event.packet.reserved[0]==kProtocolVersion && relayToken) { relayState=3; }
+    if(event.packet.idMessage==FlashResult && event.packet.reserved[0]==kProtocolVersion &&
+        event.packet.value && event.packet.value<=0xffffff) {
+      auto* device=fleet.find(event.from);if(device)device->lastFlashToken=event.packet.value;
+      if(relayState==2 && event.packet.value==relayToken && event.from==relayDevice)relayState=3;
+    }
     if (event.packet.idMessage == MaintenanceReply && event.from == updateDevice &&
         event.packet.reserved[0] == kProtocolVersion && (event.packet.value >> 8) == updateToken) updateStatus = event.packet.value & 255;
     const auto* reported = fleet.find(event.from);
@@ -203,7 +217,7 @@ class Console {
     return currentMatch;
   }
   void serviceRelay(uint32_t now) {
-    if (relayToken && relayState!=3 && relayState!=4 && elapsed(now,relayAt,180000)) {
+    if (relayToken && relayState>=1 && relayState<=3 && elapsed(now,relayAt,180000)) {
       relayState=4; relayError="No verified firmware recovery; remaining devices were not updated";
     }
     if (relayToken && relayState==3) {
@@ -220,6 +234,10 @@ class Console {
   ApiResult requestPlayer(uint8_t player,const char* action) { return controlAction(String(player).c_str(),action); }
  private:
   AsyncWebServer server{80};
+  DeferredApiResponse* pendingHttpWrite=nullptr;
+  FormFields pendingHttpFields;
+  uint8_t pendingHttpRoute=0;
+  bool httpWriteRunning=false;
   Mac host;
   RadioEvent events[20];
   uint8_t eventHead = 0, eventCount = 0;
@@ -275,7 +293,7 @@ class Console {
   }
   void writeSnapshot(Print& json,uint8_t page=0) const {
     const uint32_t now = millis();
-    json.print("{\"apiVersion\":1,\"firmware\":\"4.0\",\"httpEnabled\":"+String(enabled?"true":"false")+",\"httpRequests\":"+String(httpRequests)+",\"httpReplies\":"+String(httpReplies)+",\"mainReady\":"+String(mainReady?"true":"false")+",\"lastFlashToken\":"+String(lastFlashResult())+",\"mainPlayer\":"+String(role.id)+",\"mainTerm\":"+String(role.generation)+",\"channel\":"+String(wifi_get_channel())+
+    json.print("{\"apiVersion\":1,\"firmware\":\"4.0\",\"radioIdentity\":{\"transportRole\":"+String(esp_now_get_self_role())+",\"station\":\""+WiFi.macAddress()+"\",\"ap\":\""+WiFi.softAPmacAddress()+"\"},\"httpEnabled\":"+String(enabled?"true":"false")+",\"httpRequests\":"+String(httpRequests)+",\"httpReplies\":"+String(httpReplies)+",\"mainReady\":"+String(mainReady?"true":"false")+",\"lastFlashToken\":"+String(lastFlashResult())+",\"mainPlayer\":"+String(role.id)+",\"mainTerm\":"+String(role.generation)+",\"channel\":"+String(wifi_get_channel())+
       ",\"home\":{\"connected\":"+(WiFi.status()==WL_CONNECTED?String("true"):String("false"))+",\"ip\":\""+WiFi.localIP().toString()+"\"},\"authMode\":\"wifi\",\"usbApiVersion\":1,\"ap\":{\"ip\":\"" + WiFi.softAPIP().toString() +
       "\",\"dhcp\":" + (WiFi.softAPDhcpServer().isRunning()?"true":"false") + ",\"clients\":" + String(WiFi.softAPgetStationNum()) +
       "},\"demo\":false,\"hostPlayer\":" + String(selfId) +
@@ -304,6 +322,7 @@ class Console {
         ",\"statusFresh\":" + (fresh ? "true" : "false") +
         ",\"updateReady\":" + (((device.capabilities & 3) == 3 && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
         ",\"sharedUpdateReady\":" + (((device.capabilities & 8) && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
+        ",\"controlReady\":"+String(device.readyForMain(role.id,role.generation,now)?"true":"false")+
         ",\"firmwareCode\":"+String(device.firmware)+
         ",\"uptime\":" + (uptimeFresh ? String(device.uptime) : "null") +
         ",\"rx\":" + (diagnosticsFresh ? String(device.rx) : "null") +
@@ -321,6 +340,7 @@ class Console {
           ",\"deaths\":" + (device.scoreKnown() ? String(device.deaths) : "null") +
           ",\"scoreFresh\":" + (device.scoreFresh(now) ? "true" : "false"));
       } else {
+        json.print(",\"finalized\":"+String(value&(1<<11)?"true":"false"));
         json.print(",\"linked\":" + String(fresh && (value & (1 << 8))) + ",\"position\":\"" +
           (value & (1 << 9) ? "Back" : "Front") + "\",\"paired\":" + String(bool(value & (1 << 10))) +
           ",\"gun\":" + String((value >> 16) & 255));
@@ -370,8 +390,11 @@ class Console {
       if (fields.count==3 || p->name().length()>11 || p->value().length()>192) { request->send(400,"text/plain","Invalid fields"); return; }
       strcpy(fields.keys[fields.count],p->name().c_str()); strcpy(fields.values[fields.count++],p->value().c_str());
     }
-    const ApiResult result=route==0?imageAction(fields):route==1?chunkAction(fields):dispatchAction(fields.get("kind"),fields.get("id"));
-    request->send(result.status,"application/json",result.body);
+    if(pendingHttpWrite || httpWriteRunning){request->send(503,"text/plain","A flash write is pending");return;}
+    auto* response=new DeferredApiResponse();
+    pendingHttpFields=fields;pendingHttpRoute=route;pendingHttpWrite=response;
+    request->onDisconnect([this,response](){if(pendingHttpWrite==response)pendingHttpWrite=nullptr;});
+    request->send(response);
   }
   bool relayBusy() const { return relayToken && relayState!=4 && relayState!=5; }
   ApiResult imageAction(const FormFields& fields) {
@@ -390,15 +413,21 @@ class Console {
     if (!cache.chunk(fields.get("offset"),fields.get("data"))) return apiError(409,cache.error);
     return {200,"{\"received\":"+String(cache.received)+"}"};
   }
-  ApiResult dispatchAction(const char* kind,const char* idText) {
+  ApiResult dispatchAction(const char* kind,const char* idText,bool recovery=false) {
     if (selfId!=role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy()) return apiError(409,"Firmware dispatch is unavailable");
     uint8_t id; ImageMeta image;
     if (!ImageCache::kindValid(kind) || !parseDeviceId(idText,id) || (!strcmp(kind,"gun") && id>kPlayers) || !cache.metadata(kind,image)) return apiError(400,"No verified role image or invalid identity");
     Mac target=gunMac(id); if (!strcmp(kind,"target")) target.bytes[4]=0x50;
     const auto* device=fleet.find(target);
-    if (!device || !device->online(millis()) || device->protocol!=kProtocolVersion || !(device->capabilities&8)) return apiError(409,"Install relay firmware on this device by USB first");
-    const uint8_t address=maintenanceAddress(uint8_t(device-fleet.devices),target==host);
-    const uint32_t token=(os_random()&0xffff00)|address;
+    if(recovery && (!isGun(target)||target==host))return apiError(400,"Recovery is only for a known other gun station ID");
+    if(!recovery && (!device || !device->online(millis()) || device->protocol!=kProtocolVersion || !(device->capabilities&8))) return apiError(409,"Install relay firmware on this device by USB first");
+    if(!recovery && !device->readyForMain(role.id,role.generation,millis()))return apiError(409,"Waiting for the device to synchronize Main");
+    // Explicit authenticated bootstrap only: old AP+STA COMBO guns report
+    // from their AP MAC, so they cannot enter the station-identity registry.
+    // No firmware is served until the selected ID pulls its bound job token.
+    const uint8_t address=recovery?51:maintenanceAddress(uint8_t(device-fleet.devices),target==host);
+    uint32_t token;
+    do {token=(os_random()&0xffff00)|address;}while((device&&token==device->lastFlashToken) || (target==host&&token==lastFlashResult()));
     const uint32_t record[3]={token,role.generation,id|(uint32_t(!strcmp(kind,"target"))<<8)};
     File journal=LittleFS.open("/lg-job.bin","w");
     if (!journal || journal.write(reinterpret_cast<const uint8_t*>(record),sizeof(record))!=sizeof(record)) return apiError(503,"Cannot journal update job");

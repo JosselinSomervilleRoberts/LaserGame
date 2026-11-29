@@ -23,6 +23,19 @@ class FakeSerial:
         self.writes.append(data)
 
 
+class SlowSerial(FakeSerial):
+    def __init__(self, parts, advance):
+        self.parts = list(parts)
+        self.advance = advance
+        self.writes = []
+    @property
+    def in_waiting(self):
+        return len(self.parts[0]) if self.parts else 0
+    def read(self, count):
+        self.advance()
+        return self.parts.pop(0) if self.parts else b''
+
+
 class UsbTest(unittest.TestCase):
     def request(self, **kwargs):
         return dict(id=1, password="test-password", method="GET", path="/api/devices", **kwargs)
@@ -67,6 +80,42 @@ class UsbTest(unittest.TestCase):
     def test_oversized_noise_is_dropped_until_newline(self):
         bridge = self.bridge(b'x' * (usb.MAX_REPLY + 1) + b'\nLG1 response 1 200 {}\n')
         self.assertEqual(bridge.request(self.request())["status"], 200)
+    def test_slow_matching_response_stops_discovery_retries(self):
+        now = [0]
+        def advance(): now[0] += 0.6
+        bridge = self.bridge(b'')
+        bridge.serial = SlowSerial([b'LG1 response 1 200 {', b'"demo":false', b'}\n'], advance)
+        with patch.object(usb.time, "monotonic", side_effect=lambda: now[0]):
+            result = bridge.request({**self.request(), "connect": True}, timeout=12)
+        self.assertEqual(result["text"], '{"demo":false}')
+        self.assertEqual(len(bridge.serial.writes), 1)
+    def test_stale_response_does_not_stop_discovery_retries(self):
+        now = [0]
+        def advance(): now[0] += 0.6
+        bridge = self.bridge(b'')
+        bridge.serial = SlowSerial([b'LG1 response 9 200 {}\n', b'LG1 response 1 200 ', b'{}\n'], advance)
+        with patch.object(usb.time, "monotonic", side_effect=lambda: now[0]):
+            result = bridge.request({**self.request(), "connect": True}, timeout=12)
+        self.assertEqual(result["text"], '{}')
+        self.assertEqual(len(bridge.serial.writes), 2)
+    def test_matching_header_can_span_uart_reads(self):
+        now = [0]
+        def advance(): now[0] += 0.3
+        bridge = self.bridge(b'')
+        bridge.serial = SlowSerial([b'LG1 respon', b'se 1 ', b'200 {"demo":false}', b'\n'], advance)
+        with patch.object(usb.time, "monotonic", side_effect=lambda: now[0]):
+            result = bridge.request({**self.request(), "connect": True}, timeout=12)
+        self.assertEqual(result["text"], '{"demo":false}')
+        self.assertEqual(len(bridge.serial.writes), 1)
+    def test_stalled_matching_response_still_times_out_without_retry(self):
+        now = [0]
+        def advance(): now[0] += 0.6
+        bridge = self.bridge(b'')
+        bridge.serial = SlowSerial([b'LG1 response 1 200 {'], advance)
+        with patch.object(usb.time, "monotonic", side_effect=lambda: now[0]):
+            with self.assertRaises(usb.BridgeError):
+                bridge.request({**self.request(), "connect": True}, timeout=12)
+        self.assertEqual(len(bridge.serial.writes), 1)
 
 
 if __name__ == "__main__": unittest.main()

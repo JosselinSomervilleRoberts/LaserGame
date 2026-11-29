@@ -61,7 +61,6 @@ void showLeds(uint32_t now) {
   const bool usable=connection.online&&connection.paired&&!connection.pending;
   const uint8_t hue = usable ? uint8_t(connection.state) : connection.baseHue;
   const bool alive = connection.state & (1 << 9);
-  const bool playing = connection.state & (1 << 10);
   const bool lights = connection.state & (1 << 11);
   digitalWrite(kLinkLed,usable);
   digitalWrite(kAliveLed,usable&&alive);
@@ -75,7 +74,7 @@ void showLeds(uint32_t now) {
   lastLedUpdate = now;
   fill_solid(leds, kLedCount, CRGB::Black);
   if (!usable) {
-    if ((now / (connection.pending ? 140 : 400)) % 2)
+    if (connection.position == 1 && alive && lights && (now / (connection.pending ? 140 : 400)) % 2)
       fill_solid(leds, kLedCount, CHSV(hue,255,120));
   } else if (deathAnimation && !alive && lights) {
     const uint32_t age = now - deathAnimationStarted;
@@ -84,10 +83,8 @@ void showLeds(uint32_t now) {
   } else if (alive && lights) {
     deathAnimation = false;
     fill_solid(leds, kLedCount, CHSV(hue,255,180));
-    if (playing) {
-      leds[currentLed] = CRGB::Black;
-      currentLed = (currentLed + 1) % kLedCount;
-    }
+    leds[currentLed] = CRGB::Black;
+    currentLed = (currentLed + 1) % kLedCount;
   }
   FastLED.show();
 }
@@ -176,14 +173,15 @@ void loop() {
   uint8_t processed = 0;
   while (processed++ < 16 && radio.pop(event)) {
     if (event.packet.idMessage==lasergame::MainClaim && lasergame::isGun(event.from) && event.packet.reserved[0]==lasergame::kProtocolVersion && event.packet.value>=1 && event.packet.value<=9) mainRole.accept(uint8_t(event.packet.value),event.packet.term);
-    if (event.packet.idMessage==lasergame::RelayUpdate && mainRole.controls(event.from,event.packet) && !(connection.state&(1<<10)) &&
+    if (event.packet.idMessage==lasergame::RelayUpdate && mainRole.controls(event.from,event.packet) && !connection.reservedForRound() &&
         event.packet.value && event.packet.value<=0xffffff && uint8_t(event.packet.value)>=20 && uint8_t(event.packet.value)<=51 && lasergame::passwordConfigured()) {
+      lasergame::saveRole(mainRole);if(mainRole.dirty){Serial.println("Main role storage failed");return;}
       irrecv.disableIRIn(); esp_now_deinit(); radio.ready=false;
       fill_solid(leds,kLedCount,CRGB::Black); FastLED.show();
       relayReceiver.begin(mainRole.id,radio.channel,event.packet.value,"target",selfId); return;
     }
     updateMode.owner=lasergame::gunMac(mainRole.id);
-    const uint8_t reply = mainRole.controls(event.from,event.packet) ? updateMode.receive(event.from, event.packet, bool(connection.state & (1 << 10)), lasergame::passwordConfigured(), now) : 0;
+    const uint8_t reply = mainRole.controls(event.from,event.packet) ? updateMode.receive(event.from, event.packet, connection.reservedForRound(), lasergame::passwordConfigured(), now) : 0;
     if (reply) radio.broadcast(lasergame::Packet(lasergame::MaintenanceReply, lasergame::updateReply(event.packet.value, reply)));
     if (event.from == connection.gun && event.packet.idMessage == lasergame::HitAck)
       hitDelivery.acknowledge(event.packet.value);
@@ -192,7 +190,7 @@ void loop() {
     radio.flush(connection.out);
   }
   lasergame::saveRole(mainRole);
-  if (updateMode.pending && (connection.state & (1 << 10))) {
+  if (updateMode.pending && connection.reservedForRound()) {
     radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::MaintenanceReply, lasergame::updateReply(updateMode.token, lasergame::UpdateBusy)));
     updateMode.pending = false;
   }
@@ -222,13 +220,14 @@ void loop() {
     switch(report) {
       case 0: radio.broadcast(lasergame::Packet(lasergame::Telemetry,connection.baseHue|
         (uint32_t(connection.online&&connection.paired&&!connection.pending)<<8)|(uint32_t(connection.position==2)<<9)|
-        (uint32_t(connection.paired)<<10)|(uint32_t(connection.gun.bytes[5])<<16)));break;
+        (uint32_t(connection.paired)<<10)|(uint32_t(connection.transactionPhase==3&&connection.paired&&!connection.pending)<<11)|
+        (uint32_t(connection.gun.bytes[5])<<16)));break;
       case 1: radio.broadcast(lasergame::Packet(lasergame::Diagnostics,min(uint32_t(radio.received),uint32_t(65535))|
         (min(uint32_t(radio.malformed+radio.overflow),uint32_t(65535))<<16)));break;
       case 2: radio.broadcast(lasergame::Packet(lasergame::Resources,min(uint32_t(ESP.getFreeHeap()),uint32_t(65535))|
         (min(maxServiceGap,uint32_t(65535))<<16)));maxServiceGap=0;break;
       case 3: radio.broadcast(lasergame::Packet(lasergame::Uptime,now/1000));break;
-      case 4: radio.broadcast(lasergame::Packet(lasergame::Capabilities,14|uint32_t(lasergame::passwordConfigured())));break;
+      case 4: {lasergame::Packet caps(lasergame::Capabilities,14|uint32_t(lasergame::passwordConfigured()));caps.inSession(mainRole.id);caps.term=mainRole.generation;radio.broadcast(caps);break;}
       case 5: radio.broadcast(lasergame::Packet(lasergame::Firmware,400));break;
       case 6: {const uint32_t token=lasergame::lastFlashResult();if(token)radio.broadcast(lasergame::Packet(lasergame::FlashResult,token));break;}
     }

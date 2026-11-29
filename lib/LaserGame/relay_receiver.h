@@ -38,7 +38,7 @@ class RelayReceiver {
     const auto result=ESPhttpUpdate.update(http);
     http.end();
     if (result==HTTP_UPDATE_OK) { recordFlashResult(token); ESP.restart(); }
-    failed=true; error="Firmware transfer failed; reconnect USB to recover";
+    failed=true; error="Firmware transfer failed; power cycle to retry, or use USB recovery";
     Serial.printf("Relay failure %d: %s\n",ESPhttpUpdate.getLastError(),ESPhttpUpdate.getLastErrorString().c_str());
   }
  private:

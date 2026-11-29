@@ -22,7 +22,9 @@ export class FleetUpdater {
       const data=await this.snapshot();
       if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>9||!Number.isInteger(data.mainTerm)||data.mainTerm<1||data.mainTerm>0xffffffff)throw new ConnectionError('INVALID_HOST','No valid Main identity or generation report');
       if(data.mainPlayer!==data.hostPlayer)throw new ConnectionError('MAIN_REQUIRED','Connect to the main gun for updates, or select this gun as main through USB monitoring');
-      const plan=planUpdates(data.devices,input.keys,data.mainPlayer);
+      const recovery=input.recoverGun;
+      if(recovery!==undefined && (!Number.isInteger(recovery)||recovery<1||recovery>9||recovery===data.mainPlayer||input.keys.length!==1||input.keys[0]!=='gun:'+recovery))throw new ConnectionError('INVALID_SELECTION','Recovery requires one known other gun ID');
+      const plan=recovery===undefined?planUpdates(data.devices,input.keys,data.mainPlayer):[{kind:'gun',id:recovery,recovery:true}];
       const password=input.password||configuredPassword();
       if(!password||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Configure the private OTA password on this laptop');
       const images=[];
@@ -77,8 +79,8 @@ export class FleetUpdater {
         this.job.state=device.state='preparing';
         const current=await this.snapshot();
         if(current.mainPlayer!==this.job.hostPlayer||current.mainTerm!==this.job.term)throw new Error('Main changed; update queue halted');
-        planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer);
-        const r=await this.post('/api/dispatch',{kind:device.kind,id:device.id},password);
+        if(!device.recovery)planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer);
+        const r=await this.post('/api/dispatch',{kind:device.kind,id:device.id,...(device.recovery?{recovery:1}:{})},password);
         if(!Number.isInteger(r.token)||r.kind!==device.kind||r.id!==device.id)throw new Error('Invalid dispatch identity; no retry');
         if(r.token<1||r.token>0xffffff)throw new Error('Invalid dispatch token; no retry');
         device.token=r.token;this.job.state=device.state='uploading';this.job.upload={state:'uploading',progress:0};

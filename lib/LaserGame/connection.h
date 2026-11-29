@@ -238,8 +238,9 @@ class TargetConnection {
   uint32_t preparedToken = 0;
   uint32_t proposedState = 0;
   uint8_t transactionPhase = 0;
+  bool reservedForRound() const {return (state | (pending?proposedState:0))&(1<<10);}
   bool readyToPair(uint32_t now) const {
-    if ((state | (pending ? proposedState : 0)) & (1<<10)) return false;
+    if (reservedForRound()) return false;
     if (pending) return preparedToken && elapsed(now,lastSeen,5000);
     return !paired || elapsed(now,lastSeen,5000);
   }

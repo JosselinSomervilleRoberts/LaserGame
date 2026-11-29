@@ -61,6 +61,15 @@ int main() {
   Shot shot; assert(decodeShot(encodeShot(1,0,1,0)|(6UL<<28),shot)&&shot.channel==6);
   assert(!decodeShot(encodeShot(1,1,1,0)|(6UL<<28),shot));
   assert(kScoreSchema==4 && kProtocolVersion==5);
+  TargetConnection identityTarget;
+  identityTarget.sibling=Mac(b);identityTarget.beginPair(gunMac(5),6000,true);identityTarget.out.count=0;
+  const uint8_t apBytes[6]={0xf6,0xcf,0xa2,0xef,0xb1,0xe8};
+  identityTarget.receive(Mac(apBytes),Packet(Accept,1),6001);
+  identityTarget.receive(Mac(apBytes),Packet(Ping,123),6002);
+  assert(!identityTarget.accepted && !identityTarget.online && !identityTarget.out.count);
+  identityTarget.receive(gunMac(5),Packet(Accept,1),6003);
+  identityTarget.receive(gunMac(5),Packet(Ping,123),6004);
+  assert(identityTarget.online && identityTarget.out.count==1 && identityTarget.out.items[0].packet.idMessage==Pong);
   LcdStatus lcd; lcd.gun=5;lcd.main=5;
   char lines[2][17];formatLcd(lcd,lines);
   assert(!strcmp(lines[0],"G5 M* F-B- 4.0  "));assert(!strcmp(lines[1],"Aim + trigger   "));

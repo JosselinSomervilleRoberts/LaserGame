@@ -21,6 +21,13 @@ struct Device {
   uint8_t usedBaseReturns=0;
   uint16_t rulesMatch=0;
   uint32_t rulesAt=0;
+  uint32_t lastFlashToken=0;
+  uint32_t onlineSince=0,mainGeneration=0;
+  uint8_t mainPlayer=0;
+  bool readyForMain(uint8_t main,uint32_t generation,uint32_t now) const {
+    return online(now) && elapsed(now,onlineSince,2000) &&
+      (!mainGeneration || (mainPlayer==main && mainGeneration==generation));
+  }
   bool seen = false, hasStatus = false, hasScore = false, hasStats = false;
   bool hasDiagnostics = false, hasResources = false, hasUptime = false;
   bool online(uint32_t now) const { return seen && !elapsed(now, lastSeen, 4000); }
@@ -44,12 +51,13 @@ class Fleet {
     if (packet.idMessage == Telemetry) {
       if (isGun(from)) {
         if (((packet.value >> 16) & 255) > 50) return;
-      } else if ((packet.value & 0xff00f800) || (uint8_t(packet.value) % 32) ||
+      } else if ((packet.value & 0xff00f000) || (uint8_t(packet.value) % 32) ||
                  ((packet.value >> 16) & 255) > kPlayers) return;
     } else if (packet.reserved[0] != kProtocolVersion) return;
     Device* entry = find(from);
     if (!entry) for (auto& candidate : devices) if (!candidate.seen) { entry = &candidate; break; }
     if (!entry) { ++dropped; return; }
+    if(!entry->online(now))entry->onlineSince=now;
     entry->mac = from; entry->lastSeen = now; entry->seen = true;
     switch (packet.idMessage) {
       case Telemetry:
@@ -79,6 +87,7 @@ class Fleet {
         break;
       case Capabilities:
         if (packet.value <= 15) { entry->capabilities = packet.value; entry->capabilitiesAt = now; }
+        if(packet.session()>=1 && packet.session()<=kPlayers && packet.term) {entry->mainPlayer=packet.session();entry->mainGeneration=packet.term;}
         break;
       case Firmware: if (packet.value <= 65535) entry->firmware=packet.value; break;
       case RulesStatus: if (isGun(from) && !(packet.term&~uint32_t(0xff01))) {

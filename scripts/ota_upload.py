@@ -6,6 +6,15 @@ from pathlib import Path
 import random
 import socket
 import sys
+import ipaddress
+
+
+def private_ipv4(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+        return any(address in ipaddress.IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    except ipaddress.AddressValueError:
+        return False
 
 
 def main():
@@ -21,11 +30,13 @@ def main():
     updater.PROGRESS = True
     updater.update_progress = lambda value: print(json.dumps({"progress": max(0, min(100, round(value * 100)))}), flush=True)
     remote = config.get("ip", "192.168.4.1")
+    if not private_ipv4(remote):
+        raise ValueError("Use a private arena/home IPv4 address")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
         route.connect((remote, 8266))
         local = route.getsockname()[0]
-    if not local.startswith("192.168.4."):
-        raise ValueError("Join the arena Wi-Fi before uploading")
+    if not private_ipv4(local):
+        raise ValueError("Connect to the arena or home network before uploading")
     result = updater.serve(remote, local, 8266, random.randint(10000, 60000), config["password"], str(image))
     print(json.dumps({"done": result == 0}), flush=True)
     raise SystemExit(result)

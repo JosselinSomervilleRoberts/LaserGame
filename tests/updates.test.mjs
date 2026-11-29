@@ -15,6 +15,8 @@ test('fleet plan keeps main last and excludes legacy/offline boards',()=>{
   const ds=[base,{...base,id:2},{...base,kind:'target',id:5}];
   assert.deepEqual(planUpdates(ds,['gun:5','target:5','gun:2'],5),[{kind:'target',id:5},{kind:'gun',id:2},{kind:'gun',id:5}]);
   assert.equal(canUpdate({...base,sharedUpdateReady:false}),false);
+  assert.equal(canUpdate({...base,controlReady:false}),false);
+  assert.equal(canUpdate({...base,controlReady:true}),true);
   assert.equal(canUpdate({...base,protocol:4}),false);
   assert.throws(()=>planUpdates([{...base,playing:true}],['gun:5'],5));
   assert.throws(()=>planUpdates([{...base,online:false}],['gun:5'],5));
@@ -63,6 +65,24 @@ test('main changes halt before programming devices',async()=>{
   const {updater,posts}=harness({changedMain:true});
   await updater.start({confirmed:true,keys:['target:9'],password:'test'});await settle(updater);
   assert.equal(updater.status().state,'failed');assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,0);
+});
+test('explicit recovery is bound to exactly one other gun and stays authenticated',async()=>{
+  const {updater,posts}=harness();
+  await updater.start({confirmed:true,keys:['gun:2'],recoverGun:2,password:'test'});
+  await settle(updater);
+  const dispatch=posts.filter(p=>p.path==='/api/dispatch');
+  assert.equal(dispatch.length,1);
+  assert.equal(dispatch[0].body.get('kind'),'gun');
+  assert.equal(dispatch[0].body.get('id'),'2');
+  assert.equal(dispatch[0].body.get('recovery'),'1');
+});
+test('recovery cannot bypass selection for Main, targets or multiple devices',async()=>{
+  for(const [recoverGun,keys] of [[5,['gun:5']],[2,['target:2']],[2,['gun:2','target:9']],[10,['gun:10']],[2.5,['gun:2.5']]]) {
+    const {updater,posts}=harness();
+    await assert.rejects(updater.start({confirmed:true,keys,recoverGun,password:'test'}),/Recovery requires/);
+    assert.equal(posts.length,0);
+    assert.equal(updater.active(),false);
+  }
 });
 test('discovery uses subnet broadcasts, not a hardcoded router address',()=>{
   assert.deepEqual(broadcastAddresses({en0:[{family:'IPv4',internal:false,address:'192.168.1.23',netmask:'255.255.255.0'}],lo:[{family:'IPv4',internal:true,address:'127.0.0.1',netmask:'255.0.0.0'}]}),['192.168.1.255']);

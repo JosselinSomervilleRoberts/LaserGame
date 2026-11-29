@@ -31,7 +31,11 @@ class Radio {
     // switch the radio mode underneath an already-running ESP-NOW instance.
     if (apiHost && !startAccessPoint("LaserGame-" + String(self.bytes[5]), 4, channel)) return false;
     if (esp_now_init() != 0) return false;
-    esp_now_set_self_role(ESP_NOW_ROLE_COMBO);
+    // ESP8266 AP+STA COMBO transmits from the soft-AP interface. The game
+    // identity is the station MAC; force station TX without changing Wi-Fi.
+    if (esp_now_set_self_role(isGun(self) ? ESP_NOW_ROLE_CONTROLLER : ESP_NOW_ROLE_COMBO) != 0) {
+      esp_now_deinit(); return false;
+    }
     active() = this;
     esp_now_register_send_cb([](uint8_t*, uint8_t status) {
       if (!active()) return;
