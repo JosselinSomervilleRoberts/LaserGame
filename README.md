@@ -100,7 +100,9 @@ admin code is red/red/red/black/blue/black/red/blue/black/black/red, then trigge
 
 One gun has passed USB upload, configuration read-back and API startup checks.
 The phone reached the real API with a static IP; automatic DHCP still fails.
-USB API 3.3 and Android network routing have not been tested on physical devices.
+Gun 5 now runs 3.3: USB snapshots passed a read-only smoke test and its EEPROM
+sector matches the pre-upload backup. Android Wi-Fi/5G routing still needs a
+physical phone test.
 RF range, target compatibility, power stability, IR/WS2812 timing, concurrent
 web traffic and actual OTA still require the bench checklist.
 

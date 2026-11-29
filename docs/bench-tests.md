@@ -6,7 +6,8 @@ proves wiring, battery stability, RF range, WS2812 interrupt timing or real OTA.
 One gun has passed USB upload, configuration read-back and API startup checks.
 The full target/game/OTA acceptance checklist has not been run.
 Gun 5's API was reached from a phone with a static IP. DHCP remains unresolved.
-The USB API and Android app have build/unit checks, not physical acceptance.
+Gun 5's USB API 3.3 passed repeated read-only snapshot checks and an exact EEPROM
+sector comparison. USB controls/load and the Android app still need acceptance.
 
 Before a game, test one gun and a reciprocal front/back pair, then all players:
 
