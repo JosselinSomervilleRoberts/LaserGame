@@ -14,6 +14,9 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 - `tests/`: host-side regression tests.
 - `web/`: laptop-hosted dark scoreboard, diagnostics and setup UI.
   Firmware exposes an API only. No CDN or browser framework.
+- `android/`: native Android shell; packages `web/`, binds game HTTP per Wi-Fi
+  socket and leaves the process/default internet network unchanged.
+- `scripts/usb_bridge.py`, `scripts/usb-source.mjs`: bounded USB debug transport.
 - `docs/`: hardware, protocol, maintenance and bench-test instructions.
 - `PCB/`, `SolidWorks/`, `Photos/`, `Sounds/`: hardware and source assets.
 
@@ -43,6 +46,11 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     and `uv run pio ...` for Python/firmware tooling.
 11. Scores are match-scoped cumulative counters. Duplicate/reordered reports
     must not add kills; missing score/diagnostic reports are unknown, not zero.
+12. USB must reuse the same API validation/control queues, require the private
+    API password, and never auto-repeat an ambiguous command. Serial open can
+    reset a CH340 board; require explicit UI acknowledgement first.
+13. Android must use per-network sockets, not process-wide network binding.
+    Never expose the native bridge to remote pages or persist passwords.
 
 ## Verification
 
@@ -51,3 +59,5 @@ tests for fixes, especially lost/reordered packets, either device restarting,
 both targets dropping, stale heartbeats and malformed IR. Tests without
 hardware cannot prove range, wiring or timing: record those limitations and
 follow `docs/bench-tests.md` before calling firmware field-tested.
+For Android changes, also run `./android/gradlew -p android testDebugUnitTest
+lintDebug assembleDebug` with JDK 17 and Android SDK 35.

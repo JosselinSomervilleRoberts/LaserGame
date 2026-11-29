@@ -4,9 +4,13 @@
 #include "fleet.h"
 #include "commands.h"
 #include "update_mode.h"
+#include "access_point.h"
+#include "local_api.h"
+#include <StreamString.h>
 
 namespace lasergame {
 struct RadioEvent { Mac from; uint32_t at = 0, value = 0; uint8_t id = 0; uint16_t match = 0; };
+struct ApiResult { uint16_t status; String body; };
 class Console {
  public:
   Fleet fleet;
@@ -15,12 +19,34 @@ class Console {
   uint16_t currentMatch = 0;
   uint16_t lastMatch = 0;
   uint32_t lastStart = 0;
-  void end() { server.end(); enabled = false; }
+  bool localEnabled = false;
+  void beginLocal(const Mac& self) { localEnabled = self == hostMac() && passwordConfigured(); }
+  ApiResult localRequest(const LocalRequest& request) {
+    if (!localEnabled) return apiError(503, "USB API disabled on this gun");
+    if (strcmp(request.password, LASERGAME_PASSWORD)) return apiError(401, "Incorrect API password");
+    if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/devices") && !*request.body) {
+      const uint32_t capacity = snapshotCapacity();
+      if (ESP.getFreeHeap() < capacity + 10000) return apiError(503, "Host memory low");
+      StreamString output;
+      if (!output.reserve(capacity)) return apiError(503, "Host memory low");
+      writeSnapshot(output);
+      return {200, output};
+    }
+    if (strcmp(request.method, "POST")) return apiError(404, "Not found");
+    FormFields fields;
+    if (!parseForm(request.body, fields)) return apiError(400, "Invalid request");
+    if (!strcmp(request.path, "/api/control")) return controlAction(fields.get("player"), fields.get("action"));
+    if (!strcmp(request.path, "/api/match")) return matchAction(fields.get("action"));
+    if (!strcmp(request.path, "/api/maintenance")) return maintenanceAction(fields.get("kind"), fields.get("id"));
+    return apiError(404, "Not found");
+  }
+  void end() { server.end(); enabled = false; localEnabled = false; }
   bool begin(const Mac& self) {
     if (self != hostMac() || !passwordConfigured()) return false;
-    WiFi.mode(WIFI_AP_STA);
     const String ssid = "LaserGame-" + String(LASERGAME_HOST_PLAYER);
-    if (!WiFi.softAP(ssid.c_str(), LASERGAME_WIFI_PASSWORD, kChannel, false, 2)) return false;
+    if (WiFi.getMode() != WIFI_AP_STA || !WiFi.softAPDhcpServer().isRunning() || WiFi.softAPIP() != IPAddress(192,168,4,1)) {
+      Serial.println("API error: AP/DHCP service not ready"); return false;
+    }
     host = self;
     server.on("/", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
@@ -28,8 +54,7 @@ class Console {
     });
     server.on("/api/devices", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
-      uint32_t capacity = 1024 + uint32_t(eventCount) * 128;
-      for (const auto& device : fleet.devices) if (device.seen) capacity += 420;
+      const uint32_t capacity = snapshotCapacity();
       if (ESP.getFreeHeap() < capacity + 10000) { request->send(503, "text/plain", "Host memory low"); return; }
       auto* response = request->beginResponseStream("application/json", capacity);
       writeSnapshot(*response);
@@ -37,9 +62,9 @@ class Console {
       response->addHeader("Connection", "close");
       request->send(response);
     });
-    server.on("/api/control", HTTP_POST, [this](AsyncWebServerRequest* request) { control(request); });
-    server.on("/api/match", HTTP_POST, [this](AsyncWebServerRequest* request) { matchControl(request); });
-    server.on("/api/maintenance", HTTP_POST, [this](AsyncWebServerRequest* request) { maintenanceControl(request); });
+    server.on("/api/control", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 0); });
+    server.on("/api/match", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 1); });
+    server.on("/api/maintenance", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 2); });
     server.onNotFound([this](AsyncWebServerRequest* request) {
       if (authorize(request)) request->send(404, "text/plain", "Not found");
     });
@@ -107,6 +132,14 @@ class Console {
     request->requestAuthentication(AsyncAuthType::AUTH_BASIC, "LaserGame");
     return false;
   }
+  uint32_t snapshotCapacity() const {
+    uint32_t capacity = 1024 + uint32_t(eventCount) * 128;
+    for (const auto& device : fleet.devices) if (device.seen) capacity += 640;
+    return capacity;
+  }
+  static ApiResult apiError(uint16_t status, const char* message) {
+    return {status, String("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"") + message + "\"}}"};
+  }
   static String macString(const Mac& mac) {
     char text[18];
     snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x",
@@ -115,7 +148,9 @@ class Console {
   }
   void writeSnapshot(Print& json) const {
     const uint32_t now = millis();
-    json.print("{\"apiVersion\":1,\"demo\":false,\"hostPlayer\":" + String(LASERGAME_HOST_PLAYER) +
+    json.print("{\"apiVersion\":1,\"firmware\":\"3.3\",\"usbApiVersion\":1,\"ap\":{\"ip\":\"" + WiFi.softAPIP().toString() +
+      "\",\"dhcp\":" + (WiFi.softAPDhcpServer().isRunning()?"true":"false") + ",\"clients\":" + String(WiFi.softAPgetStationNum()) +
+      "},\"demo\":false,\"hostPlayer\":" + String(LASERGAME_HOST_PLAYER) +
       ",\"protocol\":4,\"match\":" + String(fleet.runningMatch(now) ? fleet.runningMatch(now) : lastMatch) +
       ",\"uptime\":" + String(now / 1000) + ",\"heap\":" + String(ESP.getFreeHeap()) +
       ",\"rx\":" + String(rx) + ",\"queued\":" + String(queued) + ",\"delivered\":" + String(delivered) +
@@ -175,56 +210,56 @@ class Console {
     } else json.print("null");
     json.print('}');
   }
-  void maintenanceControl(AsyncWebServerRequest* request) {
+  void httpControl(AsyncWebServerRequest* request, uint8_t route) {
     if (!authorize(request)) return;
     if (!request->hasHeader("X-LaserGame-Control") || request->getHeader("X-LaserGame-Control")->value() != "1") {
       request->send(403, "text/plain", "Missing control header"); return;
     }
-    if (request->contentLength() > 256 || !request->hasParam("kind", true) || !request->hasParam("id", true)) {
-      request->send(400, "text/plain", "Invalid device"); return;
-    }
+    if (request->contentLength() > 256) { request->send(400, "text/plain", "Invalid request"); return; }
+    const auto param = [request](const char* key) -> String {
+      return request->hasParam(key, true) ? request->getParam(key, true)->value() : String();
+    };
+    const String action = param("action"), player = param("player"), kind = param("kind"), id = param("id");
+    const ApiResult result = route == 0 ? controlAction(player.c_str(), action.c_str()) :
+      route == 1 ? matchAction(action.c_str()) : maintenanceAction(kind.c_str(), id.c_str());
+    request->send(result.status, "application/json", result.body);
+  }
+  ApiResult maintenanceAction(const char* kindText, const char* idText) {
+    if (!kindText || !idText) return apiError(400, "Invalid device");
     uint8_t id;
-    const String kind = request->getParam("kind", true)->value();
-    if (!parseDeviceId(request->getParam("id", true)->value().c_str(), id) ||
+    const String kind = kindText;
+    if (!parseDeviceId(idText, id) ||
         (kind != "gun" && kind != "target") || (kind == "gun" && id > kPlayers)) {
-      request->send(400, "text/plain", "Invalid device"); return;
+      return apiError(400, "Invalid device");
     }
     Mac mac = gunMac(id);
     if (kind == "target") mac.bytes[4] = 0x50;
     const auto* device = fleet.find(mac);
     if (!device || !device->online(millis()) || device->protocol != kProtocolVersion) {
-      request->send(409, "text/plain", "Device offline or outdated"); return;
+      return apiError(409, "Device offline or outdated");
     }
     if (device->capabilities != 3 || elapsed(millis(), device->capabilitiesAt, 4000)) {
-      request->send(409, "text/plain", "Remote update unavailable: install current firmware and configure its OTA password first"); return;
+      return apiError(409, "Remote update unavailable: install current firmware and configure its OTA password first");
     }
-    if (fleet.anyPlaying(millis())) { request->send(409, "text/plain", "Stop the match before updating"); return; }
+    if (fleet.anyPlaying(millis())) return apiError(409, "Stop the match before updating");
     if (updateToken && !updateStatus && !elapsed(millis(), updateAt, 6000)) {
-      request->send(409, "text/plain", "Update request pending"); return;
+      return apiError(409, "Update request pending");
     }
     const uint32_t token = (os_random() & 0xffffff) | 1;
     if (!commands.addDevice(mac, Packet(EnterMaintenance, token), millis())) {
-      request->send(409, "text/plain", "Command pending"); return;
+      return apiError(409, "Command pending");
     }
     updateDevice = mac; updateToken = token; updateAt = millis(); updateStatus = 0;
-    request->send(202, "application/json", "{\"token\":" + String(token) + ",\"kind\":\"" + kind +
-      "\",\"id\":" + String(id) + ",\"ap\":\"lasergame-" + kind + "-" + String(id) + "\"}");
+    return {202, "{\"token\":" + String(token) + ",\"kind\":\"" + kind +
+      "\",\"id\":" + String(id) + ",\"ap\":\"lasergame-" + kind + "-" + String(id) + "\"}"};
   }
-  void control(AsyncWebServerRequest* request) {
-    if (!authorize(request)) return;
-    if (!request->hasHeader("X-LaserGame-Control") || request->getHeader("X-LaserGame-Control")->value() != "1") {
-      request->send(403, "text/plain", "Missing control header"); return;
-    }
-    if (request->contentLength() > 256 || !request->hasParam("player", true) || !request->hasParam("action", true)) {
-      request->send(400, "text/plain", "Invalid request"); return;
-    }
+  ApiResult controlAction(const char* playerText, const char* actionText) {
+    if (!playerText || !actionText) return apiError(400, "Invalid request");
     uint8_t player;
-    if (!parsePlayer(request->getParam("player", true)->value().c_str(), player)) {
-      request->send(400, "text/plain", "Invalid player"); return;
-    }
-    const String action = request->getParam("action", true)->value();
+    if (!parsePlayer(playerText, player)) return apiError(400, "Invalid player");
+    const String action = actionText;
     const bool start = action == "start";
-    if (start && updateTransition()) { request->send(409, "text/plain", "Device is entering update mode"); return; }
+    if (start && updateTransition()) return apiError(409, "Device is entering update mode");
     Packet packet;
     if (start) packet = Packet(Game, 1).inSession(matchForStart(millis()));
     else if (action == "stop") {
@@ -232,33 +267,27 @@ class Console {
       packet = Packet(Game, 2).inSession(device ? device->match : 0);
     } else if (action == "lights-on") packet = Packet(LightsRule, 1);
     else if (action == "lights-off") packet = Packet(LightsRule, 0);
-    else { request->send(400, "text/plain", "Unknown action"); return; }
-    if (!fleet.canControl(gunMac(player), millis(), start)) { request->send(409, "text/plain", "Gun not ready"); return; }
-    if (!commands.add(player, packet, millis())) { request->send(409, "text/plain", "Command pending"); return; }
-    request->send(202, "application/json", "{\"queued\":true,\"player\":" + String(player) +
-      ",\"action\":\"" + action + "\",\"match\":" + String(packet.session()) + "}");
+    else return apiError(400, "Unknown action");
+    if (!fleet.canControl(gunMac(player), millis(), start)) return apiError(409, "Gun not ready");
+    if (!commands.add(player, packet, millis())) return apiError(409, "Command pending");
+    return {202, "{\"queued\":true,\"player\":" + String(player) +
+      ",\"action\":\"" + action + "\",\"match\":" + String(packet.session()) + "}"};
   }
-  void matchControl(AsyncWebServerRequest* request) {
-    if (!authorize(request)) return;
-    if (!request->hasHeader("X-LaserGame-Control") || request->getHeader("X-LaserGame-Control")->value() != "1") {
-      request->send(403, "text/plain", "Missing control header"); return;
-    }
-    if (request->contentLength() > 256 || !request->hasParam("action", true)) {
-      request->send(400, "text/plain", "Invalid request"); return;
-    }
-    const String action = request->getParam("action", true)->value();
+  ApiResult matchAction(const char* actionText) {
+    if (!actionText) return apiError(400, "Invalid request");
+    const String action = actionText;
     const bool start = action == "start";
-    if (start && updateTransition()) { request->send(409, "text/plain", "Device is entering update mode"); return; }
-    if (!start && action != "stop") { request->send(400, "text/plain", "Unknown action"); return; }
-    if (start && fleet.runningMatch(millis())) { request->send(409, "text/plain", "Stop the current match first"); return; }
+    if (start && updateTransition()) return apiError(409, "Device is entering update mode");
+    if (!start && action != "stop") return apiError(400, "Unknown action");
+    if (start && fleet.runningMatch(millis())) return apiError(409, "Stop the current match first");
     uint8_t selected[kPlayers], count = 0;
     for (uint8_t player = 1; player <= kPlayers; ++player) {
       const auto* device = fleet.find(gunMac(player));
       if (!device || !fleet.canControl(gunMac(player), millis(), start) || (!start && !(device->status & (1 << 10)))) continue;
-      if (commands.items[player - 1].remaining) { request->send(409, "text/plain", "Command pending"); return; }
+      if (commands.items[player - 1].remaining) return apiError(409, "Command pending");
       selected[count++] = player;
     }
-    if (!count) { request->send(409, "text/plain", "No eligible guns"); return; }
+    if (!count) return apiError(409, "No eligible guns");
     if (start) currentMatch = 0;
     const uint16_t session = start ? matchForStart(millis()) : 0;
     String ids = "[";
@@ -271,8 +300,8 @@ class Console {
     }
     ids += ']';
     if (!start) currentMatch = 0;
-    request->send(202, "application/json", "{\"queued\":true,\"action\":\"" + action +
-                  "\",\"match\":" + String(session) + ",\"players\":" + ids + "}");
+    return {202, "{\"queued\":true,\"action\":\"" + action +
+                  "\",\"match\":" + String(session) + ",\"players\":" + ids + "}"};
   }
 };
 } // namespace lasergame

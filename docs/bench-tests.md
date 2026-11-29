@@ -5,6 +5,8 @@ Firmware builds validate the actual ESP8266 API and library versions. Neither
 proves wiring, battery stability, RF range, WS2812 interrupt timing or real OTA.
 One gun has passed USB upload, configuration read-back and API startup checks.
 The full target/game/OTA acceptance checklist has not been run.
+Gun 5's API was reached from a phone with a static IP. DHCP remains unresolved.
+The USB API and Android app have build/unit checks, not physical acceptance.
 
 Before a game, test one gun and a reciprocal front/back pair, then all players:
 
@@ -39,6 +41,19 @@ Before a game, test one gun and a reciprocal front/back pair, then all players:
       Repeat with two browser clients and check heap and packet loss.
 - [ ] Test HTTP controls with correct/wrong credentials, unknown player, offline
       gun, unknown action and missing control header. Invalid requests do nothing.
+- [ ] USB debug: stop games, acknowledge the possible serial-open reset, connect
+      the host and verify the same identity/snapshot as Wi-Fi. Disconnect/replug,
+      wrong password and old firmware must produce specific errors, not demo data.
+      Commands must not be repeated after an ambiguous timeout. Repeat under
+      IR/ESP-NOW load and check UART integrity, free heap and loop gaps.
+- [ ] Android: leave mobile data on, connect to the gun with the app and observe
+      live reports. Open a normal internet page in another app over cellular,
+      return and verify current reports. Repeat with the static-IP workaround,
+      denied permission, cancelled Wi-Fi prompt, wrong ID/password, gun power
+      loss and reconnect. Export diagnostics and inspect unknown/stale states.
+- [ ] Wireless laptop: game subnet uses the gun Wi-Fi interface while the
+      internet default route uses Ethernet/a second Wi-Fi adapter. Verify live
+      reports and internet together. Do not change the gun's radio channel.
 - [ ] First install via USB; enter maintenance and upload matching-role firmware
       over Wi-Fi. Test wrong password, interrupted upload and USB recovery.
 

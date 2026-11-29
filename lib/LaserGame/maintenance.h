@@ -3,6 +3,7 @@
 #include <ESPAsyncWebServer.h>
 #include <ArduinoOTA.h>
 #include "settings.h"
+#include "access_point.h"
 
 namespace lasergame {
 class Maintenance {
@@ -14,7 +15,7 @@ class Maintenance {
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
     const String hostname = String("lasergame-") + role + "-" + (id ? String(id) : String(ESP.getChipId(), HEX));
-    if (!WiFi.softAP(hostname.c_str(), LASERGAME_WIFI_PASSWORD, 1)) return false;
+    if (!startAccessPoint(hostname,1)) return false;
     ArduinoOTA.setHostname(hostname.c_str());
     ArduinoOTA.setPassword(LASERGAME_PASSWORD);
     ArduinoOTA.onError([](ota_error_t error) { Serial.printf("OTA error: %u\n", error); });

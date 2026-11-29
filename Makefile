@@ -8,6 +8,9 @@ test:
 	.build/test_protocol
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_scoring.cpp -o .build/test_scoring
 	.build/test_scoring
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_local_api.cpp -o .build/test_local_api
+	.build/test_local_api
+	uv run --locked python -m unittest discover -s tests -p 'test_*.py'
 	$(NODE) --test tests/*.test.mjs
 .PHONY: build ui
 build:

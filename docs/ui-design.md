@@ -27,6 +27,10 @@ Preview fixtures are explicitly labeled demo and never control radio hardware.
 The laptop serves the UI; firmware serves only a stable API. The homepage has
 all nine supported player slots with separate gun/front/rear status strips.
 Real and Demo are separate data sources; Demo never sends hardware commands.
+Connection additions keep this direction: a compact Wi-Fi/USB selector, a
+collapsed connection form once live, and explicit serial-reset acknowledgement.
+Android packages the same UI and substitutes a per-network native transport;
+its setup asks for the host ID and leaves cellular routing untouched.
 At the user's request, localized neon-style light is confined to those strips.
 
 Applied with **unslop by Damir Sokolovsky (@heydamir)**, CC BY 4.0.

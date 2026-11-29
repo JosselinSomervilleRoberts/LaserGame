@@ -85,6 +85,26 @@ OTA is password-protected, not signed/encrypted end-to-end.
 
 ## Diagnostics
 
+For Wi-Fi mode, join the gun's Wi-Fi before pressing Connect. USB debug is a
+separate toggle, available with firmware 3.3+; it does not require joining the AP.
+Disconnect USB debug before upload or a serial monitor. Opening USB may reset
+the gun and requires a stopped game and explicit confirmation. If Android stays on
+"Obtaining IP address" then reports "IP configuration failure", authentication
+has progressed but DHCP has not assigned an address. Current startup explicitly
+configures 192.168.4.1/24, a .100–.200 lease pool, and verifies DHCP before reporting
+API readiness. Forget/rejoin the network after an update. Do not call setup
+complete until a phone/laptop receives a lease and can reach `/api/devices`.
+
+On Gun 5, a phone reached `/api/devices` with static IP 192.168.4.210/24,
+gateway 192.168.4.1. DHCP remains unresolved; the running-server flag is not
+proof a client received a lease. A laptop can temporarily use 192.168.4.211/24.
+Do not assign the same static address to both devices. This is a diagnostic
+workaround, not normal setup.
+
+The UI keeps connection errors beside the form rather than overwriting them
+with polling status: wrong password, missing API, timeout, unreachable network,
+invalid JSON/protocol and busy host are reported separately.
+
 The console's **Device debug** view shows:
 
 - Host validated RX, queued/delivered TX, radio delivery failures, invalid

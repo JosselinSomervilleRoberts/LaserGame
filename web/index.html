@@ -23,8 +23,22 @@
   <main>
     <div class="page-heading"><h1 id="pageTitle">Players</h1><button id="matchButton" class="button primary" disabled>Start match</button></div>
     <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    <div id="uiError" class="connection-error" role="alert" hidden><span id="uiErrorText"></span> <button id="uiReload" class="button" type="button">Reload dashboard</button></div>
     <div id="stopConfirm" class="confirm-bar" role="alertdialog" aria-labelledby="stopQuestion" hidden><strong id="stopQuestion">Stop all online games?</strong><div><button class="button" id="cancelStop">Cancel</button><button class="button primary" id="confirmStop">Stop match</button></div></div>
-    <section id="realConnect" class="panel connect-panel" hidden><div class="panel-head"><h2>Connect to the host gun</h2><span class="small muted">Stay on its Wi-Fi</span></div><form id="connectForm"><label>Address<input id="realAddress" type="url" value="http://192.168.4.1" required></label><label>Password<input id="realPassword" type="password" minlength="1" maxlength="63" autocomplete="off" required></label><button class="button primary" type="submit">Connect</button><a class="small muted" href="http://192.168.4.1">Open the gun API</a></form><p>One USB installation is required first. Credentials stay in memory and are not exported.</p></section>
+    <section id="realConnect" class="panel connect-panel" hidden>
+      <div class="panel-head"><h2>Host connection</h2><div class="connection-fields"><div id="transportToggle" class="source-toggle" role="group" aria-label="Connection"><button type="button" data-transport="wifi" aria-pressed="true">Wi-Fi</button><button type="button" data-transport="usb" aria-pressed="false">USB debug</button></div><button id="disconnectButton" class="button" type="button" hidden>Disconnect</button></div></div>
+      <p id="wifiSteps" class="connection-steps">Join <strong id="joinSsid">LaserGame-&lt;host ID&gt;</strong> before connecting. Keep internet on a second adapter or Ethernet.</p>
+      <p id="androidSteps" class="connection-steps" hidden>Select the host gun, then approve Android’s Wi-Fi prompt. Leave mobile data on.</p>
+      <form id="connectForm">
+        <div id="wifiFields"><label>Address<input id="realAddress" type="url" value="http://192.168.4.1" required></label></div>
+        <div id="androidFields" class="connection-fields" hidden><label>Host gun<input id="androidGun" type="number" min="1" max="9" value="1"></label><label>Wi-Fi password, if different<input id="androidWifiPassword" type="password" maxlength="63" autocomplete="off"></label></div>
+        <div id="usbFields" hidden><div class="connection-fields"><label>USB port<select id="usbPort"></select></label><button id="refreshPorts" class="button" type="button">Refresh ports</button></div><p id="usbHint">Firmware 3.3+ required</p><label class="check-label"><input id="usbResetConsent" type="checkbox">Games are stopped; opening USB may restart this gun</label></div>
+        <label>API password<input id="realPassword" type="password" minlength="1" maxlength="63" autocomplete="off" required></label>
+        <button id="connectButton" class="button primary" type="submit">Connect</button><a id="openGunApi" class="small muted" href="http://192.168.4.1">Open the gun API</a>
+      </form>
+      <div id="connectionStatus" class="connection-status" role="status" aria-live="polite"></div><div id="connectError" class="connection-error" role="alert" hidden></div>
+      <p id="credentialsNote">Credentials stay in memory and are not exported.</p>
+    </section>
     <div id="updateConfirm" class="confirm-bar" role="alertdialog" aria-labelledby="updateQuestion" hidden><strong id="updateQuestion">Enter Wi-Fi update mode?</strong><div><button class="button" id="cancelUpdate">Cancel</button><button class="button primary" id="confirmUpdate">Enter update mode</button></div></div>
     <section id="scoresView" class="view">
       <div class="overview-heading"><h2>Equipment</h2><span class="signal-legend"><span class="on">Linked</span><span class="warn">No link</span><span class="off">Offline</span><span class="unknown">Not seen</span></span></div><div id="playerOverview" class="player-grid" aria-label="All player equipment"></div>
@@ -49,6 +63,7 @@
           <ol class="steps"><li><span>01</span><div><h3>Set the host and password</h3><p>Create <code>config/secrets.h</code> from the example. Set a private password and <code>LASERGAME_HOST_PLAYER</code> to one existing gun ID. Default: 1.</p></div></li><li><span>02</span><div><h3>Upload all equipment by USB</h3><p>Use normal <code>gun</code> and <code>plastron</code> firmware. The host gun still shoots and plays. It provides the game API; the website runs on your laptop. All equipment must run the current firmware.</p></div></li><li><span>03</span><div><h3>Connect your phone or laptop</h3><p>Join <code id="apName">LaserGame-1</code>. Run the website on your laptop, select Real, and connect to <code>http://192.168.4.1</code> using your configured password. Stay on that Wi-Fi even if it says “no internet”. Android apps can call the same authenticated API.</p></div></li><li><span>04</span><div><h3>Pair, then start</h3><p>Aim an unpaired gun at its front target and pull the trigger. The rear joins through its sibling. Both links must be present before starting. Damage tests need two complete kits; self-hits are ignored.</p></div></li></ol>
           <div class="connection-map"><div><span class="label">Phone / laptop</span><strong>Browser</strong><span class="mono">HTTP · 192.168.4.1</span></div><span class="map-link">Wi-Fi AP</span><div><span class="label">Existing gun</span><strong>API + game</strong><span class="mono">Channel 1</span></div><span class="map-link">ESP-NOW</span><div><span class="label">Other equipment</span><strong>Guns + targets</strong><span class="mono">IR for shots</span></div></div>
           <p class="callout">Do not connect the host gun to a router on another channel. The radio must stay on channel 1. Turning off the host removes the console, not the other guns’ game logic.</p>
+          <h3>Internet alongside the game</h3><p>Android: install the LaserGame app and leave mobile data on. It routes game requests through the gun Wi-Fi only. Laptop: use Wi-Fi for the gun and Ethernet for internet, or a second supported Wi-Fi adapter. The current gun firmware does not join your router.</p><h3>USB debugging</h3><p>In Real mode select USB debug, refresh ports, choose the host gun and enter its API password. Firmware 3.3+ is required. Opening the serial port may restart the gun; stop games and confirm first. Disconnect USB debug before uploading or opening another serial monitor.</p>
         </div>
       </article>
       <article class="guide panel" id="usbGuide" hidden><div class="panel-head"><h2>Build and upload over USB</h2><span class="mono muted">NodeMCU / ESP8266</span></div><div class="guide-body"><h3>1. Install the tools</h3><p>Python 3, Node.js 22+, a C++ compiler, and PlatformIO. PlatformIO builds Arduino C++ and installs the pinned board libraries.</p><pre><code>uv sync --locked
@@ -71,6 +86,23 @@ H  team 0–7
     </section>
   </main>
 </div>
+<script>
+// Keep failures visible even if a module cannot load at all.
+(function () {
+  function show(message) {
+    document.getElementById('uiErrorText').textContent = message;
+    document.getElementById('uiError').hidden = false;
+  }
+  document.getElementById('uiReload').onclick = function () { location.reload(); };
+  window.addEventListener('error', function (event) {
+    if (event.error || (event.target && event.target.tagName === 'SCRIPT')) show('Dashboard error: ' + (event.message || 'a script could not load'));
+  }, true);
+  window.addEventListener('unhandledrejection', function () { show('A dashboard operation failed. Reload and reconnect.'); });
+  setTimeout(function () {
+    if (!document.documentElement.hasAttribute('data-ui-ready')) show('The dashboard did not start. Reload this page.');
+  }, 4000);
+}());
+</script>
 <script type="module" src="./app.js"></script>
 </body>
 </html>

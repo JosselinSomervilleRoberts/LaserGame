@@ -1,0 +1,43 @@
+import {spawn,execFile} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {ConnectionError,validateSnapshot} from './real-source.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const bridge=fileURLToPath(new URL('./usb_bridge.py',import.meta.url));
+export function listUsbPorts(){return new Promise((resolve,reject)=>{
+  execFile('uv',['run','--locked','python',bridge,'--list'],{cwd:root,timeout:15000,maxBuffer:65536},(error,stdout)=>{
+    if(error){reject(new ConnectionError('USB_TOOLS_MISSING','USB tools unavailable. Run uv sync --locked and check the data cable.'));return;}
+    try{resolve(JSON.parse(stdout));}catch{reject(new ConnectionError('USB_INVALID_PORTS','Cannot list USB ports.'));}
+  });
+});}
+export class UsbSource {
+  constructor(port,password){
+    this.port=port;this.password=password;this.nextId=0;this.pending=new Map();this.closed=false;
+    this.process=spawn('uv',['run','--locked','python',bridge,'--port',port],{cwd:root,stdio:['pipe','pipe','ignore']});
+    const fail=error=>{this.closed=true;for(const job of this.pending.values()){clearTimeout(job.timer);job.reject(error);}this.pending.clear();};
+    createInterface({input:this.process.stdout}).on('line',line=>{
+      if(line.length>70000){this.close();fail(new ConnectionError('RESPONSE_TOO_LARGE','USB response too large.'));return;}
+      let result;try{result=JSON.parse(line);}catch{return;}
+      const error=result.error?new ConnectionError(result.error.code,result.error.message):null;
+      if(!result.id&&error){fail(error);return;}
+      const job=this.pending.get(result.id);if(!job)return;
+      clearTimeout(job.timer);this.pending.delete(result.id);error?job.reject(error):job.resolve(result);
+    });
+    this.process.on('error',()=>fail(new ConnectionError('USB_TOOLS_MISSING','Cannot start USB tools. Run uv sync --locked.')));
+    this.process.on('exit',()=>fail(new ConnectionError('USB_DISCONNECTED','USB connection closed. Reconnect the gun.')));
+    this.process.stdin.on('error',()=>fail(new ConnectionError('USB_DISCONNECTED','USB connection closed.')));
+  }
+  close(){this.closed=true;this.password='';this.process.kill();}
+  async request(path,{method='GET',body='',connect=false}={}){
+    if(this.closed)throw new ConnectionError('USB_DISCONNECTED','USB connection closed. Reconnect the gun.');
+    if(this.pending.size>=4)throw new ConnectionError('USB_BUSY','USB requests are still pending.');
+    const id=++this.nextId;
+    const result=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(new ConnectionError('USB_API_TIMEOUT','No USB reply. Check the gun firmware and data cable.'));this.close();},connect?15000:6000);
+      this.pending.set(id,{resolve,reject,timer});
+      this.process.stdin.write(JSON.stringify({id,password:this.password,path,method,body:String(body),connect})+'\n');
+    });
+    if(path==='/api/devices')validateSnapshot(result.status,result.text);
+    return result;
+  }
+}

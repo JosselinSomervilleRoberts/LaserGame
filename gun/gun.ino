@@ -15,6 +15,7 @@
 #include <game_validation.h>
 #include <scoring.h>
 #include <console.h>
+#include <serial_console.h>
 #include <maintenance.h>
 
 #define ledBlinkWainting 150
@@ -22,7 +23,7 @@
 
 #define TIME_IMMUNE 200
 
-const String softwareVersion = "3.1";
+const String softwareVersion = "3.3";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;    // D6
@@ -143,6 +144,7 @@ lasergame::GunConnection connection;
 lasergame::HitReceiver hitReceiver;
 lasergame::Scores scores;
 lasergame::Console fieldConsole;
+lasergame::SerialConsole usbConsole;
 lasergame::UpdateMode updateMode;
 lasergame::Mac controller;
 lasergame::Mac savedTargets[2];
@@ -322,7 +324,7 @@ void startGame(uint16_t match) {
   if (!match || maintenanceMode || updateMode.pending) return;
   if (scores.match != match) scores.reset(match);
   fieldConsole.lastMatch = match;
-  Serial.printf("Match %04x started\n", match);
+  if (!usbConsole.writing()) Serial.printf("Match %04x started\n", match);
   persistScores();
   inAdminMenu = false;
   inCodeMenu = false;
@@ -502,6 +504,8 @@ void setup() {
   init_df_player();
   init_data();
   init_player();
+  fieldConsole.beginLocal(lasergame::Mac(addressSelf));
+  Serial.printf("LaserGame gun %s ID=%u controller=%u\n",softwareVersion.c_str(),player,controller.bytes[5]);
   if (radio.ready) fieldConsole.begin(lasergame::Mac(addressSelf));
 }
 
@@ -763,7 +767,7 @@ void estTouche(uint8_t playerShoot, uint8_t weaponShoot, uint8_t roleShoot, uint
     else if(vie <= 0) // On est mort
       mourir(playerShoot, typeCibleShoot, (equipeShoot == uint8_t(hue/32.0)), roleShoot);
   }
-  else
+  else if (!usbConsole.writing())
     Serial.println("Tir sur soi meme");
 }
 
@@ -980,8 +984,7 @@ void affichage() {
     if(afficherTue) {
       if(tue) {
               lcd.setCursor(0,1);
-        Serial.print("cibleTueur = ");
-        Serial.println(cibleTueur);
+        if (!usbConsole.writing()) { Serial.print("cibleTueur = "); Serial.println(cibleTueur); }
         if(cibleTueur == 1)
           lcd.print("Tue cible avant ");
         else
@@ -1064,6 +1067,7 @@ void verifierConnexion() {
   if (maintenanceMode) { maintenance.handle(); return; }
   if (servicingNetwork) return;
   servicingNetwork = true;
+  usbConsole.service(fieldConsole);
   // Preserve menu/broadcast payloads while handling incoming game events.
   const Packet previous = myData;
   const uint32_t now = millis();
@@ -1100,7 +1104,7 @@ void verifierConnexion() {
   if (changed) EEPROM.commit();
   if (connectedCibleAvant != connection.peers[0].online || connectedCibleArriere != connection.peers[1].online) {
     needRefreshAll = true;
-    Serial.printf("Links: front=%u rear=%u\n", connection.peers[0].online, connection.peers[1].online);
+    if (!usbConsole.writing()) Serial.printf("Links: front=%u rear=%u\n", connection.peers[0].online, connection.peers[1].online);
   }
   connectedCibleAvant = connection.peers[0].online;
   connectedCibleArriere = connection.peers[1].online;
@@ -1157,7 +1161,7 @@ void choixEquipe() {
   while(not(confirme) and not(equipeChosen) and connectedCibleAvant and connectedCibleArriere) {
     verifierConnexion();
     if(newColor) {
-      Serial.println(hue);
+    if (!usbConsole.writing()) Serial.println(hue);
         lcd.setCursor(0,1);
         if(hue == 0)
           couleur = "Rouge";
@@ -1243,7 +1247,7 @@ void choixEquipe() {
 void loop() {
   enterRequestedMaintenance();
   if (maintenanceMode) { maintenance.handle(); delay(1); return; }
-  if (!radio.ready) { digitalWrite(laser, LOW); delay(10); return; }
+  if (!radio.ready) { usbConsole.service(fieldConsole); digitalWrite(laser, LOW); delay(10); return; }
   verifierConnexion();
   if (started && r_timeGameDuration > 0 && lasergame::elapsed(millis(), timeGameStarted, r_timeGameDuration)) stopperPartie();
   //Serial.println("hue = " + String(hue));

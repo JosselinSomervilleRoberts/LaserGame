@@ -5,3 +5,7 @@ __pycache__/
 config/secrets.h
 backups/
 .venv/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

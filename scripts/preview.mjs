@@ -2,40 +2,58 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {validateHost,requestHost} from './real-source.mjs';
-export function createPreviewServer({allowLoopback=false}={}) {
+import {validateHost,requestHost,validateSnapshot,ConnectionError} from './real-source.mjs';
+import {listUsbPorts,UsbSource} from './usb-source.mjs';
+export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password)}={}) {
   let real=null;
-  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript']};
-  return createServer(async(request,response)=>{
+  let connectionGeneration=0;
+  const disconnect=()=>{real?.usb?.close();real=null;connectionGeneration++;};
+  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript']};
+  const server=createServer(async(request,response)=>{
     response.setHeader('Cache-Control','no-store');
     const path=new URL(request.url,'http://localhost').pathname;
     const reply=(status,body,type='text/plain')=>{response.writeHead(status,{'Content-Type':type});response.end(body);};
+    const failure=(status,error)=>reply(status,JSON.stringify({error:{code:error.code??'CONNECTION_ERROR',message:error instanceof ConnectionError?error.message:'Unexpected connection failure. Check the gun network and retry.'}}),'application/json');
     if(request.method==='GET'&&assets[path]){const [name,type]=assets[path];reply(200,readFileSync(new URL('../web/'+name,import.meta.url)),type);return;}
-    if(path==='/api/source'&&request.method==='GET'){reply(200,JSON.stringify({preview:true,connected:!!real,origin:real?.origin??null}),'application/json');return;}
+    if(path==='/api/source'&&request.method==='GET'){reply(200,JSON.stringify({preview:true,connected:!!real,transport:real?.transport??null,origin:real?.origin??null,port:real?.usb?.port??null,hostPlayer,ssid:'LaserGame-'+hostPlayer}),'application/json');return;}
+    if(path==='/api/ports'&&request.method==='GET'){
+      try{reply(200,JSON.stringify({ports:await listPorts()}),'application/json');}catch(error){failure(503,error);}return;
+    }
     const modifying=request.method==='POST';
     if(modifying&&request.headers['x-lasergame-control']!=='1'){reply(403,'Missing control header');return;}
     let body='';
     if(modifying){for await(const chunk of request){body+=chunk;if(body.length>512){reply(413,'Request too large');return;}}}
     if(path==='/api/connect'&&modifying){
-      real=null;
+      disconnect();const epoch=connectionGeneration;let candidate;
       try {
         const input=JSON.parse(body);
-        if(typeof input.password!=='string'||input.password.length<1||input.password.length>63)throw new Error('Enter the configured API password');
-        const candidate={origin:validateHost(input.url,{allowLoopback}),password:input.password};
-        const result=await requestHost(candidate,'/api/devices');
-        if(result.status!==200)throw new Error('Host authentication failed');
-        real=candidate;reply(200,JSON.stringify({connected:true,origin:real.origin}),'application/json');
-      }catch{reply(502,'Cannot connect: check host Wi-Fi, address, password and firmware');}
+        if(typeof input.password!=='string'||input.password.length<1||input.password.length>63)throw new ConnectionError('INVALID_PASSWORD','Enter the configured API password (1–63 characters).');
+        const transport=input.transport??'wifi';
+        if(!['wifi','usb'].includes(transport))throw new ConnectionError('INVALID_TRANSPORT','Choose Wi-Fi or USB.');
+        if(transport==='usb'){
+          if(input.confirmReset!==true)throw new ConnectionError('USB_RESET_CONFIRMATION','Opening USB may restart the gun. Confirm before connecting.');
+          if(!(await listPorts()).some(p=>p.port===input.port))throw new ConnectionError('USB_PORT_MISSING','USB port not found. Refresh ports and check the cable.');
+          candidate={transport,usb:openUsb(input.port,input.password)};
+        }else candidate={transport,origin:validateHost(input.url,{allowLoopback}),password:input.password};
+        const result=candidate.usb?await candidate.usb.request('/api/devices',{connect:true}):await requestHost(candidate,'/api/devices');
+        validateSnapshot(result.status,result.text);
+        if(epoch!==connectionGeneration){candidate.usb?.close();throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled.');}
+        real=candidate;reply(200,JSON.stringify({connected:true,transport,origin:real.origin??null,port:real.usb?.port??null}),'application/json');
+      }catch(error){candidate?.usb?.close();failure(502,error);}
       return;
     }
-    if(path==='/api/disconnect'&&modifying){real=null;reply(200,'Disconnected');return;}
+    if(path==='/api/disconnect'&&modifying){disconnect();reply(200,'Disconnected');return;}
     const allowed=(path==='/api/devices'&&request.method==='GET')||(['/api/control','/api/match','/api/maintenance'].includes(path)&&modifying);
     if(!allowed){reply(404,'Not found');return;}
-    if(!real){reply(503,'No real connection: connect to the host gun first');return;}
-    try{const result=await requestHost(real,path,{method:request.method,body:modifying?body:undefined});reply(result.status,result.text,'application/json');}
-    catch{reply(502,'Host unavailable: stay on its Wi-Fi and check the equipment');}
+    if(!real){failure(503,new ConnectionError('NOT_CONNECTED','Choose Wi-Fi or USB and connect to the host gun.'));return;}
+    try{const options={method:request.method,body:modifying?body:undefined};const result=real.usb?await real.usb.request(path,options):await requestHost(real,path,options);reply(result.status,result.text,'application/json');}
+    catch(error){failure(502,error);}
   });
+  server.on('close',disconnect);
+  return server;
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
-  createPreviewServer().listen(8766,'127.0.0.1',()=>console.log('LaserGame UI · http://127.0.0.1:8766 · demo is client-side; real mode needs a host connection'));
+  let hostPlayer=1;
+  try{const config=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=config.match(/^\s*#define\s+LASERGAME_HOST_PLAYER\s+([1-9])\s*$/m);if(match)hostPlayer=Number(match[1]);}catch{}
+  createPreviewServer({hostPlayer}).listen(8766,'127.0.0.1',()=>console.log('LaserGame UI · http://127.0.0.1:8766 · configured API host Gun '+hostPlayer));
 }

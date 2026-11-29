@@ -47,6 +47,19 @@ another router. HTTP is asynchronous so browser traffic does not block the gun's
 main loop. Without a configured password the console and OTA AP stay disabled;
 the game still works.
 
+**USB debug:** in Real mode select USB debug, choose the host gun port and enter
+its API password. Firmware 3.3+ is required. Opening USB may restart the gun;
+stop games and confirm first. The laptop can stay on its normal internet Wi-Fi.
+Disconnect debug before flashing or opening another serial monitor.
+
+**Android + 5G:** [install/build the Android app](android/README.md). It packages
+the same dashboard and routes only game HTTP requests through the gun's Wi-Fi.
+Mobile data can stay on. No Expo Go, cloud server or spare board is required.
+
+**Wireless laptop + internet:** join the gun over Wi-Fi and use Ethernet for
+internet, or use a second OS-supported Wi-Fi adapter. Router/hotspot association
+on the gun is not implemented; it needs channel-safe firmware changes.
+
 ## Upload
 
 Back up the old flash first; [backup and upload steps](docs/maintenance.md).
@@ -86,6 +99,8 @@ admin code is red/red/red/black/blue/black/red/blue/black/black/red, then trigge
 [Protocol and scores](docs/protocol.md)
 
 One gun has passed USB upload, configuration read-back and API startup checks.
+The phone reached the real API with a static IP; automatic DHCP still fails.
+USB API 3.3 and Android network routing have not been tested on physical devices.
 RF range, target compatibility, power stability, IR/WS2812 timing, concurrent
 web traffic and actual OTA still require the bench checklist.
 

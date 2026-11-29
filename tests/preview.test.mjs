@@ -25,6 +25,42 @@ test('proxy refuses a demo server as real hardware',async t=>{
   const url=await listen(t,createPreviewServer({allowLoopback:true}));
   assert.equal((await post(url+'/api/connect',{url:upstream,password:'test-password'})).status,502);assert.equal((await fetch(url+'/api/devices')).status,503);
 });
+test('wrong passwords produce a specific safe error instead of a generic failure',async t=>{
+  const upstream=await listen(t,createServer((req,res)=>{res.writeHead(401);res.end('Unauthorized');}));
+  const url=await listen(t,createPreviewServer({allowLoopback:true}));
+  const response=await post(url+'/api/connect',{url:upstream,password:'wrong-password'});
+  const data=await response.json();assert.equal(response.status,502);assert.equal(data.error.code,'AUTH_FAILED');assert.match(data.error.message,/password/);assert.ok(!JSON.stringify(data).includes('wrong-password'));
+});
+test('missing API routes identify outdated firmware',async t=>{
+  const upstream=await listen(t,createServer((req,res)=>{res.writeHead(404);res.end('Not found');}));
+  const url=await listen(t,createPreviewServer({allowLoopback:true}));
+  const response=await post(url+'/api/connect',{url:upstream,password:'test-password'});assert.equal((await response.json()).error.code,'API_NOT_FOUND');
+});
 test('demo match and update actions are local and require a stopped game',()=>{
   const demo=createDemoSource();assert.throws(()=>demo.maintenance('target',19));demo.control('stop');const result=demo.control('start');assert.ok(result.players.length>=2);assert.ok(demo.snapshot().devices.filter(d=>result.players.includes(d.id)&&d.kind==='gun').every(d=>d.score===0));demo.control('stop');assert.equal(demo.maintenance('target',19).state,'accepted');
+});
+test('USB ports can be listed without opening or resetting hardware',async t=>{
+  const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:'/dev/cu.usb-test',description:'CH340'}],openUsb:()=>assert.fail('must not open hardware')}));
+  assert.equal((await(await fetch(url+'/api/ports')).json()).ports[0].port,'/dev/cu.usb-test');
+});
+test('USB connection requires explicit reset consent and an enumerated port',async t=>{
+  const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:'/dev/cu.usb-test'}],openUsb:()=>assert.fail('must not open hardware')}));
+  const config={transport:'usb',port:'/dev/cu.usb-test',password:'test-password'};
+  assert.equal((await(await post(url+'/api/connect',config)).json()).error.code,'USB_RESET_CONFIRMATION');
+  assert.equal((await(await post(url+'/api/connect',{...config,confirmReset:true,port:'/dev/unlisted'})).json()).error.code,'USB_PORT_MISSING');
+});
+test('USB forwards the same API controls and closes on disconnect',async t=>{
+  const requests=[];let closed=0;
+  const usb={port:'/dev/cu.usb-test',request:async(path,options)=>{requests.push({path,...options});return {status:200,text:JSON.stringify(path==='/api/devices'?{demo:false,protocol:4,devices:[]}:{queued:true})};},close:()=>closed++};
+  const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:usb.port}],openUsb:()=>usb}));
+  assert.equal((await post(url+'/api/connect',{transport:'usb',port:usb.port,password:'test-password',confirmReset:true})).status,200);
+  const info=await(await fetch(url+'/api/source')).json();assert.equal(info.transport,'usb');assert.equal(info.port,usb.port);assert.ok(!JSON.stringify(info).includes('test-password'));
+  const response=await fetch(url+'/api/control',{method:'POST',headers:{'X-LaserGame-Control':'1'},body:'player=5&action=stop'});assert.equal(response.status,200);
+  assert.equal(requests.at(-1).body,'player=5&action=stop');
+  await post(url+'/api/disconnect',{});assert.equal(closed,1);assert.equal((await fetch(url+'/api/devices')).status,503);
+});
+test('USB simulated data cannot become the real source',async t=>{
+  let closed=false;const usb={close:()=>closed=true,request:async()=>({status:200,text:JSON.stringify({demo:true,protocol:4,devices:[]})})};
+  const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:'mock'}],openUsb:()=>usb}));
+  assert.equal((await post(url+'/api/connect',{transport:'usb',port:'mock',password:'test-password',confirmReset:true})).status,502);assert.equal(closed,true);
 });

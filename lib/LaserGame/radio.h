@@ -3,6 +3,7 @@
 #include <ESP8266WiFi.h>
 #include <espnow.h>
 #include "protocol.h"
+#include "access_point.h"
 
 namespace lasergame {
 struct Received { Mac from; Packet packet; };
@@ -15,11 +16,15 @@ class Radio {
   bool ready = false;
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
     WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
+    const bool apiHost = self == hostMac() && passwordConfigured();
+    WiFi.mode(apiHost ? WIFI_AP_STA : WIFI_STA);
     WiFi.disconnect();
     wifi_set_sleep_type(NONE_SLEEP_T);
     if (!self.valid() || !wifi_set_macaddr(STATION_IF, const_cast<uint8_t*>(self.bytes))) return false;
     wifi_set_channel(kChannel);
+    // Establish the AP/netif/DHCP service before ESP-NOW initializes. Do not
+    // switch the radio mode underneath an already-running ESP-NOW instance.
+    if (apiHost && !startAccessPoint("LaserGame-" + String(LASERGAME_HOST_PLAYER))) return false;
     if (esp_now_init() != 0) return false;
     esp_now_set_self_role(ESP_NOW_ROLE_COMBO);
     active() = this;

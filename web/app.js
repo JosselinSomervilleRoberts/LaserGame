@@ -1,16 +1,41 @@
 import {colors,esc,gunLabel,ready,scoreKnown,number,uptime,rankPlayers,deviceState,confirmed,messages,activeMatch,currentScore,playerRoster,playerSignals} from './model.mjs';
 import {createDemoSource} from './demo.mjs';
+import {apiFetch as fetch,isAndroid} from './transport.mjs';
 
 const byId = id => document.getElementById(id);
+async function responseError(response,fallback) {
+  const text=await response.text();
+  try{const data=JSON.parse(text);if(data.error?.message){const error=new Error(data.error.message);error.code=data.error.code;return error;}}catch{}
+  return new Error(text.slice(0,400)||fallback+' (HTTP '+response.status+')');
+}
 let devices = [], meta = {}, feedHealthy = false, busy = false, selected = null, pending = null;
-const isPreview=['localhost','127.0.0.1','::1'].includes(location.hostname);
-let dataMode=isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,updateChoice=null;
+const isPreview=isAndroid||['localhost','127.0.0.1','::1'].includes(location.hostname);
+let connectionType='wifi';
+const requestTimeout=()=>isAndroid||connectionType==='usb'?8000:3500;
+let configuredHostId=null;
+let dataMode=isAndroid?'real':isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,updateChoice=null;
+async function loadSourceHint() {
+  try{const response=await fetch('/api/source',{cache:'no-store'});if(!response.ok)return;const source=await response.json();if(source.ssid){configuredHostId=source.hostPlayer;byId('joinSsid').textContent=source.ssid;byId('apName').textContent=source.ssid;byId('androidGun').value=source.hostPlayer;}if(source.transport)connectionType=source.transport;showTransport();}catch{}
+}
+async function refreshPorts(){
+  try{const response=await fetch('/api/ports');if(!response.ok)throw await responseError(response,'Cannot list USB ports');const data=await response.json();byId('usbPort').innerHTML=data.ports.map(p=>'<option value="'+esc(p.port)+'">'+esc(p.port)+' · '+esc(p.description)+'</option>').join('');byId('usbHint').textContent=data.ports.length?'Firmware 3.3+ · close other serial monitors':'No USB device found · check the data cable';}
+  catch(error){byId('usbHint').textContent=error.message;}
+}
+function showTransport(){
+    byId('wifiFields').hidden=connectionType!=='wifi'||isAndroid;byId('usbFields').hidden=connectionType!=='usb';
+  byId('realAddress').required=connectionType==='wifi'&&!isAndroid;byId('usbPort').required=connectionType==='usb';
+  for(const button of document.querySelectorAll('[data-transport]'))button.setAttribute('aria-pressed',String(button.dataset.transport===connectionType));
+  byId('wifiSteps').hidden=connectionType!=='wifi'||isAndroid;byId('androidSteps').hidden=!isAndroid;byId('androidFields').hidden=!isAndroid;
+  byId('transportToggle').hidden=isAndroid;
+  if(connectionType==='usb')refreshPorts();
+}
 function chooseSource(mode) {
   if(busy||pending||pendingUpdate||!['real','demo'].includes(mode))return;
   dataMode=mode;generation++;inflight?.abort();clearTimeout(pollTimer);
   devices=[];meta={};selected=null;feedHealthy=false;byId('notice').textContent='';
   byId('realConnect').hidden=!(isPreview&&mode==='real');
   byId('realPassword').value='';byId('feed').textContent=mode==='real'?'Real · connecting':'Demo';byId('hostMode').textContent=mode==='real'?'Connecting to game API':'Simulation · no device commands';render();poll();
+  byId('connectError').hidden=true;byId('connectError').textContent='';
 }
 const dot = online => '<span aria-hidden="true" class="status-dot' + (online ? ' on' : '') + '"></span>';
 const link = (on,name) => '<span aria-label="' + (name==='F'?'Front':'Rear') + (on?' linked':' unlinked') + '"><i aria-hidden="true" class="link-mark' + (on ? ' on' : '') + '"></i>' + name + '</span>';
@@ -39,6 +64,13 @@ function render() {
     byId(mode+'Source').setAttribute('aria-pressed',String(dataMode===mode));
     byId(mode+'Source').disabled=busy||!!pending||!!pendingUpdate;
   }
+  byId('connectButton').disabled=busy;
+  byId('connectButton').textContent=busy?'Connecting…':'Connect';
+  byId('connectForm').hidden=feedHealthy&&dataMode==='real';
+  byId('disconnectButton').hidden=!feedHealthy||dataMode!=='real';
+  byId('credentialsNote').hidden=feedHealthy&&dataMode==='real';
+  byId('wifiSteps').hidden=connectionType!=='wifi'||isAndroid||feedHealthy;
+  byId('androidSteps').hidden=!isAndroid||feedHealthy;
   put('playerOverview',roster.map(d=>{
     const signals=playerSignals(d,devices),state=d.seen?deviceState(d):'Not seen';
     return '<button class="equipment-card '+(d.id===selected?'selected ':'')+(!d.seen?'never-seen':'')+'" data-select="'+d.id+'" aria-label="Select '+gunLabel(d.id)+'"><header><strong>'+gunLabel(d.id)+'</strong><span>'+esc(state)+'</span></header><div class="signals">'+signals.map(signal=>'<span class="signal '+signal.state+'"><i aria-hidden="true"></i><strong>'+signal.label+'</strong><small>'+signal.text+'</small></span>').join('')+'</div><footer>'+(scoreKnown(d)?number(d.score)+' points · '+number(d.kills)+(d.kills===1?' kill':' kills'):'No score report')+'</footer></button>';
@@ -69,8 +101,8 @@ function render() {
 }
 async function send(player,action) {
   if(dataMode==='demo')return demo.control(action,player);
-  const response = await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({player,action}),signal:AbortSignal.timeout(3500)});
-  if (!response.ok) throw new Error(await response.text());
+  const response = await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({player,action}),signal:AbortSignal.timeout(requestTimeout())});
+  if (!response.ok) throw await responseError(response,'Control failed');
   return response.json();
 }
 async function control(action,player=null,stopConfirmed=false) {
@@ -83,8 +115,8 @@ async function control(action,player=null,stopConfirmed=false) {
     if(dataMode==='demo')result=demo.control(action,player);
     else if (player!==null) result=await send(player,action);
     else {
-      const response=await fetch('/api/match',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({action}),signal:AbortSignal.timeout(3500)});
-      if(!response.ok) throw new Error(await response.text());
+      const response=await fetch('/api/match',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({action}),signal:AbortSignal.timeout(requestTimeout())});
+      if(!response.ok) throw await responseError(response,'Match control failed');
       result=await response.json();
     }
     pending={action,players:result.players??[Number(player)],match:result.match,until:Date.now()+6000};
@@ -99,10 +131,10 @@ async function poll() {
     if(mode==='demo')data=demo.snapshot();
     else {
       inflight=new AbortController();
-      const controller=inflight,timeout=setTimeout(()=>controller.abort(),3500);
+      const controller=inflight,timeout=setTimeout(()=>controller.abort(),requestTimeout());
       let response;
       try{response=await fetch('/api/devices',{cache:'no-store',signal:controller.signal});}finally{clearTimeout(timeout);}
-      if(!response.ok)throw new Error('Real host unavailable');
+      if(!response.ok)throw await responseError(response,'Real API unavailable');
       data=await response.json();
       if(data.demo!==false)throw new Error('Real mode refused simulated data');
     }
@@ -111,11 +143,12 @@ async function poll() {
     devices=data.devices;meta=data;feedHealthy=true;
     byId('feed').textContent=mode==='demo'?'Demo':'Real · connected';
     byId('feedDot').className='status-dot '+(mode==='demo'?'demo':'on');
-    byId('hostMode').textContent=mode==='demo'?'Simulation · no device commands':'AP + ESP-NOW · channel 1';
+    byId('hostMode').textContent=mode==='demo'?'Simulation · no device commands':connectionType==='usb'?'USB debug · ESP-NOW channel 1':isAndroid?'Wi-Fi for game · cellular unchanged':'Wi-Fi · ESP-NOW channel 1';
     byId('hostLabel').textContent=gunLabel(data.hostPlayer??1);
-    byId('apName').textContent='LaserGame-'+(data.hostPlayer??1);
+    byId('apName').textContent='LaserGame-'+(mode==='real'?(data.hostPlayer??1):(configuredHostId??data.hostPlayer??1));
+    if(mode==='real')byId('joinSsid').textContent='LaserGame-'+(data.hostPlayer??1);
     byId('updated').textContent=new Date().toLocaleTimeString('en-GB');
-    if(mode==='real')byId('realConnect').hidden=true;
+    if(mode==='real'){byId('connectionStatus').textContent='Connected to '+gunLabel(data.hostPlayer??1)+' · '+(connectionType==='usb'?'USB':'Wi-Fi');byId('connectError').hidden=true;}
     if(pending&&confirmed(pending,devices)){pending=null;byId('notice').textContent=mode==='demo'?'Demo state updated':'Confirmed by device reports';}
     else if(pending&&Date.now()>pending.until){pending=null;byId('notice').textContent='Not confirmed · check device links';}
     if(pendingUpdate&&data.update?.token===pendingUpdate.token&&data.update.state!=='queued') {
@@ -129,7 +162,8 @@ async function poll() {
     feedHealthy=false;devices=devices.map(d=>({...d,online:false,scoreFresh:false}));
     byId('feed').textContent='Real · unavailable';byId('feedDot').className='status-dot';
     if(isPreview&&mode==='real')byId('realConnect').hidden=false;
-    byId('notice').textContent=error.message;
+    byId('connectionStatus').textContent=error.message;
+    if(mode==='real'){byId('hostLabel').textContent='Not connected';byId('hostMode').textContent='Real API unavailable';}
     if(pending&&Date.now()>pending.until)pending=null;
     if(pendingUpdate&&Date.now()>pendingUpdate.until){byId('notice').textContent='No update confirmation · check the requested device Wi-Fi AP';pendingUpdate=null;}
     render();
@@ -143,8 +177,8 @@ async function requestUpdate(kind,id,confirmedUpdate=false) {
     let result;
     if(dataMode==='demo')result=demo.maintenance(kind,id);
     else {
-      const response=await fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({kind,id}),signal:AbortSignal.timeout(3500)});
-      if(!response.ok)throw new Error(await response.text());
+      const response=await fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({kind,id}),signal:AbortSignal.timeout(requestTimeout())});
+      if(!response.ok)throw await responseError(response,'Update failed');
       result=await response.json();
     }
     pendingUpdate={...result,until:Date.now()+6000};
@@ -154,14 +188,24 @@ async function requestUpdate(kind,id,confirmedUpdate=false) {
 }
 document.querySelectorAll('[data-source]').forEach(button=>button.addEventListener('click',()=>chooseSource(button.dataset.source)));
 byId('connectForm').addEventListener('submit',async event=>{
-  event.preventDefault();if(busy)return;generation++;inflight?.abort();clearTimeout(pollTimer);devices=[];meta={};feedHealthy=false;dataMode='real';busy=true;render();
+  event.preventDefault();if(busy)return;
+  if(connectionType==='usb'&&!byId('usbResetConsent').checked){byId('connectError').textContent='Confirm the possible USB restart before connecting';byId('connectError').hidden=false;return;}
+  generation++;inflight?.abort();clearTimeout(pollTimer);devices=[];meta={};feedHealthy=false;dataMode='real';busy=true;byId('connectError').hidden=true;byId('connectionStatus').textContent='Connecting over '+(connectionType==='usb'?'USB':'Wi-Fi')+'…';render();
   try {
-    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({url:byId('realAddress').value,password:byId('realPassword').value}),signal:AbortSignal.timeout(5000)});
-    if(!response.ok)throw new Error(await response.text());
+    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({transport:connectionType,url:byId('realAddress').value,password:byId('realPassword').value,port:byId('usbPort').value,confirmReset:byId('usbResetConsent').checked,ssid:'LaserGame-'+byId('androidGun').value,wifiPassword:byId('androidWifiPassword').value||byId('realPassword').value}),signal:AbortSignal.timeout(isAndroid?65000:connectionType==='usb'?18000:5000)});
+    if(!response.ok)throw await responseError(response,'Connection failed');
     busy=false;chooseSource('real');
-  }catch(error){busy=false;chooseSource('real');byId('notice').textContent=error.message;}
-  finally{byId('realPassword').value='';busy=false;render();}
+  }catch(error){busy=false;chooseSource('real');byId('connectError').textContent=(error.code?'['+error.code+'] ':'')+error.message;byId('connectError').hidden=false;}
+  finally{byId('realPassword').value='';byId('androidWifiPassword').value='';busy=false;render();}
 });
+document.querySelectorAll('[data-transport]').forEach(button=>button.addEventListener('click',async()=>{
+  if(busy||pending||pendingUpdate||connectionType===button.dataset.transport)return;
+  generation++;inflight?.abort();clearTimeout(pollTimer);
+  await fetch('/api/disconnect',{method:'POST',headers:{'X-LaserGame-Control':'1'}});
+  connectionType=button.dataset.transport;showTransport();chooseSource('real');
+}));
+byId('refreshPorts').addEventListener('click',refreshPorts);
+byId('disconnectButton').addEventListener('click',async()=>{if(busy)return;await fetch('/api/disconnect',{method:'POST',headers:{'X-LaserGame-Control':'1'}});chooseSource('real');});
 byId('playerOverview').addEventListener('click',event=>{const button=event.target.closest('[data-select]');if(button){selected=Number(button.dataset.select);render();}});
 byId('equipment').addEventListener('click',event=>{const button=event.target.closest('[data-update-id]');if(button&&!button.disabled)requestUpdate(button.dataset.kind,Number(button.dataset.updateId));});
 byId('cancelUpdate').addEventListener('click',()=>{byId('updateConfirm').hidden=true;updateChoice=null;});
@@ -178,8 +222,14 @@ byId('matchButton').addEventListener('click',()=>control(devices.some(d=>d.kind=
 byId('cancelStop').addEventListener('click',()=>{byId('stopConfirm').hidden=true;byId('matchButton').focus();});
 byId('confirmStop').addEventListener('click',()=>control('stop',null,true));
 byId('export').addEventListener('click',()=>{
-  const blob=new Blob([JSON.stringify({source:dataMode,exportedAt:new Date().toISOString(),feedHealthy,...meta,devices},null,2)],{type:'application/json'});
+  const text=JSON.stringify({source:dataMode,exportedAt:new Date().toISOString(),feedHealthy,...meta,devices},null,2);
+  if(isAndroid){globalThis.LaserGameNative.exportSnapshot(text);return;}
+  const blob=new Blob([text],{type:'application/json'});
   const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download='lasergame-diagnostics.json';anchor.click();URL.revokeObjectURL(url);
 });
 selectView(location.hash.slice(1)||'scores');
+showTransport();
+if(isAndroid){byId('wifiFields').hidden=true;byId('realAddress').required=false;byId('realConnect').hidden=false;byId('openGunApi').hidden=true;}
+if(isPreview)loadSourceHint();
+document.documentElement?.setAttribute('data-ui-ready','true');
 poll();

@@ -7,10 +7,10 @@ import {rankPlayers,deviceState,confirmed,uptime,scoreKnown,playerRoster,playerS
 const model=readFileSync(new URL('../web/model.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
 const demoScript=readFileSync(new URL('../web/demo.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
 const script=readFileSync(new URL('../web/app.js',import.meta.url),'utf8').replace(/^import .*?;\n/gm,'').replace(/poll\(\);\s*$/,'');
-function page(fetch=async()=>{throw new Error('offline');}){
+function page(fetch=async()=>{throw new Error('offline');},android=false){
   const elements=new Map();
   const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',dataset:{},className:'',hidden:false,disabled:false,handlers:{},addEventListener(event,handler){this.handlers[event]=handler;},focus(){this.focused=true;},classList:{toggle(){}},setAttribute(){}});return elements.get(id);};
-  const context=vm.createContext({fetch,URLSearchParams,AbortSignal,AbortController,Date,Blob,URL,structuredClone,clearTimeout(){},location:{hash:''},confirm(){return true;},setTimeout(){},document:{getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
+  const context=vm.createContext({fetch,isAndroid:android,URLSearchParams,AbortSignal,AbortController,Date,Blob,URL,structuredClone,clearTimeout(){},location:{hash:''},confirm(){return true;},setTimeout(){},document:{getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
   vm.runInContext(model+'\n'+demoScript+'\n'+script,context);
   return {elements,run(code){return vm.runInContext(code,context);}};
 }
@@ -102,7 +102,7 @@ test('demo never fetches or controls hardware',async()=>{
 });
 test('real mode refuses simulated responses',async()=>{
   const p=page(async()=>({ok:true,json:async()=>({demo:true,devices:[gun]})}));
-  await p.run('poll()');assert.equal(p.elements.get('gunsCount').textContent,0);assert.match(p.elements.get('notice').textContent,/refused simulated/);
+  await p.run('poll()');assert.equal(p.elements.get('gunsCount').textContent,0);assert.match(p.elements.get('connectionStatus').textContent,/refused simulated/);
 });
 test('switching mode clears old data and rejects an old in-flight response',async()=>{
   let resolve;const p=page(()=>new Promise(r=>{resolve=r;}));
@@ -110,4 +110,30 @@ test('switching mode clears old data and rejects an old in-flight response',asyn
   resolve({ok:true,json:async()=>({demo:false,devices:[{...gun,score:99999}]})});
   await oldPoll;
   assert.equal(p.elements.get('feed').textContent,'Demo');assert.doesNotMatch(p.elements.get('players').innerHTML,/99,999/);
+});
+test('a connection form failure survives subsequent polling errors',async()=>{
+  const p=page(async url=>({ok:false,status:url==='/api/connect'?502:503,text:async()=>JSON.stringify({error:url==='/api/connect'?{code:'AUTH_FAILED',message:'The gun rejected the API password'}:{code:'NOT_CONNECTED',message:'No API connection yet'}})}));
+  p.run('byId("realAddress").value="http://192.168.4.1";byId("realPassword").value="incorrect"');
+  await p.elements.get('connectForm').handlers.submit({preventDefault(){}});
+  await p.run('poll()');
+  assert.equal(p.elements.get('connectError').hidden,false);assert.match(p.elements.get('connectError').textContent,/AUTH_FAILED/);assert.match(p.elements.get('connectError').textContent,/rejected/);
+  assert.equal(p.elements.get('connectButton').disabled,false);assert.equal(p.elements.get('realPassword').value,'');
+});
+test('USB requires explicit possible-reset acknowledgement',async()=>{
+  const p=page();p.run('connectionType="usb"');
+  await p.elements.get('connectForm').handlers.submit({preventDefault(){}});
+  assert.match(p.elements.get('connectError').textContent,/restart/);
+  assert.equal(p.elements.get('connectError').hidden,false);
+});
+test('Android starts in real mode with native connection instructions',()=>{
+  const p=page(undefined,true);
+  assert.equal(p.run('dataMode'),'real');
+  assert.equal(p.elements.get('transportToggle').hidden,true);
+  assert.equal(p.elements.get('androidFields').hidden,false);
+  assert.equal(p.elements.get('realAddress').required,false);
+});
+test('failed dashboard startup has a visible error and reload action',()=>{
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+  assert.match(html,/id="uiError"/);assert.match(html,/id="uiReload"/);
+  assert.match(html,/data-ui-ready/);assert.match(html,/unhandledrejection/);
 });

@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.lasergame.console'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.lasergame.console'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('dashboard')
+}
+tasks.register('dashboardAssets', Sync) {
+    from '../../web'
+    include '*.html', '*.css', '*.js', '*.mjs'
+    into layout.buildDirectory.dir('dashboard')
+}
+tasks.named('preBuild').configure { dependsOn 'dashboardAssets' }
+dependencies { testImplementation 'junit:junit:4.13.2' }
