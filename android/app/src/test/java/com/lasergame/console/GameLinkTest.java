@@ -2,6 +2,18 @@ package com.lasergame.console;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class GameLinkTest {
+    @Test public void homeAddressChangeInvalidatesQueuedControlOnSameWifi(){
+        GameLink<String> link=new GameLink<>();
+        GameLink.Ticket<String> before=link.select("home","http://192.168.1.14",5);assertTrue(link.confirm(before,5));
+        GameLink.Ticket<String> after=link.select("home","http://192.168.1.17",5);assertTrue(link.confirm(after,5));
+        assertFalse(link.current(before));assertEquals("http://192.168.1.17",link.ticket().origin);
+        link.lostEndpoint("home","http://192.168.1.14");assertTrue(link.connected());
+        link.lostEndpoint("home","http://192.168.1.17");assertFalse(link.connected());
+    }
+    @Test public void discoveredServiceAndReportedHostMustAgree(){
+        GameLink<String> link=new GameLink<>();GameLink.Ticket<String> ticket=link.select("home","http://192.168.1.14",5);
+        assertFalse(link.confirm(ticket,9));assertFalse(link.connected());assertTrue(link.confirm(ticket,5));
+    }
     @Test public void queuedControlCannotMoveToRejoinedWifi() {
         GameLink<String> link=new GameLink<>();assertNull(link.ticket());
         assertTrue(link.confirm(link.select("wifi-1"),5));

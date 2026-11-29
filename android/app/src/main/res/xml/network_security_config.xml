@@ -1,4 +1,5 @@
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">192.168.4.1</domain></domain-config>
+    <!-- ESP8266 uses HTTP. Native policy permits only private same-Wi-Fi endpoints;
+         the WebView never loads remote pages or sends arbitrary network requests. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

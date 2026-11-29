@@ -22,4 +22,41 @@ final class ApiPolicy {
         try { int last = Integer.parseInt(parts[3]); return last >= 2 && last <= 254; }
         catch (NumberFormatException ignored) { return false; }
     }
+    static long ipv4(String address) {
+        if(address==null)return -1;
+        String[] parts=address.split("\\.",-1);if(parts.length!=4)return -1;
+        long value=0;
+        for(String part:parts){
+            if(!part.matches("0|[1-9][0-9]{0,2}"))return -1;
+            int octet=Integer.parseInt(part);if(octet>255)return -1;value=(value<<8)|octet;
+        }
+        return value;
+    }
+    static boolean privateAddress(String address) {
+        long ip=ipv4(address);if(ip<0)return false;
+        return (ip>>>24)==10 || (ip>>>20)==0xac1 || (ip>>>16)==0xc0a8;
+    }
+    static boolean localEndpoint(String local,int prefix,String remote,int port) {
+        if(port!=80 || prefix<1 || prefix>32 || !privateAddress(local) || !privateAddress(remote))return false;
+        long mask=(0xffffffffL<<(32-prefix))&0xffffffffL;
+        long source=ipv4(local),target=ipv4(remote);
+        return source!=target && (source&mask)==(target&mask) &&
+            (prefix>30 || ((target&~mask)!=0 && (target&~mask)!=(0xffffffffL^mask)));
+    }
+    static int serviceGun(String name,String type) {
+        if(!"_lasergame._tcp.".equals(type) && !"_lasergame._tcp".equals(type))return 0;
+        if(name==null || !name.matches("lasergame-gun-[1-9]"))return 0;
+        return name.charAt(name.length()-1)-'0';
+    }
+    static String origin(String address,int port) {
+        return port==80 && privateAddress(address)?"http://"+address:null;
+    }
+    static String originAddress(String origin) {
+        try {
+            java.net.URI uri=new java.net.URI(origin);
+            return "http".equals(uri.getScheme()) && privateAddress(uri.getHost()) &&
+                (uri.getPort()==-1||uri.getPort()==80) && uri.getRawUserInfo()==null && uri.getRawQuery()==null &&
+                uri.getRawFragment()==null && (uri.getRawPath()==null||uri.getRawPath().isEmpty())?uri.getHost():null;
+        }catch(Exception ignored){return null;}
+    }
 }

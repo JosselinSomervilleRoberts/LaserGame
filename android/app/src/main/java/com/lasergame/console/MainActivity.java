@@ -35,16 +35,24 @@ public class MainActivity extends Activity {
     private ConnectivityManager connectivity;
     private final GameLink<Network> link = new GameLink<>();
     private ConnectivityManager.NetworkCallback monitor;
+    private HomeDiscovery home;
     private volatile boolean enabled = true, destroyed = false;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(4));
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        home=new HomeDiscovery((android.net.nsd.NsdManager)getSystemService(NSD_SERVICE),new HomeDiscovery.Listener(){
+            public boolean active(){return enabled&&!destroyed;}
+            public boolean allowed(Network network,String address,int port){return localEndpoint(network,address,port);}
+            public void removed(Network network,String origin){link.lostEndpoint(network,origin);}
+        });
         monitor = new ConnectivityManager.NetworkCallback() {
-            @Override public void onLost(Network network) { link.lost(network); }
+            @Override public void onLost(Network network) { link.lost(network);home.lost(network); }
             @Override public void onLinkPropertiesChanged(Network network, android.net.LinkProperties properties) {
-                if (!arena(properties)) link.lost(network);
+                if (!localWifi(properties)) {link.lost(network);home.lost(network);}
+                GameLink.Ticket<Network> current=link.ticket();
+                if(current!=null&&current.network.equals(network)&&!routeCurrent(current))link.lost(network);
             }
         };
         connectivity.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -77,17 +85,41 @@ public class MainActivity extends Activity {
         return properties != null && properties.getLinkAddresses().stream().anyMatch(address ->
             ApiPolicy.arenaAddress(address.getAddress().getHostAddress(), address.getPrefixLength()));
     }
+    private static boolean localWifi(android.net.LinkProperties properties){
+        return properties!=null&&properties.getLinkAddresses().stream().anyMatch(address->
+            address.getPrefixLength()>0&&ApiPolicy.privateAddress(address.getAddress().getHostAddress()));
+    }
+    private boolean wifi(Network network){
+        NetworkCapabilities capabilities=connectivity.getNetworkCapabilities(network);
+        return capabilities!=null&&capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)&&!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+    }
+    private boolean localEndpoint(Network network,String address,int port){
+        android.net.LinkProperties properties=connectivity.getLinkProperties(network);
+        return wifi(network)&&properties!=null&&properties.getLinkAddresses().stream().anyMatch(local->
+            ApiPolicy.localEndpoint(local.getAddress().getHostAddress(),local.getPrefixLength(),address,port));
+    }
+    private boolean routeCurrent(GameLink.Ticket<Network> ticket){
+        String address=ApiPolicy.originAddress(ticket.origin);
+        return enabled&&address!=null&&localEndpoint(ticket.network,address,80);
+    }
     private GameLink.Ticket<Network> selectNetwork() throws ApiFailure {
         if (!enabled) throw new ApiFailure("NOT_CONNECTED", "Press Connect to resume game data");
         // Re-enumerate every request: Android assigns a new handle after rejoin.
         // Wi-Fi settings, including static IP, remain owned by the user/OS.
         for (Network network : connectivity.getAllNetworks()) {
-            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
-            if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && arena(connectivity.getLinkProperties(network)))
-                return link.select(network);
+            if (wifi(network) && arena(connectivity.getLinkProperties(network))) {
+                home.pause();return link.select(network,ApiPolicy.ORIGIN);
+            }
+        }
+        for(Network network:connectivity.getAllNetworks())if(wifi(network)&&localWifi(connectivity.getLinkProperties(network))){
+            home.resume();home.follow(network);String origin=home.origin(network);
+            if(origin!=null&&localEndpoint(network,ApiPolicy.originAddress(origin),80))return link.select(network,origin,home.host(network,origin));
+            home.refresh(network);link.clear();
+            throw new ApiFailure("HOME_DISCOVERY","Looking for a gun on this Wi-Fi. Keep Main powered on and connected to the same home network.");
         }
         link.clear();
-        throw new ApiFailure("WIFI_NOT_JOINED", "Join the gun Wi-Fi in Android settings. Keep the working static-IP settings and leave mobile data on.");
+        home.pause();
+        throw new ApiFailure("WIFI_NOT_JOINED", "Join a gun or your home Wi-Fi in Android settings. Mobile data can stay on.");
     }
     private void reply(int id, int status, String text) {
         if (destroyed) return;
@@ -105,7 +137,7 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void request(int id, String path, String method, String body) {
             if (destroyed || !ApiPolicy.allowed(path, method) || body == null || body.getBytes(StandardCharsets.UTF_8).length > 512) { error(id, "INVALID_REQUEST", "Invalid local API request"); return; }
-            if ("/api/disconnect".equals(path)) { enabled = false; link.clear(); reply(id, 200, "{}"); return; }
+            if ("/api/disconnect".equals(path)) { enabled = false; link.clear();home.pause();reply(id, 200, "{}"); return; }
             boolean connecting="/api/connect".equals(path);
             if(connecting)enabled=true;
             GameLink.Ticket<Network> intended="POST".equals(method)&&!connecting?link.ticket():null;
@@ -118,21 +150,23 @@ public class MainActivity extends Activity {
         try {
             if ("/api/source".equals(path)) {
                 int host = link.host();
-                reply(id, 200, "{\"preview\":true,\"connected\":" + link.connected() + ",\"transport\":\"wifi\",\"hostPlayer\":" +
-                    (host == 0 ? "null" : host) + ",\"ssid\":" + (host == 0 ? "null" : JSONObject.quote("LaserGame-" + host)) + "}"); return;
+                String origin=link.origin();
+                reply(id, 200, "{\"preview\":true,\"connected\":" + link.connected() + ",\"transport\":\"wifi\",\"origin\":"+(origin==null?"null":JSONObject.quote(origin))+",\"hostPlayer\":" +
+                    (host == 0 ? "null" : host) + ",\"ssid\":" + (host == 0 || !ApiPolicy.ORIGIN.equals(origin) ? "null" : JSONObject.quote("LaserGame-" + host)) + "}"); return;
             }
             boolean connecting = "/api/connect".equals(path);
             boolean modifying="POST".equals(method)&&!connecting;
             if(modifying){
-                if(intended==null||!link.current(intended))throw new ApiFailure("WIFI_CHANGED","Wi-Fi changed before the control was sent; it was not repeated");
+                if(intended==null||!link.current(intended)||!routeCurrent(intended))throw new ApiFailure("WIFI_CHANGED","Wi-Fi changed before the control was sent; it was not repeated");
                 ticket=intended;
             }else ticket=selectNetwork();
             String endpoint = connecting ? "/api/devices" : path;
             if ("POST".equals(method) && !connecting && !link.connected()) throw new ApiFailure("NOT_CONNECTED", "Wait for a live gun report before sending controls");
-            Result result = requestOnWifi(ticket.network, endpoint, connecting ? "GET" : method, connecting ? "" : body);
+            Result result = requestOnWifi(ticket, endpoint, connecting ? "GET" : method, connecting ? "" : body);
             if ("/api/devices".equals(endpoint)) {
                 int host = validate(result);
                 JSONObject data=new JSONObject(result.text);
+                data.put("origin",ticket.origin);
                 int pages=data.optInt("pages",1);
                 if (pages<1 || pages>4 || data.optInt("page",0)!=0) throw new ApiFailure("INVALID_RESPONSE","Invalid snapshot page count");
                 org.json.JSONArray devices=data.getJSONArray("devices");
@@ -140,7 +174,7 @@ public class MainActivity extends Activity {
                 java.util.Set<String> seen=new java.util.HashSet<>();
                 for(int i=0;i<devices.length();i++)seen.add(devices.getJSONObject(i).getString("mac"));
                 for (int page=1;page<pages;page++) {
-                    Result part=requestOnWifi(ticket.network,"/api/devices/"+page,"GET","");
+                    Result part=requestOnWifi(ticket,"/api/devices/"+page,"GET","");
                     if (validate(part)!=host) throw new ApiFailure("WIFI_CHANGED","Gun identity changed while reading reports");
                     JSONObject next=new JSONObject(part.text);
                     if (next.optLong("mainTerm")!=data.optLong("mainTerm")||next.optInt("mainPlayer")!=data.optInt("mainPlayer")||next.optInt("page",-1)!=page||next.optInt("pages")!=pages) throw new ApiFailure("MAIN_CHANGED","Source changed while reading reports");
@@ -157,8 +191,8 @@ public class MainActivity extends Activity {
             } else if (!link.current(ticket)) throw new ApiFailure("WIFI_CHANGED", "Wi-Fi changed. Control was not confirmed; it will not be repeated.");
             reply(id, connecting ? 200 : result.status, connecting ? "{\"connected\":true,\"transport\":\"wifi\"}" : result.text);
         } catch (ApiFailure failure) { if (ticket != null) link.fail(ticket); error(id, failure.code, failure.getMessage()); }
-        catch (SocketTimeoutException failure) { if (ticket != null) link.fail(ticket); error(id, "TIMEOUT", "The gun API timed out. Retrying with the current Wi-Fi connection."); }
-        catch (IOException failure) { if (ticket != null) link.fail(ticket); error(id, "NETWORK_UNREACHABLE", "Gun Wi-Fi unavailable. Rejoin it in Android settings; the app will reconnect automatically."); }
+        catch (SocketTimeoutException failure) { if (ticket != null) {link.fail(ticket);home.refresh(ticket.network);}error(id, "TIMEOUT", "The gun API timed out. Rediscovering it on the current Wi-Fi."); }
+        catch (IOException failure) { if (ticket != null) {link.fail(ticket);home.refresh(ticket.network);}error(id, "NETWORK_UNREACHABLE", "Gun unavailable. Keep it powered and on the same Wi-Fi; the app will reconnect automatically."); }
         catch (Exception failure) { if (ticket != null) link.fail(ticket); error(id, "INVALID_RESPONSE", "Invalid game API response"); }
     }
     private static final class Result {
@@ -171,6 +205,7 @@ public class MainActivity extends Activity {
     }
     private static int validate(Result result) throws Exception {
         if (result.status == 401) throw new ApiFailure("FIRMWARE_UPDATE_REQUIRED", "Install gun firmware 4.0 for this app; game access uses the protected Wi-Fi");
+        if (result.status == 503) throw new ApiFailure("HOST_BUSY","The gun API is busy; waiting for a fresh report");
         if (result.status != 200) throw new ApiFailure("API_UNAVAILABLE", "Gun API returned HTTP " + result.status);
         JSONObject data = new JSONObject(result.text);
         int host = data.optInt("hostPlayer");
@@ -185,9 +220,10 @@ public class MainActivity extends Activity {
         }
         return host;
     }
-    private Result requestOnWifi(Network network, String path, String method, String body) throws Exception {
+    private Result requestOnWifi(GameLink.Ticket<Network> ticket, String path, String method, String body) throws Exception {
+        if(!link.current(ticket)||!routeCurrent(ticket))throw new ApiFailure("WIFI_CHANGED","The game route changed; request was not sent");
         // Bind this socket, not the process. Cellular remains the internet route.
-        HttpURLConnection connection = (HttpURLConnection) network.openConnection(new URL(ApiPolicy.ORIGIN + path));
+        HttpURLConnection connection = (HttpURLConnection) ticket.network.openConnection(new URL(ticket.origin + path));
         try {
             connection.setConnectTimeout(3000); connection.setReadTimeout(3000); connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false); connection.setRequestMethod(method);
@@ -215,7 +251,7 @@ public class MainActivity extends Activity {
         } finally { connection.disconnect(); }
     }
     @Override protected void onDestroy() {
-        destroyed = true; enabled = false; link.clear(); worker.shutdownNow();
+        destroyed = true; enabled = false; link.clear();home.close();worker.shutdownNow();
         connectivity.unregisterNetworkCallback(monitor);
         web.removeJavascriptInterface("LaserGameNative"); web.destroy(); super.onDestroy();
     }

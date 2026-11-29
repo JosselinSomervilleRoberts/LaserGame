@@ -25,10 +25,26 @@ export function deviceState(d) {
   if (!d.online) return 'Offline';
   if (d.protocol !== 5) return 'Update firmware';
   if (d.statusFresh === false) return 'Status stale';
-  if (d.kind === 'target') return d.linked ? 'Linked' : d.paired ? 'Reconnecting' : 'Unpaired';
+  if (d.kind === 'target') return targetLinked(d) ? 'Paired' : targetAssociated(d) ? 'Reconnecting' : 'Unpaired';
   if (!ready(d)) return 'Partial link';
   if (!d.playing) return 'Idle';
   return d.alive ? 'Playing' : d.respawns > 0 ? 'Respawning' : 'Out';
+}
+export function targetAssociated(target) {
+  return target.kind==='target' && Number.isInteger(target.gun) && target.gun>=1 && target.gun<=9 &&
+    (target.finalized===true || target.finalized===1 || (target.finalized===undefined && !!target.linked));
+}
+export const targetLinked = target => targetAssociated(target)&&!!target.linked;
+export function playerKit(gun,devices) {
+  return ['Front','Back'].map(position=>devices.filter(d=>targetAssociated(d)&&d.gun===gun.id&&d.position===position)
+    .sort((a,b)=>Number(b.online)-Number(a.online)||(a.age??Infinity)-(b.age??Infinity)||a.id-b.id)[0]);
+}
+export function unpairedTargets(devices) {
+  const grouped=new Set(playerRoster(devices).flatMap(gun=>playerKit(gun,devices).filter(Boolean)));
+  return devices.filter(d=>d.kind==='target'&&!grouped.has(d)).sort((a,b)=>a.id-b.id);
+}
+export function equipmentLamp(device,paired=false) {
+  return !device.online?'off':paired&&device.statusFresh!==false&&device.protocol===5?'on':'warn';
 }
 export function confirmed(pending, devices) {
   if (!pending.players.length) return false;
@@ -49,13 +65,14 @@ export function playerRoster(devices) {
   });
 }
 export function playerSignals(gun,devices) {
-  const result=[{label:'Gun',state:gun.seen===false?'unknown':gun.online?'on':'off',text:gun.seen===false?'Not seen':gun.online?'Online':'Offline'}];
-  for(const [position,field] of [['Front','front'],['Back','back']]) {
-    const target=devices.filter(d=>d.kind==='target'&&d.gun===gun.id&&d.position===position).sort((a,b)=>Number(b.online)-Number(a.online)||(a.age??Infinity)-(b.age??Infinity))[0];
-    let state='unknown',text='Not seen';
-    if(target){state=!target.online?'off':target.linked&&gun.online&&gun.statusFresh!==false&&gun[field]?'on':'warn';text=state==='off'?'Offline':state==='on'?'Linked':'No link';}
-    else if(gun.online&&gun.statusFresh!==false){state=gun[field]?'on':'warn';text=gun[field]?'Linked':'No link';}
-    result.push({label:position,state,text});
+  const result=[{label:'Gun',state:equipmentLamp(gun,ready(gun)),text:gun.seen===false?'Not seen':!gun.online?'Offline':ready(gun)?'Paired':'Unpaired'}];
+  const kit=playerKit(gun,devices);
+  for(const [index,position,field] of [[0,'Front','front'],[1,'Back','back']]) {
+    const target=kit[index];
+    let state='off',text='Not paired';
+    if(target){state=equipmentLamp(target,targetLinked(target)&&!!gun.online&&gun.statusFresh!==false&&!!gun[field]);text=state==='off'?'Offline':state==='on'?'Paired':'Reconnecting';}
+    else if(gun.online&&gun.statusFresh!==false&&gun[field]){state='on';text='Paired';}
+    result.push({label:position+(target?' '+target.id:''),state,text,targetId:target?.id});
   }
   return result;
 }
