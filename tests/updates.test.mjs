@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {canUpdate,planUpdates,updateStatus} from '../web/updates.mjs';
 import {FleetUpdater} from '../scripts/fleet-updater.mjs';
+import {ConnectionError} from '../scripts/real-source.mjs';
 import {broadcastAddresses} from '../scripts/discover.mjs';
 const base={kind:'gun',id:5,online:true,playing:false,protocol:5,updateReady:true,sharedUpdateReady:true,age:0,firmwareCode:400};
 test('only active device gets a spinner; success and errors are explicit',()=>{
@@ -21,16 +22,16 @@ test('fleet plan keeps main last and excludes legacy/offline boards',()=>{
   assert.throws(()=>planUpdates([{...base,playing:true}],['gun:5'],5));
   assert.throws(()=>planUpdates([{...base,online:false}],['gun:5'],5));
 });
-function harness({badOffset=false,failTransfer=false,changedMain=false}={}){
+function harness({badOffset=false,failTransfer=false,changedMain=false,lostChunkReply=false,unconfirmedChunk=false}={}){
   const devices=[base,{...base,kind:'target',id:9}],posts=[];
   let relay={token:0,state:0},offset=0,token=100,lastFlashToken=0;
   const request=async(config,path,options)=>{
     assert.equal(config.origin,undefined); // adapter owns the selected USB/LAN route
-    if(!options)return {status:200,text:JSON.stringify({hostPlayer:5,mainPlayer:changedMain&&posts.length?2:5,mainTerm:11,devices,relay,lastFlashToken})};
+    if(!options)return {status:200,text:JSON.stringify({hostPlayer:5,mainPlayer:changedMain&&posts.length?2:5,mainTerm:11,devices,relay,lastFlashToken,cache:{receiving:true,error:'',total:4096,received:unconfirmedChunk?0:offset}})};
     const body=new URLSearchParams(options.body);posts.push({path,body});
     assert.ok(options.body.length<=256);
     if(path==='/api/image'){if(body.has('kind'))offset=0;return {status:200,text:'{}'};}
-    if(path==='/api/chunk'){assert.equal(Number(body.get('offset')),offset);offset+=body.get('data').length/2;return {status:200,text:JSON.stringify({received:badOffset?offset+1:offset})};}
+    if(path==='/api/chunk'){assert.equal(Number(body.get('offset')),offset);offset+=body.get('data').length/2;if(lostChunkReply&&offset===96)throw new ConnectionError('TIMEOUT','Reply lost');return {status:200,text:JSON.stringify({received:badOffset?offset+1:offset})};}
     if(path==='/api/dispatch'){
       token++;relay={token,state:failTransfer?4:5,error:failTransfer?'Flash failed':null};lastFlashToken=token;
       return {status:202,text:JSON.stringify({token,kind:body.get('kind'),id:Number(body.get('id'))})};
@@ -54,6 +55,21 @@ test('bad cache offset stops before any receiver update',async()=>{
   const {updater,posts}=harness({badOffset:true});
   await updater.start({confirmed:true,keys:['target:9'],password:'test'});await settle(updater);
   assert.equal(updater.status().state,'failed');assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,0);
+});
+test('a lost chunk reply is resolved by exact committed offset, never retransmission',async()=>{
+  const {updater,posts}=harness({lostChunkReply:true});
+  await updater.start({confirmed:true,keys:['target:9'],password:'test'});await settle(updater);
+  assert.equal(updater.status().state,'complete');
+  assert.equal(posts.filter(p=>p.path==='/api/chunk'&&p.body.get('offset')==='0').length,1);
+});
+test('unconfirmed or changed-Main chunk outcomes stop without retransmission',async()=>{
+  for(const options of [{unconfirmedChunk:true},{changedMain:true}]) {
+    const {updater,posts}=harness({lostChunkReply:true,...options});
+    await updater.start({confirmed:true,keys:['target:9'],password:'test'});await settle(updater);
+    assert.equal(updater.status().state,'failed');
+    assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,0);
+    assert.equal(posts.filter(p=>p.path==='/api/chunk'&&p.body.get('offset')==='0').length,1);
+  }
 });
 test('failed transfer halts queue; later devices remain queued',async()=>{
   const {updater,posts}=harness({failTransfer:true});

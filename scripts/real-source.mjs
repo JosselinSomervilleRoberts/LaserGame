@@ -4,9 +4,9 @@ export class ConnectionError extends Error {
 function transportError(error) {
   if(error instanceof ConnectionError)return error;
   const code=error.cause?.code??error.code;
-  if(error.name==='TimeoutError'||error.name==='AbortError'||code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT')return new ConnectionError('TIMEOUT','The gun API did not respond within 3 seconds. Join its LaserGame Wi-Fi network first, keep the gun powered, then retry.');
+  if(error.name==='TimeoutError'||error.name==='AbortError'||code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT')return new ConnectionError('TIMEOUT','The gun API timed out. Check its power and the selected home or LaserGame network.');
   if(code==='ECONNREFUSED')return new ConnectionError('CONNECTION_REFUSED','The address is reachable but its API port is closed. Check the gun firmware and API startup.');
-  return new ConnectionError('NETWORK_UNREACHABLE','Cannot reach the gun Wi-Fi API. Join its LaserGame Wi-Fi network and check the address.');
+  return new ConnectionError('NETWORK_UNREACHABLE','Cannot reach the gun API. Check the address and the selected home or LaserGame network.');
 }
 export function validateHost(text,{allowLoopback=false}={}) {
   let url;

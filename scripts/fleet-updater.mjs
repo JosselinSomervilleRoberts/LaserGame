@@ -51,6 +51,18 @@ export class FleetUpdater {
     }
     return JSON.parse(r.text);
   }
+  async chunk(image,offset,bytes,password) {
+    try {return await this.post('/api/chunk',{offset,data:bytes.toString('hex')},password);}
+    catch(error) {
+      if(!['TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))throw error;
+      // A lost reply is not permission to resend. Read the exact committed
+      // offset on the same Main; the final image digest still verifies bytes.
+      const report=await this.snapshot(),cache=report.cache;
+      if(report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term||
+          !cache?.receiving||cache.error||cache.total!==image.bytes.length||cache.received!==offset+bytes.length)throw error;
+      return {received:cache.received};
+    }
+  }
   async run(password,images){
     try {
       const total=images.reduce((sum,image)=>sum+image.bytes.length,0);let committed=0;
@@ -68,7 +80,7 @@ export class FleetUpdater {
         }
         for(let offset=0;offset<image.bytes.length;offset+=96) {
           const chunk=image.bytes.subarray(offset,offset+96);
-          const r=await this.post('/api/chunk',{offset,data:chunk.toString('hex')},password);
+          const r=await this.chunk(image,offset,chunk,password);
           if(r.received!==offset+chunk.length)throw new Error('Unexpected cache offset; transfer halted');
           committed+=chunk.length;this.job.cache={kind:image.kind,received:committed,total,progress:Math.round(committed/total*100)};
         }
