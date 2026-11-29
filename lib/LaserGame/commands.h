@@ -7,6 +7,7 @@ struct Command {
   Packet packet;
   uint8_t remaining = 0;
   uint8_t authority = 0;
+  bool announceMain = false;
   uint32_t lastSend = 0;
 };
 struct CommandQueue {
@@ -16,6 +17,7 @@ struct CommandQueue {
     auto& entry = items[player - 1];
     entry.to = gunMac(player); entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
     entry.authority=authority;
+    entry.announceMain=packet.idMessage==RelayUpdate;
     return true;
   }
   bool addDevice(const Mac& mac, const Packet& packet, uint32_t now, uint8_t authority=0) {
@@ -26,6 +28,7 @@ struct CommandQueue {
       auto& entry = items[i];
       entry.to = mac; entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
       entry.authority=authority;
+      entry.announceMain=packet.idMessage==RelayUpdate;
       return true;
     }
     return false;
@@ -34,9 +37,17 @@ struct CommandQueue {
     for(auto& entry:items)if(entry.remaining&&(entry.authority!=main||entry.packet.term!=term))entry.remaining=0;
   }
   bool next(uint32_t now, Outgoing& outgoing) {
-    for (auto& entry : items) if (entry.remaining && elapsed(now, entry.lastSend, 250)) {
-      outgoing = {entry.to, entry.packet};
-      --entry.remaining; entry.lastSend = now;
+    for (auto& entry : items) if (entry.remaining && elapsed(now, entry.lastSend, entry.packet.idMessage==RelayUpdate?125:250)) {
+      // A receiver may have missed Main's broadcast while scanning. Announce
+      // directly before each bounded update attempt; keep one send per loop.
+      if(entry.announceMain) {
+        outgoing={entry.to,Packet(MainClaim,entry.authority)};
+        outgoing.packet.term=entry.packet.term;entry.announceMain=false;
+      } else {
+        outgoing = {entry.to, entry.packet};
+        --entry.remaining;entry.announceMain=entry.packet.idMessage==RelayUpdate;
+      }
+      entry.lastSend = now;
       return true; // One send per loop, not a broadcast burst.
     }
     return false;

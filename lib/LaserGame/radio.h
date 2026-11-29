@@ -100,7 +100,13 @@ class Radio {
     const uint8_t b[6] = {255,255,255,255,255,255}; send(Mac(b),packet);
   }
   void tune(uint8_t next) {
-    if (next < 1 || next > 13 || next == channel) return;
+    if (next < 1 || next > 13) return;
+    if(next==channel) {
+      // An async Wi-Fi scan can move the physical radio without changing our
+      // cached channel. Restore it even when the selected channel is unchanged.
+      if(wifi_get_channel()!=next) {wifi_set_channel(next);tunedAt=millis();}
+      return;
+    }
     for (auto& peer : peers) { if (peer.valid()) esp_now_del_peer(peer.bytes); peer = Mac(); }
     esp_now_del_peer(const_cast<uint8_t*>(broadcastBytes));
     channel = next; wifi_set_channel(next);tunedAt=millis();

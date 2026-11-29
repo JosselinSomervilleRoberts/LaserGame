@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "scoring.h"
 #include "commands.h"
+#include "main_role.h"
 #include "fleet.h"
 #include "game_validation.h"
 #include "update_mode.h"
@@ -100,6 +101,23 @@ int main() {
   assert(authority.add(1,command,0,5));authority.cancelStale(5,7);assert(authority.items[0].remaining==3);
   authority.cancelStale(9,7);assert(!authority.items[0].remaining); // Same-term tie changed Main identity.
   assert(authority.add(1,command,0,5));authority.cancelStale(5,8);assert(!authority.items[0].remaining);
+  CommandQueue relay;
+  Packet update(RelayUpdate,12345);update.term=4;
+  assert(relay.addDevice(Mac(targetBytes),update,1000,9));
+  MainRole receiverMain;receiverMain.id=5;receiverMain.generation=1;
+  for(uint8_t attempt=0;attempt<3;++attempt) {
+    const uint32_t at=1000+attempt*250;
+    assert(relay.next(at,outgoing)&&outgoing.to==Mac(targetBytes));
+    assert(outgoing.packet.idMessage==MainClaim&&outgoing.packet.value==9&&outgoing.packet.term==4);
+    // Lose the first announcement: a subsequent attempt still synchronizes.
+    if(attempt)receiverMain.accept(uint8_t(outgoing.packet.value),outgoing.packet.term);
+    assert(!relay.next(at+124,outgoing));
+    assert(relay.next(at+125,outgoing)&&outgoing.packet.idMessage==RelayUpdate&&outgoing.packet.value==12345);
+    assert(receiverMain.controls(gunMac(9),outgoing.packet)==bool(attempt));
+  }
+  assert(!relay.next(2000,outgoing));
+  assert(relay.addDevice(Mac(targetBytes),update,UINT32_MAX-50,9));
+  relay.cancelStale(5,4);assert(!relay.next(UINT32_MAX-50,outgoing));
   assert(baseReturnAllowed(true,false,true,true,0,0,1));
   assert(!baseReturnAllowed(false,false,true,true,0,0,1));assert(!baseReturnAllowed(true,true,true,true,0,0,1));
   assert(!baseReturnAllowed(true,false,false,true,0,0,1));assert(!baseReturnAllowed(true,false,true,false,0,0,1));

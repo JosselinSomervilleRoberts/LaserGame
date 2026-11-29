@@ -69,7 +69,7 @@ class NetworkRoutes {
         WiFi.config(0U,0U,0U); WiFi.setAutoReconnect(false);
         WiFi.begin(LASERGAME_HOME_SSID,LASERGAME_HOME_PASSWORD,channel,bssid);
       }
-    }
+    } else radio.tune(radio.channel);
     WiFi.scanDelete();
   }
  private:

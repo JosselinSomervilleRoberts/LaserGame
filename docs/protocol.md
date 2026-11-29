@@ -24,6 +24,8 @@ checks sender/version/ranges and handles LCD, flash and replies.
 ESP8266 Wi-Fi and ESP-NOW share one channel. Idle discovery follows known Main
 or configured home Wi-Fi; the last channel is cached, initial fallback 1.
 Active rounds do not scan/retune for home networking.
+After an idle Wi-Fi scan, the physical channel is restored even if the cached
+channel number did not change or no known network was found.
 
 AP+STA guns use ESP-NOW CONTROLLER self-role. The pinned ESP8266 SDK sends
 COMBO/SLAVE traffic from the AP MAC in that mode; targets correctly reject that
@@ -147,5 +149,8 @@ Relay capability is bit 3 of message 77. Requests pin Main, channel, receiver,
 role image and 24-bit job token. Receivers stop local gameplay/ESP-NOW, pull from
 Main's AP at unique addresses .20..51 and report after verified flash/reboot.
 Main caches images and updates last. Failed/interrupted jobs do not auto-repeat.
+Each of the three dispatch attempts first sends Main's ID/generation directly
+to the receiver, then its bound job after 125 ms. Broadcast discovery alone is
+not enough to assume that a newly powered/scanning receiver knows Main.
 HTTP image operations retain password authentication. ESP-NOW is unencrypted
 and MACs are spoofable: use a trusted local arena, not an internet service.

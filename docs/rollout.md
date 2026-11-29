@@ -45,4 +45,5 @@ Still physical acceptance work: apply the target patch, verify front-only pairin
 blink, paired blue LEDs/rotating strips and shot audio; test IR damage, interrupted
 pairing, multi-kit scoring, fleet load, phone DHCP and Android home-Wi-Fi/5G/rejoin.
 No software-only test proves these. Follow [bench checks](bench-tests.md).
-The updated APK is built; Slack attachment delivery is pending manual Mac unlock.
+APK 1.3 was delivered to the Slack self-DM:
+[attachment message](https://mistralai.slack.com/archives/D0809KEHSK0/p1795990168739299).
