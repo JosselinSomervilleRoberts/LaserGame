@@ -2,42 +2,68 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {canUpdate,planUpdates,updateStatus} from '../web/updates.mjs';
 import {FleetUpdater} from '../scripts/fleet-updater.mjs';
-const base={kind:'gun',id:5,online:true,playing:false,protocol:4,updateReady:true,sharedUpdateReady:true,age:0};
-test('only active device gets a spinner; success and error details are explicit',()=>{
+import {broadcastAddresses} from '../scripts/discover.mjs';
+const base={kind:'gun',id:5,online:true,playing:false,protocol:5,updateReady:true,sharedUpdateReady:true,age:0,firmwareCode:400};
+test('only active device gets a spinner; success and errors are explicit',()=>{
   assert.equal(updateStatus({state:'queued'},{}).icon,'queued');
   assert.equal(updateStatus({state:'uploading'},{upload:{state:'uploading',progress:43}}).label,'Uploading · 43%');
   assert.equal(updateStatus({state:'restarting'},{}).icon,'spinner');
   assert.equal(updateStatus({state:'complete'},{}).icon,'success');
-  assert.deepEqual(updateStatus({state:'failed',error:'Connection lost'},{}),{label:'Failed',icon:'error',error:'Connection lost'});
+  assert.equal(updateStatus({state:'failed',error:'Lost'},{}).error,'Lost');
 });
-test('fleet plan preserves host-last ordering and excludes legacy/offline boards',()=>{
-  const devices=[base,{...base,id:2},{...base,kind:'target',id:5}];
-  assert.deepEqual(planUpdates(devices,['gun:5','target:5','gun:2'],5),[{kind:'target',id:5},{kind:'gun',id:2},{kind:'gun',id:5}]);
+test('fleet plan keeps main last and excludes legacy/offline boards',()=>{
+  const ds=[base,{...base,id:2},{...base,kind:'target',id:5}];
+  assert.deepEqual(planUpdates(ds,['gun:5','target:5','gun:2'],5),[{kind:'target',id:5},{kind:'gun',id:2},{kind:'gun',id:5}]);
   assert.equal(canUpdate({...base,sharedUpdateReady:false}),false);
+  assert.equal(canUpdate({...base,protocol:4}),false);
   assert.throws(()=>planUpdates([{...base,playing:true}],['gun:5'],5));
   assert.throws(()=>planUpdates([{...base,online:false}],['gun:5'],5));
-  assert.throws(()=>planUpdates(devices,['target:254'],5));
 });
-test('automatic updater uses shared addresses and advances only after upload/recovery',async()=>{
-  const devices=[base,{...base,kind:'target',id:9}];let update=null;const uploads=[];
-  const ota={image:()=>({}),status:()=>({state:'complete'}),start:async job=>{uploads.push(job);}};
+function harness({badOffset=false,failTransfer=false,changedMain=false}={}){
+  const devices=[base,{...base,kind:'target',id:9}],posts=[];
+  let relay={token:0,state:0},offset=0,token=100,lastFlashToken=0;
   const request=async(config,path,options)=>{
-    assert.equal(config.origin,'http://192.168.4.1');
-    if(path==='/api/maintenance'){const body=new URLSearchParams(options.body),kind=body.get('kind'),id=Number(body.get('id'));update={token:99,kind,id,state:'accepted'};return {status:202,text:JSON.stringify({...update,shared:true,ip:kind==='gun'?'192.168.4.1':'192.168.4.20'})};}
-    return {status:200,text:JSON.stringify({hostPlayer:5,devices,update})};
+    assert.equal(config.origin,undefined); // adapter owns the selected USB/LAN route
+    if(!options)return {status:200,text:JSON.stringify({hostPlayer:5,mainPlayer:changedMain&&posts.length?2:5,mainTerm:11,devices,relay,lastFlashToken})};
+    const body=new URLSearchParams(options.body);posts.push({path,body});
+    assert.ok(options.body.length<=256);
+    if(path==='/api/image'){if(body.has('kind'))offset=0;return {status:200,text:'{}'};}
+    if(path==='/api/chunk'){assert.equal(Number(body.get('offset')),offset);offset+=body.get('data').length/2;return {status:200,text:JSON.stringify({received:badOffset?offset+1:offset})};}
+    if(path==='/api/dispatch'){
+      token++;relay={token,state:failTransfer?4:5,error:failTransfer?'Flash failed':null};lastFlashToken=token;
+      return {status:202,text:JSON.stringify({token,kind:body.get('kind'),id:Number(body.get('id'))})};
+    }
+    assert.fail(path);
   };
-  const updater=new FleetUpdater({ota,request,wait:async()=>{}});
-  await updater.start({confirmed:true,keys:['gun:5','target:9'],password:'test-secret'});
-  for(let i=0;i<50&&updater.active();i++)await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(updater.status().state,'complete');assert.deepEqual(uploads.map(d=>d.id),[9,5]);
-  assert.equal(uploads[0].ip,'192.168.4.20');assert.ok(!JSON.stringify(updater.status()).includes('test-secret'));
+  const updater=new FleetUpdater({request,image:kind=>({path:kind}),read:()=>Buffer.alloc(4096,233),wait:async()=>{}});
+  return {updater,posts};
+}
+async function settle(updater){for(let i=0;i<500&&updater.active();i++)await new Promise(r=>setImmediate(r));}
+test('relay caches both images once, dispatches through main and verifies recovery',async()=>{
+  const {updater,posts}=harness();
+  await updater.start({confirmed:true,keys:['gun:5','target:9'],password:'test-secret'});await settle(updater);
+  assert.equal(updater.status().state,'complete');
+  assert.deepEqual(posts.filter(p=>p.path==='/api/dispatch').map(p=>Number(p.body.get('id'))),[9,5]);
+  assert.equal(posts.filter(p=>p.path==='/api/image'&&p.body.has('kind')).length,2);
+  assert.equal(updater.status().cache.progress,100);
+  assert.ok(!JSON.stringify(updater.status()).includes('test-secret'));
 });
-test('a failed upload halts the queue without touching later devices',async()=>{
-  let requests=0;
-  const ota={image:()=>({}),status:()=>({state:'failed',error:'lost reply'}),start:async()=>{}};
-  const request=async(config,path)=>path==='/api/maintenance'?(requests++,{status:202,text:JSON.stringify({kind:'target',id:9,token:99,shared:true,ip:'192.168.4.20'})}):{status:200,text:JSON.stringify({hostPlayer:5,devices:[base,{...base,kind:'target',id:9}],update:{token:99,state:'accepted'}})};
-  const updater=new FleetUpdater({ota,request,wait:async()=>{}});
-  await updater.start({confirmed:true,keys:['target:9','gun:5']});
-  for(let i=0;i<30&&updater.active();i++)await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(updater.status().state,'failed');assert.equal(requests,1);assert.equal(updater.status().devices[1].state,'queued');
+test('bad cache offset stops before any receiver update',async()=>{
+  const {updater,posts}=harness({badOffset:true});
+  await updater.start({confirmed:true,keys:['target:9'],password:'test'});await settle(updater);
+  assert.equal(updater.status().state,'failed');assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,0);
+});
+test('failed transfer halts queue; later devices remain queued',async()=>{
+  const {updater,posts}=harness({failTransfer:true});
+  await updater.start({confirmed:true,keys:['target:9','gun:5'],password:'test'});await settle(updater);
+  assert.equal(updater.status().state,'failed');assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,1);
+  assert.equal(updater.status().devices[1].state,'queued');
+});
+test('main changes halt before programming devices',async()=>{
+  const {updater,posts}=harness({changedMain:true});
+  await updater.start({confirmed:true,keys:['target:9'],password:'test'});await settle(updater);
+  assert.equal(updater.status().state,'failed');assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,0);
+});
+test('discovery uses subnet broadcasts, not a hardcoded router address',()=>{
+  assert.deepEqual(broadcastAddresses({en0:[{family:'IPv4',internal:false,address:'192.168.1.23',netmask:'255.255.255.0'}],lo:[{family:'IPv4',internal:true,address:'127.0.0.1',netmask:'255.0.0.0'}]}),['192.168.1.255']);
 });

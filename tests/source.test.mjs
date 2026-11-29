@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {requestHost,validateSnapshot,snapshotPages,mergeSnapshotPage} from '../scripts/real-source.mjs';
+const device=(kind,id)=>({kind,id,mac:'32:32:32:32:'+(kind==='gun'?'32':'50')+':'+id.toString(16).padStart(2,'0')});
+const page=(index,devices,pages=2)=>({demo:false,protocol:5,hostPlayer:5,mainPlayer:5,mainTerm:11,page:index,pages,devices});
+async function source(t,reply){const server=createServer((request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify(reply(request.url)));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));return {origin:'http://127.0.0.1:'+server.address().port};}
+test('snapshot pages assemble once and retain bounded device identities',async t=>{
+  const seen=[];const config=await source(t,path=>{seen.push(path);return path==='/api/devices'?page(0,[device('gun',5)]):page(1,[device('target',17),device('target',18)]);});
+  const result=await requestHost(config,'/api/devices');assert.deepEqual(JSON.parse(result.text).devices.map(d=>d.id),[5,17,18]);assert.deepEqual(seen,['/api/devices','/api/devices/1']);
+});
+test('wrong/repeated pages and changed Main fail closed',()=>{
+  const first=page(0,[device('gun',5)]);
+  for(const second of [page(0,[device('target',17)]),{...page(1,[]),mainTerm:12},{...page(1,[]),mainPlayer:1},{...page(1,[]),hostPlayer:1},{...page(1,[]),pages:3},page(1,[device('gun',5)])])assert.throws(()=>mergeSnapshotPage({...first,devices:[...first.devices]},second,1),{code:'SOURCE_CHANGED'});
+});
+test('malformed identities and page sizes are rejected',()=>{
+  for(const d of [device('gun',10),device('target',255),{...device('gun',5),mac:'32:32:32:32:50:05'},device('other',1),{...device('gun',5),id:5.5}])assert.throws(()=>validateSnapshot(200,JSON.stringify(page(0,[d]))));
+  for(const bad of [{...page(0,[]),pages:5},{...page(0,[]),page:1},{...page(0,[]),mainTerm:0}])assert.throws(()=>snapshotPages(bad));
+  assert.throws(()=>mergeSnapshotPage(page(0,[]),page(1,Array.from({length:9},(_,i)=>device('target',i+1))),1),{code:'RESPONSE_TOO_LARGE'});
+});
+test('a valid identity cannot mask an oversized combined snapshot',async t=>{
+  const devices=[...Array.from({length:9},(_,i)=>device('gun',i+1)),...Array.from({length:18},(_,i)=>device('target',i+1))].map(d=>({...d,extra:'x'.repeat(3000)}));
+  const config=await source(t,path=>{const index=path==='/api/devices'?0:Number(path.split('/').at(-1));return page(index,devices.slice(index*8,index*8+8),4);});
+  await assert.rejects(requestHost(config,'/api/devices'),{code:'RESPONSE_TOO_LARGE'});
+});
+test('dashboard launcher has valid shell syntax and opens Real without credentials',()=>{
+  const path=fileURLToPath(new URL('../scripts/launch-console.sh',import.meta.url));execFileSync('sh',['-n',path]);
+  const source=readFileSync(path,'utf8');assert.ok(source.includes('?source=real'));assert.ok(source.includes('console_ready'));assert.ok(source.includes('nohup node'));assert.ok(!source.includes('secrets.h'));
+});

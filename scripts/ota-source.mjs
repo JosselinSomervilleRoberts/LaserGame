@@ -10,10 +10,10 @@ export function firmwareImage(kind){
   const role=kind==='gun'?'gun':'plastron';
   const path=fileURLToPath(new URL('../.pio/build/'+role+'/firmware.bin',import.meta.url));
   let image;try{image=readFileSync(path);}catch{throw new ConnectionError('FIRMWARE_MISSING','Build normal firmware first: uv run pio run -e '+role);}
-  if(image.length<4096||image.length>1044464||image[0]!==0xe9||existsSync(path+'.signed'))throw new ConnectionError('INVALID_FIRMWARE','The role image is invalid or has an unexpected signed sidecar. Rebuild it.');
+  if(image.length<4096||image.length>900000||image[0]!==0xe9||!image.includes(Buffer.from('LaserGame '+kind+' 4.0 protocol5'))||existsSync(path+'.signed'))throw new ConnectionError('INVALID_FIRMWARE','The role image is invalid, outdated or exceeds the cache limit. Rebuild it.');
   return {path,role,bytes:image.length,sha256:createHash('sha256').update(image).digest('hex')};
 }
-function configuredPassword(){
+export function configuredPassword(){
   try{const text=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=text.match(/^\s*#define\s+LASERGAME_PASSWORD\s+("(?:[^"\\]|\\.)*")/m);if(match)return JSON.parse(match[1]);}catch{}
   return '';
 }

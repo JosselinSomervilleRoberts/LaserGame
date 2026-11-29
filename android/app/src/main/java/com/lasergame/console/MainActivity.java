@@ -106,11 +106,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void request(int id, String path, String method, String body) {
             if (destroyed || !ApiPolicy.allowed(path, method) || body == null || body.getBytes(StandardCharsets.UTF_8).length > 512) { error(id, "INVALID_REQUEST", "Invalid local API request"); return; }
             if ("/api/disconnect".equals(path)) { enabled = false; link.clear(); reply(id, 200, "{}"); return; }
-            try { worker.execute(() -> handle(id, path, method, body)); }
+            boolean connecting="/api/connect".equals(path);
+            if(connecting)enabled=true;
+            GameLink.Ticket<Network> intended="POST".equals(method)&&!connecting?link.ticket():null;
+            try { worker.execute(() -> handle(id, path, method, body, intended)); }
             catch (java.util.concurrent.RejectedExecutionException ignored) { error(id, "BUSY", "A connection request is still pending"); }
         }
     }
-    private void handle(int id, String path, String method, String body) {
+    private void handle(int id, String path, String method, String body, GameLink.Ticket<Network> intended) {
         GameLink.Ticket<Network> ticket = null;
         try {
             if ("/api/source".equals(path)) {
@@ -119,13 +122,37 @@ public class MainActivity extends Activity {
                     (host == 0 ? "null" : host) + ",\"ssid\":" + (host == 0 ? "null" : JSONObject.quote("LaserGame-" + host)) + "}"); return;
             }
             boolean connecting = "/api/connect".equals(path);
-            if (connecting) enabled = true;
-            ticket = selectNetwork();
+            boolean modifying="POST".equals(method)&&!connecting;
+            if(modifying){
+                if(intended==null||!link.current(intended))throw new ApiFailure("WIFI_CHANGED","Wi-Fi changed before the control was sent; it was not repeated");
+                ticket=intended;
+            }else ticket=selectNetwork();
             String endpoint = connecting ? "/api/devices" : path;
             if ("POST".equals(method) && !connecting && !link.connected()) throw new ApiFailure("NOT_CONNECTED", "Wait for a live gun report before sending controls");
             Result result = requestOnWifi(ticket.network, endpoint, connecting ? "GET" : method, connecting ? "" : body);
             if ("/api/devices".equals(endpoint)) {
                 int host = validate(result);
+                JSONObject data=new JSONObject(result.text);
+                int pages=data.optInt("pages",1);
+                if (pages<1 || pages>4 || data.optInt("page",0)!=0) throw new ApiFailure("INVALID_RESPONSE","Invalid snapshot page count");
+                org.json.JSONArray devices=data.getJSONArray("devices");
+                if(pages>1&&devices.length()>8)throw new ApiFailure("INVALID_RESPONSE","Invalid snapshot page size");
+                java.util.Set<String> seen=new java.util.HashSet<>();
+                for(int i=0;i<devices.length();i++)seen.add(devices.getJSONObject(i).getString("mac"));
+                for (int page=1;page<pages;page++) {
+                    Result part=requestOnWifi(ticket.network,"/api/devices/"+page,"GET","");
+                    if (validate(part)!=host) throw new ApiFailure("WIFI_CHANGED","Gun identity changed while reading reports");
+                    JSONObject next=new JSONObject(part.text);
+                    if (next.optLong("mainTerm")!=data.optLong("mainTerm")||next.optInt("mainPlayer")!=data.optInt("mainPlayer")||next.optInt("page",-1)!=page||next.optInt("pages")!=pages) throw new ApiFailure("MAIN_CHANGED","Source changed while reading reports");
+                    org.json.JSONArray entries=next.getJSONArray("devices");
+                    if(entries.length()>8||devices.length()+entries.length()>32)throw new ApiFailure("RESPONSE_TOO_LARGE","Invalid snapshot page size");
+                    for (int i=0;i<entries.length();i++) {
+                        if(!seen.add(entries.getJSONObject(i).getString("mac")))throw new ApiFailure("SOURCE_CHANGED","Device registry changed while reading reports");
+                        devices.put(entries.get(i));
+                    }
+                }
+                result=new Result(200,data.toString());
+                if(result.text.getBytes(StandardCharsets.UTF_8).length>65536)throw new ApiFailure("RESPONSE_TOO_LARGE","Combined snapshot exceeded 64 KB");
                 if (!link.confirm(ticket, host)) throw new ApiFailure("WIFI_CHANGED", "Wi-Fi changed during the request. Reconnecting automatically.");
             } else if (!link.current(ticket)) throw new ApiFailure("WIFI_CHANGED", "Wi-Fi changed. Control was not confirmed; it will not be repeated.");
             reply(id, connecting ? 200 : result.status, connecting ? "{\"connected\":true,\"transport\":\"wifi\"}" : result.text);
@@ -143,12 +170,19 @@ public class MainActivity extends Activity {
         ApiFailure(String code, String message) { super(message); this.code = code; }
     }
     private static int validate(Result result) throws Exception {
-        if (result.status == 401) throw new ApiFailure("FIRMWARE_UPDATE_REQUIRED", "Install gun firmware 3.5+ for password-free game access");
+        if (result.status == 401) throw new ApiFailure("FIRMWARE_UPDATE_REQUIRED", "Install gun firmware 4.0 for this app; game access uses the protected Wi-Fi");
         if (result.status != 200) throw new ApiFailure("API_UNAVAILABLE", "Gun API returned HTTP " + result.status);
         JSONObject data = new JSONObject(result.text);
         int host = data.optInt("hostPlayer");
-        if (!data.has("demo") || data.getBoolean("demo") || data.optInt("protocol") != 4 || data.optJSONArray("devices") == null || !ApiPolicy.hostId(host))
-            throw new ApiFailure("PROTOCOL_MISMATCH", "This is not real protocol-v4 game data with a valid host identity");
+        if (!data.has("demo") || data.getBoolean("demo") || data.optInt("protocol") != 5 || data.optJSONArray("devices") == null || !ApiPolicy.hostId(host))
+            throw new ApiFailure("PROTOCOL_MISMATCH", "This is not real protocol-v5 game data with a valid host identity");
+        org.json.JSONArray devices=data.getJSONArray("devices");
+        if(devices.length()>32)throw new ApiFailure("RESPONSE_TOO_LARGE","The source returned more than 32 devices");
+        for(int i=0;i<devices.length();i++){
+            JSONObject device=devices.getJSONObject(i);Object value=device.opt("id");int deviceId=device.optInt("id",-1);
+            if(!(value instanceof Number)||((Number)value).doubleValue()!=deviceId||!ApiPolicy.device(device.optString("kind"),deviceId,device.optString("mac")))
+                throw new ApiFailure("INVALID_RESPONSE","A device report has an invalid identity");
+        }
         return host;
     }
     private Result requestOnWifi(Network network, String path, String method, String body) throws Exception {

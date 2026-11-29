@@ -1,7 +1,12 @@
 export const colors = ['#d08680','#d4b878','#a8bf83','#83b298','#85b9bb','#88a8d4','#b29cce','#cb9fba'];
+export const teamColor = hue => 'hsl('+Math.round((Number(hue)&255)*360/256)+' 55% 65%)';
 export const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const gunLabel = id => 'Gun ' + String(id).padStart(2,'0');
-export const ready = d => !!d.online && d.statusFresh !== false && !!d.front && !!d.back && d.protocol === 4;
+export const ready = d => !!d.online && d.statusFresh !== false && !!d.front && !!d.back && d.protocol === 5;
+export const canReturnToBase = d => !!d && d.kind==='gun' && ready(d) && !!d.playing && (d.alive===false||d.alive===0) && d.respawns===0 &&
+  Number.isInteger(d.match) && d.match>0 && d.match<=65535 && Number.isFinite(d.remainingMs) && d.remainingMs>=0 &&
+  Number.isInteger(d.usedBaseReturns) && d.usedBaseReturns>=0 && Number.isInteger(d.rules?.returns) &&
+  d.rules.returns>=0 && d.rules.returns<=255 && d.usedBaseReturns<d.rules.returns;
 export const scoreKnown = d => Number.isFinite(d.score) && Number.isInteger(d.kills) && Number.isInteger(d.deaths);
 export const number = n => Number.isFinite(n) ? n.toLocaleString('en-US') : '—';
 export const activeMatch = devices => devices.find(d => d.kind === 'gun' && d.online && d.playing && d.match)?.match ?? 0;
@@ -18,7 +23,7 @@ export function rankPlayers(devices,match=activeMatch(devices)) {
 export function deviceState(d) {
   if (d.seen === false) return 'Not seen';
   if (!d.online) return 'Offline';
-  if (d.protocol !== 4) return 'Update firmware';
+  if (d.protocol !== 5) return 'Update firmware';
   if (d.statusFresh === false) return 'Status stale';
   if (d.kind === 'target') return d.linked ? 'Linked' : d.paired ? 'Reconnecting' : 'Unpaired';
   if (!ready(d)) return 'Partial link';
@@ -30,8 +35,10 @@ export function confirmed(pending, devices) {
   return pending.players.every(id => {
     const d = devices.find(d => d.kind === 'gun' && d.id === id);
     if (!d || !d.online) return false;
-    if (pending.action === 'start') return !!d.playing && d.match === pending.match;
+    if (pending.action === 'start') return !!d.playing && !!d.match && (!pending.match || d.match === pending.match);
     if (pending.action === 'stop') return !d.playing;
+    if (pending.action === 'base-return') return d.statusFresh!==false && d.match===pending.match && !!d.alive &&
+      Number.isInteger(pending.previousReturns) && pending.previousReturns>=0 && d.usedBaseReturns===pending.previousReturns+1;
     return !!d.lights === (pending.action === 'lights-on');
   });
 }
@@ -52,4 +59,4 @@ export function playerSignals(gun,devices) {
   }
   return result;
 }
-export const messages = {1:'Pair front',2:'Pair accepted',3:'Invite rear',4:'Reconnect',5:'Heartbeat',6:'Heartbeat reply',7:'Probe',8:'Probe reply',10:'Hit',15:'Pair rear',16:'Target state',18:'Hit ack',30:'Game control',40:'Respawns',41:'Base returns',42:'Respawn time',43:'Game duration',44:'Lights',50:'Unpair',60:'Eliminate',73:'Kill credit',77:'Capabilities',80:'Enter update mode',81:'Update acknowledgement'};
+export const messages = {1:'Pair front',2:'Pair accepted',3:'Invite rear',4:'Reconnect',5:'Heartbeat',6:'Heartbeat reply',7:'Probe',8:'Probe reply',10:'Hit',15:'Pair rear',16:'Target state',18:'Hit ack',30:'Game control',40:'Respawns',41:'Base returns',42:'Respawn time',43:'Game duration',44:'Lights',46:'Return to base',50:'Unpair',60:'Eliminate',73:'Kill credit',77:'Capabilities',80:'Enter update mode',81:'Update acknowledgement'};

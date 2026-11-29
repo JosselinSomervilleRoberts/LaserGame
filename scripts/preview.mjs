@@ -6,9 +6,36 @@ import {validateHost,requestHost,validateSnapshot,ConnectionError} from './real-
 import {listUsbPorts,UsbSource} from './usb-source.mjs';
 import {OtaUploads} from './ota-source.mjs';
 import {FleetUpdater} from './fleet-updater.mjs';
-export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads()}={}) {
+import {discoverGuns} from './discover.mjs';
+import {setTimeout as pause} from 'node:timers/promises';
+export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=15000,wait=pause,now=()=>performance.now()}={}) {
+  let data=initial;
+  const deadline=now()+timeoutMs;
+  const check=()=>{if(!active())throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled');};
+  const expired=()=>new ConnectionError('MAIN_DISCOVERY_TIMEOUT','Gun channel/Main discovery did not finish within 15 seconds. No Main-selection command was sent.');
+  check();
+  while(data.mainReady===false){
+    const remaining=deadline-now();if(remaining<=0)throw expired();
+    await wait(Math.min(250,remaining));check();
+    const budget=deadline-now();if(budget<=0)throw expired();
+    let timer;
+    let result;
+    try {
+      result=await Promise.race([usb.request('/api/devices',{method:'GET'}),new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(expired()),budget);})]);
+    }finally{clearTimeout(timer);}
+    check();
+    data=validateSnapshot(result.status,result.text);
+    if(data.hostPlayer!==initial.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','Gun identity changed during Main discovery; no selection command was sent');
+  }
+  check();return data;
+}
+export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options)}={}) {
   let real=null;
-  const updater=new FleetUpdater({ota});
+  let updateSource=null;
+  const updater=makeUpdater({request:async(config,path,options={})=>{
+    if(!updateSource||real!==updateSource)throw new ConnectionError('SOURCE_CHANGED','The update source changed; remaining devices were not updated');
+    return updateSource.usb?updateSource.usb.request(path,options):requestHost({...updateSource,password:config.password??updateSource.password},path,options);
+  }});
   let connectionGeneration=0;
   const disconnect=()=>{real?.usb?.close();real=null;connectionGeneration++;};
   const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript']};
@@ -18,16 +45,20 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     const reply=(status,body,type='text/plain')=>{response.writeHead(status,{'Content-Type':type});response.end(body);};
     const failure=(status,error)=>reply(status,JSON.stringify({error:{code:error.code??'CONNECTION_ERROR',message:error instanceof ConnectionError?error.message:'Unexpected connection failure. Check the gun network and retry.'}}),'application/json');
     if(request.method==='GET'&&assets[path]){const [name,type]=assets[path];reply(200,readFileSync(new URL('../web/'+name,import.meta.url)),type);return;}
-    if(path==='/api/source'&&request.method==='GET'){reply(200,JSON.stringify({preview:true,connected:!!real&&!real.usb?.closed,transport:real?.transport??null,origin:real?.origin??null,port:real?.usb?.port??null,hostPlayer,ssid:'LaserGame-'+hostPlayer}),'application/json');return;}
+    if(path==='/api/source'&&request.method==='GET'){const player=real?.player??hostPlayer;reply(200,JSON.stringify({preview:true,connected:!!real&&!real.usb?.closed,transport:real?.transport??null,origin:real?.origin??null,port:real?.usb?.port??null,hostPlayer:player,ssid:'LaserGame-'+player}),'application/json');return;}
     if(path==='/api/ports'&&request.method==='GET'){
       try{reply(200,JSON.stringify({ports:await listPorts()}),'application/json');}catch(error){failure(503,error);}return;
+    }
+    if(path==='/api/discover'&&request.method==='GET') {
+      try{reply(200,JSON.stringify({guns:await discoverGuns()}),'application/json');}catch(error){failure(503,new ConnectionError('DISCOVERY_FAILED','LAN discovery failed; use the main gun private address'));}return;
     }
     if(path==='/api/ota/status'&&request.method==='GET'){reply(200,JSON.stringify(updater.status()),'application/json');return;}
     const modifying=request.method==='POST';
     if(modifying&&request.headers['x-lasergame-control']!=='1'){reply(403,'Missing control header');return;}
     let body='';
     if(modifying){for await(const chunk of request){body+=chunk;if(body.length>(path==='/api/ota/fleet'?2048:512)){reply(413,'Request too large');return;}}}
-    if(path==='/api/ota/fleet'&&modifying){try{reply(202,JSON.stringify(await updater.start(JSON.parse(body))),'application/json');}catch(error){failure(502,error);}return;}
+    if(path==='/api/ota/fleet'&&modifying){try{if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to the main gun first');if(!updater.active())updateSource=real;reply(202,JSON.stringify(await updater.start(JSON.parse(body))),'application/json');}catch(error){failure(502,error);}return;}
+    if(modifying&&updater.active()){failure(409,new ConnectionError('UPDATE_IN_PROGRESS','Finish the firmware update before changing connections or sending controls'));return;}
     if(path==='/api/connect'&&modifying){
       disconnect();const epoch=connectionGeneration;let candidate;
       try {
@@ -39,19 +70,35 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         if(transport==='usb'){
           if(input.confirmReset!==true)throw new ConnectionError('USB_RESET_CONFIRMATION','Opening USB may restart the gun. Confirm before connecting.');
           if(!(await listPorts()).some(p=>p.port===input.port))throw new ConnectionError('USB_PORT_MISSING','USB port not found. Refresh ports and check the cable.');
+          if(epoch!==connectionGeneration)throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled');
           candidate={transport,usb:openUsb(input.port,password)};
         }else candidate={transport,origin:validateHost(input.url,{allowLoopback}),password};
         const result=candidate.usb?await candidate.usb.request('/api/devices',{connect:true}):await requestHost(candidate,'/api/devices');
         validateSnapshot(result.status,result.text);
-        if(epoch!==connectionGeneration){candidate.usb?.close();throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled.');}
+        if(epoch!==connectionGeneration)throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled');
+        let discovered=JSON.parse(result.text);
+        if (candidate.usb) {
+          discovered=await waitForUsbMain(candidate.usb,discovered,{active:()=>epoch===connectionGeneration});
+          const claimed=await candidate.usb.request('/api/session',{method:'POST',body:'action=main'});
+          if(claimed.status!==202)throw new ConnectionError('MAIN_CLAIM_FAILED','USB monitoring could not select this gun as main.');
+        }
+        candidate.player=discovered.hostPlayer??hostPlayer;
+        if(epoch!==connectionGeneration)throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled.');
         real=candidate;reply(200,JSON.stringify({connected:true,transport,origin:real.origin??null,port:real.usb?.port??null}),'application/json');
       }catch(error){candidate?.usb?.close();failure(502,error);}
       return;
     }
     if(path==='/api/disconnect'&&modifying){disconnect();reply(200,'Disconnected');return;}
-    const allowed=(path==='/api/devices'&&request.method==='GET')||(['/api/control','/api/match','/api/maintenance'].includes(path)&&modifying);
+    const allowed=(path==='/api/devices'&&request.method==='GET')||(['/api/control','/api/match','/api/maintenance','/api/config'].includes(path)&&modifying);
     if(!allowed){reply(404,'Not found');return;}
     if(!real){failure(503,new ConnectionError('NOT_CONNECTED','Choose Wi-Fi or USB and connect to the host gun.'));return;}
+    const job=updater.status(),activeDevice=job.devices?.[job.index];
+    if(path==='/api/devices'&&updater.active()&&job.state==='caching'){
+      failure(503,new ConnectionError('CACHE_RECEIVING','Main is receiving firmware images; monitoring resumes after the cache is verified'));return;
+    }
+    if(path==='/api/devices'&&updater.active()&&activeDevice?.kind==='gun'&&activeDevice.id===job.hostPlayer&&['uploading','restarting'].includes(activeDevice.state)){
+      failure(503,new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring will resume after its verified reboot'));return;
+    }
     try{const options={method:request.method,body:modifying?body:undefined};const result=real.usb?await real.usb.request(path,options):await requestHost(real,path,options);reply(result.status,result.text,'application/json');}
     catch(error){failure(502,error);}
   });

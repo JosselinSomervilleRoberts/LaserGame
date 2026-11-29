@@ -1,7 +1,7 @@
 import {spawn,execFile} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
-import {ConnectionError,validateSnapshot} from './real-source.mjs';
+import {ConnectionError,validateSnapshot,snapshotPages,mergeSnapshotPage} from './real-source.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const bridge=fileURLToPath(new URL('./usb_bridge.py',import.meta.url));
 export function listUsbPorts(){return new Promise((resolve,reject)=>{
@@ -33,12 +33,21 @@ export class UsbSource {
     if(this.closed)throw new ConnectionError('USB_DISCONNECTED','USB connection closed. Reconnect the gun.');
     if(this.pending.size>=4)throw new ConnectionError('USB_BUSY','USB requests are still pending.');
     const id=++this.nextId;
+    const imageBegin=method==='POST'&&path==='/api/image'&&new URLSearchParams(body).has('kind');
     const result=await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{this.pending.delete(id);reject(new ConnectionError('USB_API_TIMEOUT','No USB reply. Check the gun firmware and data cable.'));this.close();},connect?15000:6000);
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(new ConnectionError('USB_API_TIMEOUT','No USB reply. Check the gun firmware and data cable.'));this.close();},imageBegin?35000:connect?15000:6000);
       this.pending.set(id,{resolve,reject,timer});
       this.process.stdin.write(JSON.stringify({id,password:this.password,path,method,body:String(body),connect})+'\n');
     });
-    if(path==='/api/devices')validateSnapshot(result.status,result.text);
+    if(path==='/api/devices') {
+      const data=validateSnapshot(result.status,result.text),pages=snapshotPages(data);
+      for(let page=1;page<pages;page++) {
+        const reply=await this.request('/api/devices/'+page);const next=validateSnapshot(reply.status,reply.text);
+        mergeSnapshotPage(data,next,page);
+      }
+      result.text=JSON.stringify(data);
+      if(Buffer.byteLength(result.text)>65536)throw new ConnectionError('RESPONSE_TOO_LARGE','Combined snapshot exceeded 64 KB');
+    }
     return result;
   }
 }

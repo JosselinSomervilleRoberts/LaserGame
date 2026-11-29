@@ -2,6 +2,13 @@ package com.lasergame.console;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class GameLinkTest {
+    @Test public void queuedControlCannotMoveToRejoinedWifi() {
+        GameLink<String> link=new GameLink<>();assertNull(link.ticket());
+        assertTrue(link.confirm(link.select("wifi-1"),5));
+        GameLink.Ticket<String> command=link.ticket();assertNotNull(command);assertTrue(link.current(command));
+        link.lost("wifi-1");assertTrue(link.confirm(link.select("wifi-2"),5));
+        assertFalse(link.current(command));assertTrue(link.current(link.ticket()));
+    }
     @Test public void rejoinRecoversWithoutAppRestart() {
         GameLink<String> link = new GameLink<>();
         GameLink.Ticket<String> first = link.select("wifi-1"); assertTrue(link.confirm(first,5));

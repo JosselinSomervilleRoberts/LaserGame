@@ -1,77 +1,113 @@
 import {setTimeout as pause} from 'node:timers/promises';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {planUpdates} from '../web/updates.mjs';
 import {requestHost,ConnectionError} from './real-source.mjs';
+import {firmwareImage,configuredPassword} from './ota-source.mjs';
 
+// Laptop sends images to main once, never directly to receivers.
 export class FleetUpdater {
-  constructor({ota,request=requestHost,wait=pause}={}){this.ota=ota;this.request=request;this.wait=wait;this.job=null;this.starting=false;this.closed=false;}
+  constructor({request=requestHost,image=firmwareImage,read=readFileSync,wait=pause}={}) {
+    this.request=request;this.image=image;this.read=read;this.wait=wait;
+    this.job=null;this.starting=false;this.closed=false;
+  }
   active(){return this.starting||!!(this.job&&!['complete','failed'].includes(this.job.state));}
-  status(){return this.job?{...this.job,upload:this.ota.status()}: {state:'idle'};}
-  async snapshot(){const response=await this.request({origin:'http://192.168.4.1'},'/api/devices');return JSON.parse(response.text);}
+  status(){return this.job??{state:'idle'};}
+  async snapshot(){const r=await this.request({},'/api/devices');return JSON.parse(r.text);}
   async start(input){
-    if(this.closed)throw new ConnectionError('OTA_CLOSED','Updater is closed.');
-    if(this.active())throw new ConnectionError('OTA_BUSY','A fleet update is in progress.');
-    if(input.confirmed!==true||!Array.isArray(input.keys)||!input.keys.length||input.keys.length>32)throw new ConnectionError('INVALID_SELECTION','Confirm the stopped match, stable power and selected equipment.');
+    if(this.closed||this.active())throw new ConnectionError('OTA_BUSY','Updater unavailable or already running');
+    if(input.confirmed!==true||!Array.isArray(input.keys)||!input.keys.length||input.keys.length>32)throw new ConnectionError('INVALID_SELECTION','Confirm stopped games, stable power and selected devices');
     this.starting=true;
-    try{
-    const data=await this.snapshot();
-    if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9)throw new ConnectionError('INVALID_HOST','No valid host gun report.');
-    const plan=planUpdates(data.devices,input.keys,data.hostPlayer);
-    for(const kind of new Set(plan.map(d=>d.kind)))this.ota.image(kind);
-    this.job={state:'preparing',hostPlayer:data.hostPlayer,index:0,devices:plan.map(d=>({...d,state:'queued'})),error:null};
-    void this.run(input.password??'');
-    return this.status();
+    try {
+      const data=await this.snapshot();
+      if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>9||!Number.isInteger(data.mainTerm)||data.mainTerm<1||data.mainTerm>0xffffffff)throw new ConnectionError('INVALID_HOST','No valid Main identity or generation report');
+      if(data.mainPlayer!==data.hostPlayer)throw new ConnectionError('MAIN_REQUIRED','Connect to the main gun for updates, or select this gun as main through USB monitoring');
+      const plan=planUpdates(data.devices,input.keys,data.mainPlayer);
+      const password=input.password||configuredPassword();
+      if(!password||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Configure the private OTA password on this laptop');
+      const images=[];
+      for(const kind of new Set(plan.map(d=>d.kind))) {
+        const manifest=this.image(kind),bytes=this.read(manifest.path);
+        const sha256=createHash('sha256').update(bytes).digest('hex');
+        if(manifest.sha256&&manifest.sha256!==sha256)throw new ConnectionError('FIRMWARE_CHANGED','Firmware changed during preparation; rebuild before retrying');
+        if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
+        images.push({kind,bytes,md5:createHash('md5').update(bytes).digest('hex'),sha256});
+      }
+      if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
+      this.job={state:'caching',hostPlayer:data.mainPlayer,term:data.mainTerm,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),error:null};
+      void this.run(password,images);return this.status();
     }finally{this.starting=false;}
   }
-  checkOpen(){if(this.closed)throw new Error('Updater closed. Remaining devices were not updated.');}
+  checkOpen(){if(this.closed)throw new Error('Updater closed; remaining devices were not updated');}
   close(){this.closed=true;}
-  async run(password){
-    try{
-      for(let index=0;index<this.job.devices.length;index++){
-        this.checkOpen();
+  async post(path,fields,password){
+    this.checkOpen();
+    const r=await this.request({password},path,{method:'POST',body:new URLSearchParams(fields).toString()});
+    if(![200,202].includes(r.status)){
+      let detail;try{detail=JSON.parse(r.text).error?.message;}catch{}
+      throw new Error(detail||'Main rejected '+path+' (HTTP '+r.status+')');
+    }
+    return JSON.parse(r.text);
+  }
+  async run(password,images){
+    try {
+      const total=images.reduce((sum,image)=>sum+image.bytes.length,0);let committed=0;
+      for(const image of images) {
+        const prepared=await this.post('/api/image',{kind:image.kind,size:image.bytes.length,md5:image.md5},password);
+        if(prepared.initializing===true) {
+          let ready=false;
+          for(let attempt=0;attempt<150;attempt++) {
+            await this.wait(200);this.checkOpen();const report=await this.snapshot();
+            if(report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term)throw new Error('Main changed during cache initialization');
+            if(report.cache?.error)throw new Error(report.cache.error);
+            if(report.cache?.receiving===true && report.cache.total===image.bytes.length){ready=true;break;}
+          }
+          if(!ready)throw new Error('Flash cache initialization was not confirmed');
+        }
+        for(let offset=0;offset<image.bytes.length;offset+=96) {
+          const chunk=image.bytes.subarray(offset,offset+96);
+          const r=await this.post('/api/chunk',{offset,data:chunk.toString('hex')},password);
+          if(r.received!==offset+chunk.length)throw new Error('Unexpected cache offset; transfer halted');
+          committed+=chunk.length;this.job.cache={kind:image.kind,received:committed,total,progress:Math.round(committed/total*100)};
+        }
+        await this.post('/api/image',{action:'finish'},password);
+      }
+      for(let index=0;index<this.job.devices.length;index++) {
         this.job.index=index;const device=this.job.devices[index];
         this.job.state=device.state='preparing';
         const current=await this.snapshot();
-        this.checkOpen();
-        planUpdates(current.devices,[device.kind+':'+device.id],current.hostPlayer);
-        if(current.hostPlayer!==this.job.hostPlayer)throw new Error('The host gun changed.');
-        const response=await this.request({origin:'http://192.168.4.1'},'/api/maintenance',{method:'POST',body:new URLSearchParams({kind:device.kind,id:device.id}).toString()});
-        if(response.status!==202)throw new Error('Device did not accept update preparation.');
-        const result=JSON.parse(response.text);
-        if(result.shared!==true||result.kind!==device.kind||result.id!==device.id||!Number.isInteger(result.token))throw new Error('This device needs the shared-OTA firmware first.');
-        device.ip=result.ip;
-        let accepted=false;
-        for(let attempt=0;attempt<8;attempt++){
-          await this.wait(250);
-          const report=await this.snapshot();
-          if(report.update?.token!==result.token)continue;
-          if(report.update.state==='accepted'){accepted=true;break;}
-          if(['busy','disabled','timeout'].includes(report.update.state))throw new Error('Update request '+report.update.state);
+        if(current.mainPlayer!==this.job.hostPlayer||current.mainTerm!==this.job.term)throw new Error('Main changed; update queue halted');
+        planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer);
+        const r=await this.post('/api/dispatch',{kind:device.kind,id:device.id},password);
+        if(!Number.isInteger(r.token)||r.kind!==device.kind||r.id!==device.id)throw new Error('Invalid dispatch identity; no retry');
+        if(r.token<1||r.token>0xffffff)throw new Error('Invalid dispatch token; no retry');
+        device.token=r.token;this.job.state=device.state='uploading';this.job.upload={state:'uploading',progress:0};
+        // Never reopen/reset USB while the main is committing its own image.
+        const main=device.kind==='gun'&&device.id===this.job.hostPlayer;
+        if(main){device.state='restarting';await this.wait(45000);}
+        let recovered=false;
+        for(let attempt=0;attempt<180;attempt++) {
+          await this.wait(1000);this.checkOpen();
+          let report;try{report=await this.snapshot();}catch(error){if(main||['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))continue;throw error;}
+          if(report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term)throw new Error('Main changed during upload; outcome needs inspection');
+          const d=report.devices.find(d=>d.kind===device.kind&&d.id===device.id);
+          if(main){
+            if(report.lastFlashToken===device.token&&d?.online&&d.firmwareCode===400){recovered=true;break;}
+          }else{
+            if(report.relay?.token!==device.token)throw new Error('Main lost this update job; outcome unknown');
+            this.job.upload={state:'uploading',progress:report.relay.bytes?Math.min(100,Math.round(report.relay.sent/report.relay.bytes*100)):0};
+            if(report.relay.state===4)throw new Error(report.relay.error||'Receiver did not recover');
+            if(report.relay.state>=3)device.state='restarting';
+            if(report.relay.state===5&&d?.online&&d.firmwareCode===400){recovered=true;break;}
+          }
         }
-        if(!accepted)throw new Error('No application acknowledgement. The request was not repeated.');
-        this.job.state=device.state='uploading';
-        // Discovery can retry while the board joins the existing arena AP;
-        // start() does not transmit firmware until its authenticated identity matches.
-        let started=false;
-        for(let attempt=0;attempt<12;attempt++){
-          await this.wait(1000);
-          this.checkOpen();
-          try{await this.ota.start({...device,password,confirmed:true});started=true;break;}
-          catch(error){if(!['TIMEOUT','NETWORK_UNREACHABLE','CONNECTION_REFUSED'].includes(error.code))throw error;}
-        }
-        if(!started)throw new Error('Device never reached shared maintenance Wi-Fi.');
-        for(let attempt=0;attempt<360&&['checking','uploading'].includes(this.ota.status().state);attempt++)await this.wait(500);
-        if(this.ota.status().state!=='complete')throw new Error(this.ota.status().error??'Upload was not confirmed.');
-        this.job.state=device.state='restarting';
-        let returned=false;
-        for(let attempt=0;attempt<30;attempt++){
-          await this.wait(1000);
-          this.checkOpen();
-          try{const report=await this.snapshot();const match=report.devices.find(d=>d.kind===device.kind&&d.id===device.id);if(match?.online&&match.age<=1&&match.sharedUpdateReady){returned=true;break;}}catch{}
-        }
-        if(!returned)throw new Error('Firmware was uploaded, but the device did not report back. Remaining devices were not updated.');
+        if(!recovered)throw new Error('No verified firmware recovery; remaining devices were not updated');
         device.state='complete';
       }
       this.job.state='complete';
-    }catch(error){this.job.state='failed';this.job.error=error.message;this.job.devices[this.job.index].state='failed';this.job.devices[this.job.index].error=error.message;}
+    }catch(error){
+      if(this.job.state==='caching')try{await this.post('/api/image',{action:'abort'},password);}catch{}
+      this.job.state='failed';this.job.error=error.message;if(this.job.devices[this.job.index]){this.job.devices[this.job.index].state='failed';this.job.devices[this.job.index].error=error.message;}
+    }
   }
 }

@@ -52,6 +52,18 @@ class UsbTest(unittest.TestCase):
         with patch.object(usb.time, "monotonic", side_effect=[0, 0, 0, 1, 1, 5]):
             with self.assertRaises(usb.BridgeError): bridge.request(request)
         self.assertEqual(len(bridge.serial.writes), 1)
+    def test_long_cache_begin_timeout_does_not_repeat(self):
+        bridge = self.bridge(b'')
+        request = {**self.request(), "method": "POST", "path": "/api/image",
+                   "body": "kind=gun&size=4096&md5=" + "a" * 32}
+        with patch.object(usb.time, "monotonic", side_effect=[0, 0, 0, 31]):
+            with self.assertRaises(usb.BridgeError): bridge.request(request, timeout=30)
+        self.assertEqual(len(bridge.serial.writes), 1)
+    def test_only_explicit_discovery_retries(self):
+        bridge = self.bridge(b'')
+        with patch.object(usb.time, "monotonic", side_effect=[0, 0, 0, 1, 1, 5, 6, 6, 13]):
+            with self.assertRaises(usb.BridgeError): bridge.request({**self.request(), "connect": True}, timeout=12)
+        self.assertEqual(len(bridge.serial.writes), 3)
     def test_oversized_noise_is_dropped_until_newline(self):
         bridge = self.bridge(b'x' * (usb.MAX_REPLY + 1) + b'\nLG1 response 1 200 {}\n')
         self.assertEqual(bridge.request(self.request())["status"], 200)

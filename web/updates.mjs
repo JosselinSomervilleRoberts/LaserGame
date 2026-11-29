@@ -6,7 +6,7 @@ export function updateStatus(device,job){
   return {label:(labels[device.state]??device.state)+percent,icon:active?'spinner':device.state==='complete'?'success':device.state==='failed'?'error':'queued',error:device.error??''};
 }
 export function canUpdate(device){
-  return ['gun','target'].includes(device.kind)&&Number.isInteger(device.id)&&device.id>=1&&device.id<=(device.kind==='gun'?9:254)&&device.online&&device.protocol===4&&device.statusFresh!==false&&device.updateReady===true&&device.sharedUpdateReady===true;
+  return ['gun','target'].includes(device.kind)&&Number.isInteger(device.id)&&device.id>=1&&device.id<=(device.kind==='gun'?9:254)&&device.online&&device.protocol===5&&device.statusFresh!==false&&device.updateReady===true&&device.sharedUpdateReady===true;
 }
 export function planUpdates(devices,keys,host){
   if(devices.some(d=>d.kind==='gun'&&d.online&&d.playing))throw new Error('Stop the match before preparing updates');

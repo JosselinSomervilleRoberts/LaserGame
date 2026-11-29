@@ -1,4 +1,4 @@
-"""Private stdio-to-USB bridge. No credentials, flash writes or automatic games."""
+"""Bounded stdio-to-USB bridge; never automatically repeats a mutation."""
 import argparse
 import json
 import sys
@@ -25,12 +25,13 @@ def frame(request):
     request_id = request.get("id")
     password = request.get("password", "")
     method, path, body = request.get("method"), request.get("path"), request.get("body", "")
-    allowed = (method == "GET" and path == "/api/devices" and not body) or (
-        method == "POST" and path in ("/api/control", "/api/match", "/api/maintenance"))
+    allowed = (method == "GET" and path in ("/api/devices", "/api/devices/1", "/api/devices/2", "/api/devices/3") and not body) or (
+        method == "POST" and path in ("/api/control", "/api/match", "/api/maintenance",
+                                      "/api/session", "/api/config", "/api/image", "/api/chunk", "/api/dispatch"))
     if (type(request_id) is not int or not 0 < request_id <= 0xffffffff or not allowed
             or not isinstance(password, str) or not 1 <= len(password.encode()) <= 63
             or "\x00" in password or not isinstance(body, str) or len(body) > 256
-            or (request.get("connect") and method != "GET")
+            or (request.get("connect") and (method != "GET" or path != "/api/devices"))
             or any(ord(c) <= 32 or ord(c) >= 127 for c in body)):
         raise BridgeError("INVALID_REQUEST", "Invalid USB API request")
     return f"LG1 request {request_id} {password.encode().hex()} {method} {path} {body or '-'}\n".encode()
@@ -56,10 +57,12 @@ class Bridge:
         self.serial.write(outgoing)
         deadline = time.monotonic() + timeout
         retry_at = time.monotonic() + 0.5
+        retry_discovery = (request.get("connect") is True and request.get("method") == "GET"
+                           and request.get("path") == "/api/devices")
         while time.monotonic() < deadline:
             # Only read-only discovery is retried across a possible boot.
             # Never repeat a command after an ambiguous timeout.
-            if timeout > 4 and time.monotonic() >= retry_at:
+            if retry_discovery and time.monotonic() >= retry_at:
                 self.serial.write(outgoing)
                 retry_at = time.monotonic() + 0.5
             chunk = self.serial.read(max(1, min(self.serial.in_waiting, 4096)))
@@ -89,7 +92,7 @@ class Bridge:
                         self.discarding = True
             if not chunk and not self.serial.is_open:
                 raise BridgeError("USB_DISCONNECTED", "USB gun disconnected")
-        raise BridgeError("USB_API_TIMEOUT", "No USB API reply. Check the host gun and install firmware 3.3 or later; close other serial monitors.")
+        raise BridgeError("USB_API_TIMEOUT", "No USB API reply. Check gun power, current firmware and the data cable; close other serial monitors.")
 
 
 def main():
@@ -112,7 +115,9 @@ def main():
                 if len(raw) > 2048:
                     raise BridgeError("INVALID_REQUEST", "USB request too large")
                 request = json.loads(raw)
-                result = bridge.request(request, timeout=12 if request.get("connect") else 4)
+                image_begin = (request.get("method") == "POST" and request.get("path") == "/api/image"
+                               and "kind=" in request.get("body", ""))
+                result = bridge.request(request, timeout=30 if image_begin else 12 if request.get("connect") else 4)
             except BridgeError as error:
                 result = {"id": request.get("id"), "error": {"code": error.code, "message": str(error)}}
             except (serial.SerialException, OSError):

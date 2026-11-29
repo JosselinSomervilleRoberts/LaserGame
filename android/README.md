@@ -10,7 +10,7 @@ on Android's default network, so 4G/5G remains available to other apps.
 Install the locally built `app/build/outputs/apk/debug/app-debug.apk` on your
 phone. This is a signed development APK, not a Play Store release.
 
-1. Install gun firmware 3.5+ for password-free game access.
+1. Install gun/target firmware 4.0 (radio v5).
 2. Join the gun Wi-Fi in Android settings. Leave mobile data on.
 3. Open LaserGame → Real. It detects the host ID automatically; no app password,
    gun number, nearby-Wi-Fi or location permission is needed.
@@ -58,3 +58,7 @@ explicit API path/method allowlist; cleartext HTTP is restricted to
 
 Build, policy tests and lint are verified. Physical Wi-Fi/5G coexistence, network
 loss/reconnection and controls still need the [bench checks](../docs/bench-tests.md).
+
+Version 1.2 adds runtime Main status, team/color/rule controls and bounded fleet
+page assembly. Firmware uploads remain laptop operations. Battery UI is omitted:
+the current boards have no wired sensor.

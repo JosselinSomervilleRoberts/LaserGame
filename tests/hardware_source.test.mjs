@@ -1,0 +1,15 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+test('gun ADC reads remain behind the Wi-Fi-safe blue-button sampler',()=>{
+  const source=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
+  assert.equal((source.match(/analogRead\(/g)??[]).length,1);
+  assert.match(source,/elapsed\(now,sampledAt,20\)/);
+  assert.match(source,/state = blueButtonPressed\(\)/);
+});
+test('flash cache initialization runs in the serviced loop, not a TCP callback',()=>{
+  const cache=readFileSync(new URL('../lib/LaserGame/image_cache.h',import.meta.url),'utf8');
+  const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
+  assert.match(cache,/void service\(\)/);assert.doesNotMatch(cache,/\byield\(\)/);
+  assert.match(gun,/fieldConsole\.cache\.service\(\)/);
+});

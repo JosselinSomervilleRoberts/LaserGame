@@ -1,4 +1,4 @@
-import {colors,esc,gunLabel,ready,scoreKnown,number,uptime,rankPlayers,deviceState,confirmed,messages,activeMatch,currentScore,playerRoster,playerSignals} from './model.mjs';
+import {colors,teamColor,esc,gunLabel,ready,canReturnToBase,scoreKnown,number,uptime,rankPlayers,deviceState,confirmed,messages,activeMatch,currentScore,playerRoster,playerSignals} from './model.mjs';
 import {createDemoSource} from './demo.mjs';
 import {apiFetch as fetch,isAndroid} from './transport.mjs';
 import {canUpdate,planUpdates,updateStatus} from './updates.mjs';
@@ -12,15 +12,18 @@ async function responseError(response,fallback) {
 let devices = [], meta = {}, feedHealthy = false, busy = false, selected = null, pending = null;
 const isPreview=isAndroid||['localhost','127.0.0.1','::1'].includes(location.hostname);
 let connectionType='wifi';
-const requestTimeout=()=>isAndroid||connectionType==='usb'?8000:3500;
+let connectionOrigin='http://192.168.4.1';
+const requestTimeout=()=>isAndroid||connectionType==='usb'?15000:6000;
 let configuredHostId=null;
-let dataMode=isAndroid?'real':isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,otaJob={state:'idle'},otaTimer=null;
+const requestedSource=new URLSearchParams(location.search??'').get('source');
+let dataMode=['real','demo'].includes(requestedSource)?requestedSource:isAndroid?'real':isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,otaJob={state:'idle'},otaTimer=null;
 let updateSelection=new Set();
+let settingsPlayer=null;
 async function loadSourceHint() {
-  try{const response=await fetch('/api/source',{cache:'no-store'});if(!response.ok)return;const source=await response.json();if(source.ssid){configuredHostId=source.hostPlayer;byId('joinSsid').textContent=source.ssid;byId('apName').textContent=source.ssid;}if(source.transport)connectionType=source.transport;showTransport();}catch{}
+  try{const response=await fetch('/api/source',{cache:'no-store'});if(!response.ok)return;const source=await response.json();if(source.ssid){configuredHostId=source.hostPlayer;byId('joinSsid').textContent=source.ssid;byId('apName').textContent=source.ssid;}if(source.origin){connectionOrigin=source.origin;byId('realAddress').value=source.origin;}if(source.transport)connectionType=source.transport;showTransport();}catch{}
 }
 async function refreshPorts(){
-  try{const response=await fetch('/api/ports');if(!response.ok)throw await responseError(response,'Cannot list USB ports');const data=await response.json();byId('usbPort').innerHTML=data.ports.map(p=>'<option value="'+esc(p.port)+'">'+esc(p.port)+' · '+esc(p.description)+'</option>').join('');byId('usbHint').textContent=data.ports.length?'Firmware 3.3+ · close other serial monitors':'No USB device found · check the data cable';}
+  try{const response=await fetch('/api/ports');if(!response.ok)throw await responseError(response,'Cannot list USB ports');const data=await response.json();byId('usbPort').innerHTML=data.ports.map(p=>'<option value="'+esc(p.port)+'">'+esc(p.port)+' · '+esc(p.description)+'</option>').join('');byId('usbHint').textContent=data.ports.length?'Firmware 4.0 · close other serial monitors':'No USB device found · check the data cable';}
   catch(error){byId('usbHint').textContent=error.message;}
 }
 function showTransport(){
@@ -67,9 +70,10 @@ function render() {
     byId(mode+'Source').setAttribute('aria-pressed',String(dataMode===mode));
     byId(mode+'Source').disabled=busy||!!pending||!!pendingUpdate;
   }
-  byId('connectButton').disabled=busy;
+  byId('connectButton').disabled=busy||!!pendingUpdate;
   byId('connectButton').textContent=busy?'Connecting…':'Connect';
   byId('fleetUpdates').disabled=busy||!!pending||!!pendingUpdate||!feedHealthy;
+  byId('rulesButton').disabled=busy||!!pending||!!pendingUpdate||!feedHealthy||devices.some(d=>d.kind==='gun'&&d.online&&d.playing);
   byId('connectForm').hidden=feedHealthy&&dataMode==='real';
   byId('disconnectButton').hidden=!feedHealthy||dataMode!=='real';
   byId('disconnectButton').disabled=busy||!!pendingUpdate;
@@ -91,13 +95,18 @@ function render() {
   byId('matchLabel').textContent = current ? (playing.length?'Match ':'Last match ') + current.toString(16).toUpperCase().padStart(4,'0') : playing.length?'Match unknown':'No active match';
   put('players', guns.length ? guns.map((d,index) => {
     const state = deviceState(d), known = scoreKnown(d), live = currentScore(d,current);
-    return '<tr class="' + (selected === d.id ? 'selected' : '') + '"><td class="rank mono">' + (live ? index+1 : '—') + '</td><td><button class="player-select" data-select="' + esc(d.id) + '" aria-label="Select ' + gunLabel(d.id) + '"><span class="team-mark" style="background:' + colors[(d.hue >>> 5)&7] + '"></span><span><span class="player-name">' + gunLabel(d.id) + '</span><span class="links">' + link(d.online&&d.front,'F') + link(d.online&&d.back,'B') + '</span></span></button></td><td class="numeric score' + (!live ? ' stale' : '') + '" title="' + (live ? 'Live score' : known ? 'Last reported score' : 'No score report') + '">' + (known ? number(d.score) : '—') + '</td><td class="numeric muted">' + (known ? number(d.kills) + ' / ' + number(d.deaths) : '— / —') + '</td><td><span class="state' + (!d.online ? ' offline' : !ready(d) ? ' warning' : '') + '">' + dot(d.online) + esc(state) + '</span></td></tr>';
+    return '<tr class="' + (selected === d.id ? 'selected' : '') + '"><td class="rank mono">' + (live ? index+1 : '—') + '</td><td><button class="player-select" data-select="' + esc(d.id) + '" aria-label="Select ' + gunLabel(d.id) + '"><span class="team-mark" style="background:' + teamColor(d.hue) + '"></span><span><span class="player-name">' + gunLabel(d.id) + '</span><span class="links">' + link(d.online&&d.front,'F') + link(d.online&&d.back,'B') + '</span></span></button></td><td class="numeric score' + (!live ? ' stale' : '') + '" title="' + (live ? 'Live score' : known ? 'Last reported score' : 'No score report') + '">' + (known ? number(d.score) : '—') + '</td><td class="numeric muted">' + (known ? number(d.kills) + ' / ' + number(d.deaths) : '— / —') + '</td><td><span class="state' + (!d.online ? ' offline' : !ready(d) ? ' warning' : '') + '">' + dot(d.online) + esc(state) + '</span></td></tr>';
   }).join('') : '<tr><td colspan="5" class="empty">No gun reports · power on the equipment</td></tr>');
   const d = roster.find(d => d.id === selected);
   byId('playerTitle').textContent = d ? gunLabel(d.id) : 'Player';
   byId('playerProtocol').textContent = d?.seen ? 'Protocol ' + d.protocol : 'Not seen';
-  const disabled = busy || !!pending || !!pendingUpdate || !feedHealthy || !d?.online || d?.protocol !== 4 || d?.statusFresh === false;
-  put('playerDetail', d ? '<div class="identity mono">' + (d.mac?esc(d.mac):'No device report') + '</div><div class="detail-grid"><div><span class="label">Score' + (current&&d.match!==current ? ' · previous match' : d.seen&&!d.scoreFresh ? ' · last report' : '') + '</span><strong>' + (scoreKnown(d) ? number(d.score) : '—') + '</strong></div><div><span class="label">Kills / deaths</span><strong>' + (scoreKnown(d) ? number(d.kills)+' / '+number(d.deaths) : '— / —') + '</strong></div><div><span class="label">Ammo</span><strong>' + (d.online ? number(d.ammo) : '—') + '</strong></div><div><span class="label">Respawns</span><strong>' + (d.online ? number(d.respawns) : '—') + '</strong></div></div><div class="detail-links"><span>' + dot(d.online&&d.front) + 'Front</span><span>' + dot(d.online&&d.back) + 'Back</span></div><div class="detail-actions"><button class="button primary" data-player="' + d.id + '" data-action="' + (d.playing ? 'stop' : 'start') + '"' + (disabled || (!d.playing&&!ready(d)) ? ' disabled' : '') + '>' + (d.playing ? 'Stop game' : playing.length ? 'Join match' : 'Start game') + '</button><button class="button" data-player="' + d.id + '" data-action="' + (d.lights ? 'lights-off' : 'lights-on') + '"' + (disabled ? ' disabled' : '') + '>' + (d.lights ? 'Lights off' : 'Lights on') + '</button></div><div class="detail-meta"><span>' + esc(deviceState(d)) + ' · last seen ' + esc(d.age) + 's ago</span><span>Uptime ' + uptime(d.uptime) + '</span></div>' : '<p class="empty">Select a player</p>');
+  const disabled = busy || !!pending || !!pendingUpdate || !feedHealthy || !d?.online || d?.protocol !== 5 || d?.statusFresh === false;
+  const out=!!d?.playing&&(d.alive===false||d.alive===0)&&d.respawns===0;
+  const returnAllowed=!disabled&&canReturnToBase(d);
+  const baseReturnButton=out?'<button class="button" data-player="'+d.id+'" data-action="base-return"'+(returnAllowed?'':' disabled')+' title="'+
+    (returnAllowed?(d.rules.returns-d.usedBaseReturns)+' base returns remaining':'No base return available; check links, clock and return allowance')+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-8 9 8M5 10v11h14V10M9 21v-7h6v7"/></svg>Return to base</button>':'';
+  byId('playerSettings').disabled=disabled||devices.some(d=>d.kind==='gun'&&d.online&&d.playing);
+  put('playerDetail', d ? '<div class="identity mono">' + (d.mac?esc(d.mac):'No device report') + '</div><div class="detail-grid"><div><span class="label">Score' + (current&&d.match!==current ? ' · previous match' : d.seen&&!d.scoreFresh ? ' · last report' : '') + '</span><strong>' + (scoreKnown(d) ? number(d.score) : '—') + '</strong></div><div><span class="label">Kills / deaths</span><strong>' + (scoreKnown(d) ? number(d.kills)+' / '+number(d.deaths) : '— / —') + '</strong></div><div><span class="label">Ammo</span><strong>' + (d.online ? number(d.ammo) : '—') + '</strong></div><div><span class="label">Respawns</span><strong>' + (d.online ? number(d.respawns) : '—') + '</strong></div></div><div class="detail-links"><span>' + dot(d.online&&d.front) + 'Front</span><span>' + dot(d.online&&d.back) + 'Back</span></div><div class="detail-actions"><button class="button primary" data-player="' + d.id + '" data-action="' + (d.playing ? 'stop' : 'start') + '"' + (disabled || (!d.playing&&!ready(d)) ? ' disabled' : '') + '>' + (d.playing ? 'Stop game' : playing.length ? 'Join match' : 'Start game') + '</button><button class="button" data-player="' + d.id + '" data-action="' + (d.lights ? 'lights-off' : 'lights-on') + '"' + (disabled || devices.some(gun=>gun.kind==='gun'&&gun.online&&gun.playing) ? ' disabled' : '') + '>' + (d.lights ? 'Lights off' : 'Lights on') + '</button>'+baseReturnButton+'</div><div class="detail-meta"><span>' + esc(deviceState(d)) + ' · last seen ' + esc(d.age) + 's ago</span><span>Uptime ' + uptime(d.uptime) + '</span></div>' : '<p class="empty">Select a player</p>');
   put('targets', targets.length ? targets.map(d => '<tr><td class="mono">' + esc(d.mac) + '</td><td>' + esc(d.position) + '</td><td><span class="state' + (!d.online ? ' offline' : '') + '">' + dot(d.online) + (d.online ? 'Online' : 'Offline') + '</span></td><td>' + (!d.online ? 'Unknown' : d.linked ? gunLabel(d.gun) : d.paired ? gunLabel(d.gun)+' · reconnecting' : 'Unpaired') + '</td><td class="numeric muted">' + esc(d.age) + 's</td></tr>').join('') : '<tr><td colspan="5" class="empty">No target reports</td></tr>');
   put('hostMetrics', [['RX packets',number(meta.rx),'Validated frames'],['TX delivered',number(meta.delivered),number(meta.deliveryErrors)+' radio failures'],['Host heap',Number.isFinite(meta.heap)?number(Math.round(meta.heap/1024))+' KB':'—','Free memory'],['Loop gap',number(meta.serviceGap)+' ms',number(meta.malformed)+' invalid · '+number(meta.overflow)+' overflow']].map(([label,value,note]) => '<div class="metric"><span class="label">'+label+'</span><strong>'+value+'</strong><small>'+note+'</small></div>').join(''));
   const updatingBlocked=busy||!!pending||!!pendingUpdate||!feedHealthy||devices.some(d=>d.kind==='gun'&&d.online&&d.playing);
@@ -110,8 +119,51 @@ async function send(player,action) {
   if (!response.ok) throw await responseError(response,'Control failed');
   return response.json();
 }
+function openSettings(player){
+  if(busy||pending||pendingUpdate||!feedHealthy||devices.some(d=>d.kind==='gun'&&d.online&&d.playing))return;
+  settingsPlayer=player;const gun=devices.find(d=>d.kind==='gun'&&d.id===(player??selected));
+  byId('settingsTitle').textContent=player?gunLabel(player)+' · Team & rules':'Game rules';
+  byId('settingsScope').textContent=player?'This player':'All online guns';byId('teamSettings').hidden=!player;
+  byId('teamChoice').value=gun?.team??0;byId('colorChoice').value=gun?.hue??0;
+  byId('colorPreview').style.background=teamColor(gun?.hue??0);
+  byId('friendlyFire').checked=gun?.friendlyFire!==false;
+  for(const [field,key,fallback] of [['ruleRespawns','respawns',3],['ruleReturns','returns',255],['ruleRespawn','respawn',8],['ruleMinutes','minutes',20]])byId(field).value=gun?.rules?.[key]??fallback;
+  byId('settingsStatus').textContent='';byId('settingsDialog').showModal();
+}
+async function saveSettings(event){
+  event.preventDefault();if(busy||pending||pendingUpdate||!feedHealthy||devices.some(d=>d.kind==='gun'&&d.online&&d.playing))return;
+  const changes=[['respawns','ruleRespawns'],['returns','ruleReturns'],['respawn','ruleRespawn'],['minutes','ruleMinutes']].map(([rule,input])=>({rule,value:Number(byId(input).value)}));
+  if(changes.some(c=>!Number.isInteger(c.value)||c.value<0||c.value>255))return;
+  if(settingsPlayer){
+    const color=Number(byId('colorChoice').value),team=Number(byId('teamChoice').value);
+    if(!Number.isInteger(color)||color<0||color>255||!Number.isInteger(team)||team<0||team>7){byId('settingsStatus').textContent='Invalid team or color';return;}
+    changes.unshift({rule:'team',value:color|(team<<8)|(Number(byId('friendlyFire').checked)<<16)});
+  }
+  const ids=devices.filter(d=>d.kind==='gun'&&d.online&&d.protocol===5&&(!settingsPlayer||d.id===settingsPlayer)).map(d=>d.id);
+  busy=true;byId('saveSettings').disabled=true;render();
+  try {
+    for(const id of ids)for(const change of changes){
+      byId('settingsStatus').textContent=gunLabel(id)+' · '+change.rule;
+      if(dataMode==='demo'){demo.configure(id,change.rule,change.value);continue;}
+      const response=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({player:id,...change}),signal:AbortSignal.timeout(requestTimeout())});
+      if(!response.ok)throw await responseError(response,'Configuration failed');
+      let confirmed=false;
+      for(let attempt=0;attempt<15;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,300));
+        const report=await fetch('/api/devices',{signal:AbortSignal.timeout(requestTimeout())});if(!report.ok)throw await responseError(report,'Confirmation failed');
+        const data=await report.json(),d=data.devices.find(d=>d.kind==='gun'&&d.id===id);
+        if(d?.online&&d.statusFresh!==false&&(change.rule==='team'?(d.team===((change.value>>8)&7)&&d.hue===(change.value&255)&&d.friendlyFire===Boolean(change.value&(1<<16))):d.rules?.[change.rule]===change.value)){confirmed=true;break;}
+      }
+      if(!confirmed)throw new Error(gunLabel(id)+' did not confirm '+change.rule+'; remaining changes were not sent');
+      // Let the bounded retry queue drain before the next independent rule.
+      await new Promise(resolve=>setTimeout(resolve,750));
+    }
+    byId('settingsStatus').textContent='Confirmed';
+  }catch(error){byId('settingsStatus').textContent=error.message;}
+  finally{busy=false;byId('saveSettings').disabled=false;render();}
+}
 async function control(action,player=null,stopConfirmed=false) {
-  if (busy || pending || !feedHealthy) return;
+  if (busy || pending || pendingUpdate || !feedHealthy) return;
   if(player===null&&action==='stop'&&!stopConfirmed){byId('stopConfirm').hidden=false;byId('confirmStop').focus();return;}
   byId('stopConfirm').hidden=true;
   busy=true; render();
@@ -124,7 +176,7 @@ async function control(action,player=null,stopConfirmed=false) {
       if(!response.ok) throw await responseError(response,'Match control failed');
       result=await response.json();
     }
-    pending={action,players:result.players??[Number(player)],match:result.match,until:Date.now()+6000};
+    pending={action,players:result.players??[Number(player)],match:result.match,previousReturns:result.previousReturns,until:Date.now()+6000};
     byId('notice').textContent='Queued · waiting for device reports';
   } catch(error) {byId('notice').textContent='Control failed · '+error.message;}
   finally{busy=false;render();}
@@ -148,8 +200,9 @@ async function poll() {
     devices=data.devices;meta=data;feedHealthy=true;
     byId('feed').textContent=mode==='demo'?'Demo':'Real · connected';
     byId('feedDot').className='status-dot '+(mode==='demo'?'demo':'on');
-    byId('hostMode').textContent=mode==='demo'?'Simulation · no device commands':connectionType==='usb'?'USB debug · ESP-NOW channel 1':isAndroid?'Wi-Fi for game · cellular unchanged':'Wi-Fi · ESP-NOW channel 1';
+    byId('hostMode').textContent=mode==='demo'?'Simulation · no device commands':'Main '+(data.mainPlayer??data.hostPlayer)+' · channel '+(data.channel??1)+(data.home?.connected?' · Home online':'');
     byId('hostLabel').textContent=gunLabel(data.hostPlayer??1);
+    byId('hostAddress').textContent=mode==='demo'?'Demo':connectionType==='usb'?'USB debug':connectionOrigin.replace(/^http:\/\//,'');
     byId('apName').textContent='LaserGame-'+(mode==='real'?(data.hostPlayer??1):(configuredHostId??data.hostPlayer??1));
     if(mode==='real')byId('joinSsid').textContent='LaserGame-'+(data.hostPlayer??1);
     byId('updated').textContent=new Date().toLocaleTimeString('en-GB');
@@ -186,6 +239,8 @@ function renderUpdateSelection(){
   byId('prepareUpdates').disabled=!count||!byId('updatesConsent').checked||(isAndroid&&dataMode==='real');
 }
 function renderOtaJob(){
+  byId('cacheProgress').textContent=otaJob.cache?'Images → main · '+(otaJob.cache.progress??0)+'%':'';
+  byId('cacheBar').hidden=!otaJob.cache;byId('cacheBar').value=otaJob.cache?.progress??0;
   byId('updateJobs').hidden=otaJob.state==='idle';byId('updateBatchState').textContent=dataMode==='demo'?'Demo · no hardware changes':otaJob.state;
   const paths={success:'<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',error:'<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3h.01"/>',queued:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',spinner:'<circle cx="12" cy="12" r="8" opacity=".2"/><path d="M12 4a8 8 0 0 1 8 8"/>'};
   put('uploadList',(otaJob.devices??[]).map((d,index)=>{const status=updateStatus(d,otaJob),name=d.kind==='gun'?gunLabel(d.id):'Target '+d.id;
@@ -207,7 +262,7 @@ async function startFleetUpdate(){
   try {
     if(dataMode==='demo'){otaJob={state:'complete',devices:plan.map(d=>({...d,state:'simulated'}))};renderOtaJob();}
     else {
-      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value}),signal:AbortSignal.timeout(8000)});
+      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value}),signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw await responseError(response,'Update failed');otaJob=await response.json();pendingUpdate={fleet:true};clearTimeout(otaTimer);pollOtaJob();
     }
     byId('updatesDialog').close();
@@ -215,13 +270,26 @@ async function startFleetUpdate(){
   finally{byId('otaPassword').value='';busy=false;render();}
 }
 document.querySelectorAll('[data-source]').forEach(button=>button.addEventListener('click',()=>chooseSource(button.dataset.source)));
+byId('rulesButton').addEventListener('click',()=>openSettings(null));
+byId('playerSettings').addEventListener('click',()=>openSettings(selected));
+byId('closeSettings').addEventListener('click',()=>{if(!busy)byId('settingsDialog').close();});
+byId('colorChoice').addEventListener('input',()=>{byId('colorPreview').style.background=teamColor(byId('colorChoice').value);});
+byId('settingsForm').addEventListener('submit',saveSettings);
+byId('findGuns').addEventListener('click',async()=>{
+  byId('findGuns').disabled=true;byId('discoveredGuns').textContent='Searching local network…';
+  try{const r=await fetch('/api/discover',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw await responseError(r,'Discovery failed');const data=await r.json();
+    put('discoveredGuns',data.guns.length?data.guns.map(g=>'<button type="button" class="button" data-discovered="'+esc(g.origin)+'">'+gunLabel(g.player)+(g.player===g.main?' · Main':'')+'</button>').join(''):'No gun found · check power and home Wi-Fi');
+  }catch(error){byId('discoveredGuns').textContent=error.message;}finally{byId('findGuns').disabled=false;}
+});
+byId('discoveredGuns').addEventListener('click',event=>{const b=event.target.closest('[data-discovered]');if(b)byId('realAddress').value=b.dataset.discovered;});
 byId('connectForm').addEventListener('submit',async event=>{
   event.preventDefault();if(busy)return;
   if(connectionType==='usb'&&!byId('usbResetConsent').checked){byId('connectError').textContent='Confirm the possible USB restart before connecting';byId('connectError').hidden=false;return;}
   generation++;inflight?.abort();clearTimeout(pollTimer);devices=[];meta={};feedHealthy=false;dataMode='real';busy=true;byId('connectError').hidden=true;byId('connectionStatus').textContent='Connecting over '+(connectionType==='usb'?'USB':'Wi-Fi')+'…';render();
   try {
-    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({transport:connectionType,url:byId('realAddress').value,password:connectionType==='usb'?byId('realPassword').value:'',port:byId('usbPort').value,confirmReset:byId('usbResetConsent').checked}),signal:AbortSignal.timeout(connectionType==='usb'?18000:8000)});
+    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({transport:connectionType,url:byId('realAddress').value,password:connectionType==='usb'?byId('realPassword').value:'',port:byId('usbPort').value,confirmReset:byId('usbResetConsent').checked}),signal:AbortSignal.timeout(connectionType==='usb'?45000:15000)});
     if(!response.ok)throw await responseError(response,'Connection failed');
+    if(connectionType==='wifi'&&!isAndroid)connectionOrigin=byId('realAddress').value;
     busy=false;chooseSource('real');
   }catch(error){busy=false;chooseSource('real');byId('connectError').textContent=(error.code?'['+error.code+'] ':'')+error.message;byId('connectError').hidden=false;}
   finally{byId('realPassword').value='';busy=false;render();}
@@ -266,5 +334,6 @@ selectView(location.hash.slice(1)||'scores');
 showTransport();
 if(isAndroid){byId('wifiFields').hidden=true;byId('realAddress').required=false;byId('realConnect').hidden=false;byId('openGunApi').hidden=true;}
 if(isPreview)loadSourceHint();
+if(isPreview&&!isAndroid&&dataMode==='real')pollOtaJob();
 document.documentElement?.setAttribute('data-ui-ready','true');
 poll();

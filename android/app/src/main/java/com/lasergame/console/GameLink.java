@@ -23,5 +23,6 @@ final class GameLink<T> {
     synchronized void fail(Ticket<T> ticket) { if (current(ticket)) clear(); }
     synchronized void clear() { network = null; host = 0; generation++; }
     synchronized int host() { return host; }
+    synchronized Ticket<T> ticket() { return connected() ? new Ticket<>(network,generation) : null; }
     synchronized boolean connected() { return network != null && ApiPolicy.hostId(host); }
 }
