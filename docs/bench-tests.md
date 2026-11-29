@@ -1,72 +1,111 @@
 # Hardware acceptance checklist
 
-Host tests cover the shared packet/state machines and dashboard rendering.
-Firmware builds validate the actual ESP8266 API and library versions. Neither
-proves wiring, battery stability, RF range, WS2812 interrupt timing or real OTA.
-Gun 5 runs 3.5 with verified flash hash, unchanged EEPROM and live USB snapshots.
-Its phone API worked with a static IP; DHCP remains unresolved. Front Target 17
-also passed USB upload, unchanged EEPROM and 3.5 boot checks; it remains paired
-to Gun 9 with sibling 18. Full radio/game/OTA acceptance has not been run.
-The shared uploader needs real temporary-address, three-client AP load,
-transfer/reboot and host-last recovery checks. Android reconnect/5G also needs
-physical acceptance of the new app.
+Host tests and builds do not prove RF range, IR/WS2812 timing, power stability,
+DHCP leases or real fleet OTA. See [deployment record](rollout.md) for checks
+actually completed. Do not mark a box merely because its host test passed.
 
-Before a game, test one gun and a reciprocal front/back pair, then all players:
+## One kit
 
-- [ ] Boot each board independently; verify unique identity and configured pair.
-- [ ] Pair by aiming at the front target and pressing the trigger. Both links
-      must become online. An unrelated target must not join the rear slot.
-- [ ] Keep the rear target off for 15 s, then turn it on. It must join without
-      re-pairing the front or restarting the gun.
-- [ ] Switch off each target separately, then both; turn them back on. Saved
-      pairs must recover. Gun must not fire game shots while partly connected.
-- [ ] Restart the gun with both targets on; restart a target while in game.
-      Team, alive/dead, lights and game state must resynchronize.
-- [ ] Leave every button menu open for 30 s. Links must remain healthy.
-- [ ] Fire at front/rear together. One shot must not cost two lives. Test
-      player 9, rapid fire, respawn and a hit while dead.
-- [ ] Repeat with LEDs on/off and at intended distance/angle, bright ambient
-      light, Wi-Fi traffic and low battery. Check power/IR before tuning timeouts.
-- [ ] Ordinary TV-remote commands, NEC repeats and pairing shots cause no damage.
-- [ ] Stop a game; targets stop game animation. Start again with full health.
-      Verify respawn seconds and game minutes after power cycling.
-- [ ] Explicitly unpair; all targets eventually forget the gun, even if one
-      was off during unpair. Pair again several times without peer exhaustion.
-- [ ] On the host gun's console, distinguish offline devices from online-but-
-      unlinked targets. Unplug the host: browser controls disable and score data
-      goes stale; other kits keep running their local game state.
-- [ ] Start a shared match, make enemy/friendly kills and check +100 / −50 kill
-      credit and −50 / 0 death penalties. Repeated reports must not add kills.
-- [ ] Stop/start a new match: scores reset together. Reboot a gun mid-match:
-      scores survive. Check that old match reports cannot change the new score.
-- [ ] Keep the host UI open while shooting and receiving hit reports. Download
-      its diagnostics snapshot and compare maximum loop gap with heartbeat time.
-      Repeat with two browser clients and check heap and packet loss.
-- [ ] Test HTTP controls with correct/wrong credentials, unknown player, offline
-      gun, unknown action and missing control header. Invalid requests do nothing.
-- [ ] USB debug: stop games, acknowledge the possible serial-open reset, connect
-      the host and verify the same identity/snapshot as Wi-Fi. Disconnect/replug,
-      wrong password and old firmware must produce specific errors, not demo data.
-      Commands must not be repeated after an ambiguous timeout. Repeat under
-      IR/ESP-NOW load and check UART integrity, free heap and loop gaps.
-- [ ] Android: leave mobile data on, connect to the gun with the app and observe
-      live reports. Open a normal internet page in another app over cellular,
-      return and verify current reports. Repeat with the static-IP workaround,
-      denied permission, cancelled Wi-Fi prompt, wrong ID/password, gun power
-      loss and reconnect. Export diagnostics and inspect unknown/stale states.
-- [ ] Android 1.1 / firmware 3.5: no app password or host ID input. Power the gun
-      off/on, rejoin the same Wi-Fi and verify automatic recovery without closing
-      the app. Late replies from the old network must not revive stale state.
-- [ ] Shared OTA: select one target, then two kits, then all equipment. Stay on
-      the host Wi-Fi throughout; verify only one board associates for an update
-      at a time, exact role/identity, successful upload, fresh recovery report
-      and host-last order. Wrong password/identity and interrupted uploads must
-      halt the remaining queue. Blue+black must not enter maintenance on boot.
-- [ ] Wireless laptop: game subnet uses the gun Wi-Fi interface while the
-      internet default route uses Ethernet/a second Wi-Fi adapter. Verify live
-      reports and internet together. Do not change the gun's radio channel.
-- [ ] First install via USB; enter maintenance and upload matching-role firmware
-      over Wi-Fi. Test wrong password, interrupted upload and USB recovery.
+Use one updated gun and its updated, reciprocal front/back kit. Keep games stopped.
 
-Record board labels, firmware revision, range, LED state and failures. Do not
-describe the firmware as field-tested until this checklist has actually run.
+- [ ] Verify physical labels, firmware 4.0, unique IDs, sibling IDs and position.
+- [ ] Shoot the front, then repeat a fresh pairing through the rear. Both direct
+      gun links become online; an unrelated target cannot occupy the rear slot.
+- [ ] On a first/replacement pairing, leave the rear off for more than ten seconds.
+      The attempt must fail without replacing the gun's previous complete cache.
+      Turn the rear on and shoot again; the complete kit must pair.
+- [ ] Interrupt prepare, commit-ready and finalization separately. Reboot the
+      gun, each target, then both targets. The saved token resumes; the gun must
+      never enable play after only one finalized echo. Before commit its old
+      complete kit remains saved; after commit it recovers the same new kit.
+- [ ] After an interrupted handoff, deliberately pair the idle kit to another
+      gun. Both siblings must converge on the same owner and rollback association,
+      including when only one target finalized the preceding transaction.
+- [ ] With a confirmed saved kit, switch off the front, rear, then both. Restore
+      power in either order. Links recover without shooting or erasing the cache.
+- [ ] Restart the gun with the kit on, then each target with the gun on.
+- [ ] Keep the owner off for five seconds while idle. The kit keeps its owner
+      but accepts deliberate pairing. Without a new claim, the old owner returns
+      automatically. During a round, the same dropout must not make it stealable.
+- [ ] Hold blue+black for less than two seconds, then release: cancel without
+      forgetting. Hold fully: one Disconnect action, clean progress bar, local
+      game stopped, saved kit cleared. New pairing requires another shot.
+- [ ] Hold red+blue fully: Main gets controls with Start the game first.
+      A non-main gun asks for Become Main; wrong code does not promote it.
+- [ ] Check the [LCD legend](hardware.md#gun-screen). Menus and holds restore
+      the status display afterward; reload/respawn and round timers keep working.
+
+## Two kits, then the fleet
+
+Damage tests require two complete kits: self-hits are ignored.
+
+- [ ] Start/stop using Main's buttons, then the monitor. Both targets must be
+      linked before a gun starts; a partial link must not allow game shots.
+- [ ] Hit front/rear together: one death, not two. Check dead-player immunity,
+      reload, respawn delay, player 9 and repeated reports.
+- [ ] Exhaust respawns, then authorize Return to base through Main/the monitor.
+      Exactly one allowed return is consumed; health/ammo/respawns recover while
+      the same score and countdown continue. Repeat the command, reboot, exceed
+      the limit and try with a partial kit/unknown clock: no extra resurrection.
+      Wrong Main generation or another match must also be rejected. Confirm
+      the same-match alive report and used-return increase, not just a 202 reply.
+- [ ] Test enemy/friendly kills and +100/−50 kill, −50/0 death credit. Use the
+      same team with different colors, and different teams with the same color.
+      Team 0 is free-for-all. Test friendly fire on/off.
+- [ ] New round resets scores; joining/recovering the same round preserves them.
+      Reboot a participant: health/respawns remain saved, countdown recovers
+      from a live same-match participant and never restarts at full duration.
+- [ ] Turn Main off mid-round: other guns finish using local rules/clocks and
+      exchange cumulative score credit. Returning Main resynchronizes.
+      Explicitly select another Main; the old one steps down when it returns.
+- [ ] Restart all participants: no surviving clock must display Sync?/unknown,
+      not an invented full-duration countdown. Check the explicit stop/recovery path.
+- [ ] Leave button menus open for 30 seconds while receiving hits and radio traffic.
+      Verify link health, timers, bounded loop gap and no stale online indication.
+- [ ] Try TV remotes, NEC repeats and pairing shots: no damage. Repeat real shots
+      with LEDs on/off, bright light and intended distance/angle.
+- [ ] Re-pair repeatedly, then test all players and two monitor clients. Export
+      RX/drops, heap and loop-gap diagnostics; check queue/peer limits under load.
+
+## Monitor and networking
+
+- [ ] Real/Demo are explicit. Demo actions never reach equipment; Real never
+      replaces missing data with fixtures. Offline, no-link and not-seen differ.
+- [ ] Join any gun AP and view the fleet. Forwarded controls use current Main.
+      Missing Main disables confirmation without stopping existing rounds.
+- [ ] Verify an actual DHCP lease on phone/laptop, not only the server-running
+      flag. Repeat the documented static-IP workaround if DHCP still fails.
+- [ ] USB monitoring selects that gun as Main; charging/flashing alone does not.
+      Replug, wrong password, outdated firmware and serial contention give errors.
+      A timed-out control is never repeated automatically.
+- [ ] Home LAN: Main joins configured 2.4 GHz Wi-Fi, discovery finds its private
+      API address, dashboard and internet work together. Home loss preserves play.
+      Router channel changes must not pull an active arena onto another channel.
+- [ ] Android 1.2: leave mobile data on; view reports, open an internet page in
+      another app, return and verify fresh data. Power gun off/on, rejoin Wi-Fi:
+      reconnect without killing the app; late replies cannot revive stale state.
+- [ ] HTTP game controls need no second password but reject missing control
+      header, malformed players/actions, stale devices and active-round rule edits.
+      USB/image operations reject incorrect private credentials.
+- [ ] Use enough equipment to require multiple snapshot pages. All players remain
+      visible; source/Main changes during collection cannot mix incompatible reports.
+
+## Firmware relay
+
+Perform only with explicit update authorization, stopped games and stable power.
+
+- [ ] Connect laptop to Main over USB, its AP, then home LAN. Select one target,
+      two kits, then all equipment. Laptop never switches to each receiver's AP.
+- [ ] Cache the normal gun/target images once on Main. Check required/available
+      flash space, digest verification and refusal to format unknown storage.
+- [ ] One receiver transfers/flashes/reboots at a time, Main last. Progress
+      indicates its actual phase; only a fresh verified job/build report earns success.
+- [ ] Wrong role/password, failed chunks, missing receiver and interrupted transfer
+      stop remaining jobs. Click the failed row for phase/error details.
+- [ ] Restart laptop/Main between phases: the interrupted job is not silently
+      resumed or blindly repeated. Verify operator-directed USB recovery.
+- [ ] Confirm identities, sibling links, cached owner, tracks, rules and scores
+      survive the update. Blue+black is Disconnect, not an OTA boot shortcut.
+
+Record board labels, firmware/build, range, LED state, route and failures.
+Only physical checks completed here justify calling a build field-tested.

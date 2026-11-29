@@ -3,7 +3,7 @@
 Direction: a local field desk for laser-tag scores and equipment checks.
 Character: precise, tactical, restrained. Graphite surfaces, native sans-serif
 controls and monospaced figures. Color belongs to teams and link state.
-The signature is the front/rear pair of indicators next to each gun.
+The signature is the three independent gun/front/back status strips.
 
 ## Audit and changes
 
@@ -35,5 +35,8 @@ Fleet updates use aligned checkbox rows, guns/targets/both presets, one active
 spinner, confirmed-success checks and clickable failure details. Quiet graphite
 surfaces and the existing 18 px line icons keep attention on equipment status.
 At the user's request, localized neon-style light is confined to those strips.
+Team/color/rule settings use the same restrained dialog treatment. The Main
+image-cache bar and per-device phases distinguish bytes received from a
+verified flash/reboot result; a completed transfer alone is not success.
 
 Applied with **unslop by Damir Sokolovsky (@heydamir)**, CC BY 4.0.

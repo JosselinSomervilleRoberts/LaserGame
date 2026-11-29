@@ -22,7 +22,8 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 
 ## Rules
 
-1. Read the README and `docs/protocol.md` before changing communication.
+1. Read the README and `docs/protocol.md` before changing communication;
+   read `docs/api.md` before changing HTTP/USB access or request validation.
 2. These boards are ESP8266, with ESP8266 ESP-NOW callbacks. Do not silently
    change the platform or pinout to ESP32.
 3. Keep changes small and functional. No frameworks, invented features, or
@@ -40,8 +41,9 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 9. Keep OTA password-protected and separate from gameplay. Never commit Wi-Fi
    credentials. Never flash hardware, provision EEPROM, start real games or
    restart real devices without the user's explicit request.
-10. The configured host gun runs the console and still plays. Do not require
-    a spare gateway. Keep its AP on channel 1 and HTTP handlers nonblocking.
+10. Every gun runs the API and still plays; Main/Admin is one explicit runtime
+    role. Do not require a spare gateway. Wi-Fi/ESP-NOW share a cached channel;
+    never scan/retune an active round for home networking. Keep handlers bounded.
     Keep gameplay/scoring independent of the laptop. Use `uv sync --locked`
     and `uv run pio ...` for Python/firmware tooling.
 11. Scores are match-scoped cumulative counters. Duplicate/reordered reports
@@ -53,10 +55,22 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     Re-discover the joined arena network after loss; reject stale handles.
     Game access trusts the protected arena Wi-Fi, not a second API password.
     Never expose the native bridge to remote pages or persist passwords.
-14. Shared OTA stops gameplay/ESP-NOW on the updating device and gives it a
-    unique temporary address on the existing host AP. Update one board at a
-    time, require authenticated maintenance identity and confirmed upload/
-    recovery before advancing, preserve pairings, and update the host last.
+14. Main owns the firmware cache/relay. Receivers pull one at a time from its
+    AP and stop their gameplay/ESP-NOW during update. Authenticate images/jobs,
+    require verified reboot/job reports before advancing, preserve pairings,
+    journal interruption, and update Main last. Never format unknown storage.
+15. Score schema 4 is independent of radio v5. EEPROM kind/Main/team/channel
+    metadata must not overlap legacy identity, tracks or scores. No battery
+    feature: stock boards do not have a wired sensor.
+16. Gun A0 is the blue button. Sample it only through `blueButtonPressed()` at
+    20 ms intervals. The ESP8266 core does not cache ADC reads; rapid reads can
+    starve Wi-Fi even when association, ping and TCP connection appear healthy.
+17. Persist pairing phase changes before their application echoes leave.
+    The gun saves kit/token after both commit-ready echoes; gameplay requires
+    both finalized echoes. Heartbeats never substitute for this transaction.
+18. Base returns are explicit Main-authorized actions, never reboot side effects.
+    Consume one permitted return only for a fully linked, out participant with
+    a known current-round clock; preserve its match, clock and cumulative scores.
 
 ## Verification
 

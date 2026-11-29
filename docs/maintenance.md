@@ -1,151 +1,90 @@
-# Connect, back up, upload and debug
+# Connect, upload and recover
 
-## Access on an existing gun
+## Private configuration
 
-Create `config/secrets.h` from `config/secrets.example.h`. Set a private
-USB/OTA password and `LASERGAME_HOST_PLAYER` to one existing gun ID (default 1).
-Wi-Fi requires 8–63 characters; optionally set `LASERGAME_WIFI_PASSWORD`
-separately. By default both use `LASERGAME_PASSWORD`. Prefer the controller gun
-as host. The file is Git-ignored.
+Copy `config/secrets.example.h` to ignored `config/secrets.h`.
+Set a shared WPA2 key (8–63 characters), private USB/update password,
+initial Main ID, and optional home SSID/password. Home Wi-Fi must be 2.4 GHz.
+Never commit the file or firmware/backups containing those credentials.
 
-After uploading gun firmware, the configured host serves `LaserGame-1` (or
-your ID). Join it, run the laptop website with `node scripts/preview.mjs`, and open
-`http://127.0.0.1:8766`. Select Real and enter the API address
-`http://192.168.4.1`. From 3.5 there is no second game API password; the protected
-arena Wi-Fi is the access boundary. The gun provides an API only.
-See `docs/api.md` for the stable API and Android/laptop data path.
+Each gun has `LaserGame-<ID>`. Main can join home Wi-Fi while keeping its AP.
+Idle devices discover the channel. Active games do not scan/retune to chase
+a changed home channel. Home loss leaves gameplay intact.
+A home subnet overlapping 192.168.4.0/24 is rejected to avoid ambiguous routing.
 
-The radio stays on channel 1 in AP+STA mode; STA is **not** associated to a router.
-ESP-NOW uses the custom station MAC; browsers use the AP. Do not connect the host
-to a router on another channel. The AP allows four clients. Web requests are
-asynchronous and enqueue commands; only the main loop changes game state.
+## First USB install
 
-## USB and a recovery copy
-
-Stop games. Connect one board with a USB data cable:
+Stop games; connect one board's NodeMCU **data USB**, not just its charger.
+Close USB debug and serial monitors before flashing.
 
 ```sh
+uv sync --locked
+make test
+uv run pio run
 uv run pio device list
-```
-
-If there is no port, try another data cable / USB port and check CH340 driver
-support. NodeMCU V3 uses the `nodemcuv2` PlatformIO ESP-12E profile.
-
-Check actual flash size before making a backup:
-
-```sh
 uv run python ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT flash_id
 ```
 
-For a confirmed 4 MB board:
-
+For a verified 4 MB board, save a private recovery copy:
 ```sh
 mkdir -p backups
 uv run python ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT \
-  read_flash 0x0 0x400000 backups/GUN01-before.bin
+  --baud 115200 read_flash 0x0 0x400000 backups/BOARD-before.bin
 ```
 
-Backups may contain passwords/configuration. Keep them private; `backups/` is
-Git-ignored. Do not erase flash or re-provision during an ordinary firmware update.
-
+Then upload **one matching normal role**:
 ```sh
 uv run pio run -e gun -t upload --upload-port YOUR_PORT
+# Target instead:
 uv run pio run -e plastron -t upload --upload-port YOUR_PORT
-uv run pio device monitor --port YOUR_PORT -b 115200
 ```
 
-Use only the command matching the connected role. Update a gun and both targets
-together. Initializers are destructive and only for new/erased boards. Save
-physical labels, IDs, sibling IDs and each DFPlayer track order.
+Never upload gun_init/plastron_init to configured equipment. Normal migration
+preserves self/sibling/kit MACs, rules, score schema and sound tracks.
+It initializes pairing transition records once, using the gun's unused
+secondary-MAC storage at 18..23 and target bytes 32..55. Retain the backup;
+subsequent record corruption is an error, not permission to reinitialize.
+Firmware 4.0 / radio v5 must be installed on all participants before playing;
+v4 equipment cannot participate in a v5 round. Existing 3.x equipment needs
+this one USB migration. The old ArduinoOTA tools remain available for recovery
+on their original maintenance networks; the new relay does not pretend old
+firmware understands receiver pull.
 
-## Shared OTA (3.5+)
+## Subsequent fleet updates
 
-OTA means updating firmware over Wi-Fi. With shared-OTA firmware, join the host
-Wi-Fi on the laptop, stop the match, and open Device debug → Wi-Fi updates.
-Select guns, targets or both and confirm stable power. Each device temporarily
-joins that same AP at a unique address; uploads are sequential and the host goes
-last. No per-device Wi-Fi switching or blue+black startup shortcut is needed.
+1. Build the normal gun/target images.
+2. Connect the laptop console to Main through USB, its AP, or home LAN.
+3. Stop games. Open Device debug → Wi-Fi updates; select devices and confirm power.
+4. The laptop sends each role image once to Main's flash cache.
+5. Each receiver joins Main's AP, pulls its authenticated job image into OTA
+   staging, verifies its digest and reboots. Main goes last.
+6. Fresh firmware/job reports confirm success. A failure stops remaining jobs;
+   click the failed row for details. Do not retry an ambiguous upload blindly.
 
-Build the normal role images first with `uv run pio run -e gun -e plastron`.
-The uploader authenticates exact maintenance identity, uploads the matching
-role, waits for a fresh recovery report, and only then advances. Failure stops
-the remaining queue; click the failure icon for details. It never blindly
-repeats an ambiguous upload. The private laptop configuration supplies the OTA
-password unless a temporary override is entered.
+No buttons, exposed GPIO or per-target laptop Wi-Fi switching are needed.
+The phone app handles games; builds/image uploads run on the laptop.
+Keep batteries charged and USB recovery available. Never remove power during
+flash programming. ESP8266 OTA is staging plus bootloader copy, not A/B rollback.
 
-Shared clients return to gameplay after 30 seconds without the host or two
-minutes idle, but never auto-restart while an upload is in progress. IDs and
-pairings remain saved. This shared path still needs physical bench acceptance.
-
-## Legacy OTA migration
-
-The first install of firmware containing ArduinoOTA still needs USB. Older OTA
-firmware needs one migration using its old per-device network, described below.
-Maintenance disables gameplay; it does not share the live console AP.
-
-- Stop the match. In Real mode open Device debug, choose Wi-Fi update beside
-  the gun or target, and confirm. Wait for the device acknowledgement.
-- After three seconds, join `lasergame-gun-<id>` or `lasergame-target-<id>`
-  with your password. No receiver disconnection or pin jumper is needed.
-  Update the API host last.
-- The first installation still needs the NodeMCU USB data port. Old firmware
-  cannot acquire an OTA updater wirelessly; if only the charger is accessible,
-  one initial service opening may be required.
-
-```sh
-uv run pio run -e gun
-uv run python ~/.platformio/packages/framework-arduinoespressif8266/tools/espota.py \
-  -i 192.168.4.1 -p 8266 -f .pio/build/gun/firmware.bin -a YOUR_PRIVATE_PASSWORD
-```
-
-For a target use `-e plastron` and `.pio/build/plastron/firmware.bin`. Keep the
-computer on the AP until completion. Restart to return to normal gameplay.
-Never upload an initializer or the wrong role. Keep USB recovery available.
-Password arguments may be saved in shell history; use a private machine.
-OTA is password-protected, not signed/encrypted end-to-end.
+Flash layout: application/staging below 0x200000; cache 0x200000..0x3f8000;
+EEPROM remains 0x3fb000; SDK/RF sectors above. Cache mounts without autoformat.
+The legacy 0x3f9000 sector is preserved, not included in the cache.
+Only verified completely erased storage may be initialized. Unknown non-empty
+storage is rejected. Images are limited to 900,000 bytes per role, with cache
+and SDK staging checks. Job phase boundaries are journaled, not byte ticks.
 
 ## Diagnostics
 
-For Wi-Fi mode, join the gun's Wi-Fi before pressing Connect. USB debug is a
-separate toggle, available with firmware 3.3+; it does not require joining the AP.
-Disconnect USB debug before upload or a serial monitor. Opening USB may reset
-the gun and requires a stopped game and explicit confirmation. If Android stays on
-"Obtaining IP address" then reports "IP configuration failure", authentication
-has progressed but DHCP has not assigned an address. Current startup explicitly
-configures 192.168.4.1/24, a .100–.200 lease pool, and verifies DHCP before reporting
-API readiness. Forget/rejoin the network after an update. Do not call setup
-complete until a phone/laptop receives a lease and can reach `/api/devices`.
+The monitor shows radio RX/drops, heap, loop gap, uptime, link state and errors.
+Radio TX success is not proof of an application link. Both targets need fresh
+matching challenge replies. Export saves a bounded JSON snapshot.
 
-On Gun 5, a phone reached `/api/devices` with static IP 192.168.4.210/24,
-gateway 192.168.4.1. DHCP remains unresolved; the running-server flag is not
-proof a client received a lease. A laptop can temporarily use 192.168.4.211/24.
-Do not assign the same static address to both devices. This is a diagnostic
-workaround, not normal setup.
+If Wi-Fi stays on “Obtaining IP address”, try forgetting/rejoining the AP.
+The earlier phone test required static 192.168.4.210/24, gateway 192.168.4.1;
+a laptop workaround is .211. Never assign the same address to two clients.
+The DHCP-server flag does not prove a client received a lease.
+This remains a physical acceptance test, not a claimed software-only fix.
 
-The UI keeps connection errors beside the form rather than overwriting them
-with polling status: wrong password, missing API, timeout, unreachable network,
-invalid JSON/protocol and busy host are reported separately.
-
-The console's **Device debug** view shows:
-
-- Host validated RX, queued/delivered TX, radio delivery failures, invalid
-  frames, receive-queue overflow, free heap and longest service gap.
-- Per-device presence, link state, uptime, RX/drops, heap and longest loop gap.
-  Missing/stale fields are unknown, not zero.
-- Twenty application events, without heartbeat noise or unchanged credit
-  reports. Payloads are numeric; passwords never enter the trace.
-- **Export diagnostics** downloads the current snapshot as JSON.
-
-Radio delivery is not application confirmation. Linked targets require a
-matching heartbeat reply. A high loop gap, falling heap or rising drops is a
-reason to inspect load/power and repeat the hardware checklist. RX/drop fields
-saturate at 65535; heap/gap use 16-bit values. ESP-NOW RSSI and battery level are
-not measured. Test simultaneous web use, IR shots and target LEDs before a game.
-
-Current implementation has build/host/UI verification, not a completed physical
-OTA or field test. These are ESP8266 boards; ESP32 requires a separate adapter and
-pinout review.
-
-Upstream APIs: [ArduinoOTA](https://github.com/esp8266/Arduino/blob/3.1.2/libraries/ArduinoOTA/examples/BasicOTA/BasicOTA.ino),
-[ESP-NOW](https://github.com/esp8266/Arduino/blob/3.1.2/tools/sdk/include/espnow.h),
-[asynchronous HTTP](https://github.com/ESP32Async/ESPAsyncWebServer/tree/v3.6.0).
+USB debug may restart a CH340 board on open. Monitoring explicitly promotes
+the connected gun; ordinary charging/flashing does not. Disconnect debug before
+uploading. Do not open/reset USB during a Main self-update.
