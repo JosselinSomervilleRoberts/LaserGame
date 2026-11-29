@@ -71,6 +71,12 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 18. Base returns are explicit Main-authorized actions, never reboot side effects.
     Consume one permitted return only for a fully linked, out participant with
     a known current-round clock; preserve its match, clock and cumulative scores.
+19. AP+STA guns must use ESP-NOW CONTROLLER self-role so frames originate from
+    their configured station MAC. COMBO uses the AP MAC on the pinned ESP8266 SDK;
+    radio delivery can succeed while the target rejects the application sender.
+20. HTTP cache/journal writes run in the serviced loop. Attach a request-owned
+    deferred response before leaving the TCP handler; send status only after
+    commit. Never retry an ambiguous chunk or dispatch automatically.
 
 ## Verification
 

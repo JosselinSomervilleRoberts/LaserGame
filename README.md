@@ -28,6 +28,7 @@ Use normal `gun` or `plastron` firmware on assembled equipment.
 | Connection | How |
 | --- | --- |
 | Phone → gun Wi-Fi | Join any `LaserGame-<ID>`; open the Android app. Mobile data can stay on |
+| Phone → home Wi-Fi | Join the same home network as Main; APK 1.3 discovers its API automatically |
 | Laptop → gun Wi-Fi | Join any gun; connect Real to `http://192.168.4.1` |
 | Laptop → home Wi-Fi | Main joins the configured 2.4 GHz network; use **Find on home Wi-Fi** |
 | Laptop → USB | Select USB debug, choose the gun and confirm the possible reset. Monitoring selects it as Main |
@@ -68,7 +69,10 @@ The compact [gun screen](docs/hardware.md#gun-screen) shows links and firmware
 while idle; in-game it shows team, timer, ammo/reload/respawn, health and score.
 
 The monitor shows all nine player slots, three independent gun/front/back
-indicators, live scores and diagnostics. Use the selected player's settings
+indicators, live scores and diagnostics. Indicators are off for offline devices,
+yellow for online/unpaired, green for confirmed pairing. Unassigned targets stay
+in a separate list; completed kits appear under their gun, not their target IDs.
+Use the selected player's settings
 icon for team/color/rules; **Game rules** applies rules to online guns.
 Team 0 is free-for-all. Team IDs are independent of color. Rules change in the
 lobby. Start/stop controls are confirmed by device reports.

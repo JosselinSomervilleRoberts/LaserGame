@@ -11,6 +11,9 @@ Use one updated gun and its updated, reciprocal front/back kit. Keep games stopp
 - [ ] Verify physical labels, firmware 4.0, unique IDs, sibling IDs and position.
 - [ ] Shoot the front, then repeat a fresh pairing through the rear. Both direct
       gun links become online; an unrelated target cannot occupy the rear slot.
+- [ ] Pairing shots make the normal shot sound without consuming ammo. Only the
+      front blinks before pairing; the rear strip stays dark. After finalization,
+      both blue connection LEDs are on and both strips rotate while idle/alive.
 - [ ] On a first/replacement pairing, leave the rear off for more than ten seconds.
       The attempt must fail without replacing the gun's previous complete cache.
       Turn the rear on and shoot again; the complete kit must pair.
@@ -81,9 +84,15 @@ Damage tests require two complete kits: self-hits are ignored.
 - [ ] Home LAN: Main joins configured 2.4 GHz Wi-Fi, discovery finds its private
       API address, dashboard and internet work together. Home loss preserves play.
       Router channel changes must not pull an active arena onto another channel.
-- [ ] Android 1.2: leave mobile data on; view reports, open an internet page in
+- [ ] Android 1.3: leave mobile data on; view reports, open an internet page in
       another app, return and verify fresh data. Power gun off/on, rejoin Wi-Fi:
       reconnect without killing the app; late replies cannot revive stale state.
+- [ ] Android on home Wi-Fi: discovery finds Main without a fixed IP or gun ID.
+      Restart Main/change its DHCP address; reconnect without closing the app.
+      Disconnect while discovery/HTTP is pending: neither can restart old access.
+- [ ] Offline lamps are off, online/unpaired yellow, finalized green. Unassigned
+      targets appear separately; Gun 5 paired to kit 17/18 groups both under 5.
+      Brief busy replies do not flicker the whole roster; sustained loss expires.
 - [ ] HTTP game controls need no second password but reject missing control
       header, malformed players/actions, stale devices and active-round rule edits.
       USB/image operations reject incorrect private credentials.

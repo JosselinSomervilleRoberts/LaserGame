@@ -25,6 +25,17 @@ ESP8266 Wi-Fi and ESP-NOW share one channel. Idle discovery follows known Main
 or configured home Wi-Fi; the last channel is cached, initial fallback 1.
 Active rounds do not scan/retune for home networking.
 
+AP+STA guns use ESP-NOW CONTROLLER self-role. The pinned ESP8266 SDK sends
+COMBO/SLAVE traffic from the AP MAC in that mode; targets correctly reject that
+foreign sender even when radio delivery is acknowledged. Targets remain STA-only
+with COMBO self-role. Peer roles and packet layout are unchanged.
+
+Home API clients discover the advertised `_lasergame._tcp` service; discovery
+does not elect Main or change the game channel. Android routes API sockets
+through the selected Wi-Fi network and validates its private subnet endpoint,
+leaving cellular routing unchanged. This uses the same HTTP API and v5 radio
+contract, not a separate phone-specific game protocol.
+
 Main is an explicit persisted (gun ID, generation) claim. Higher generation
 wins; higher ID breaks equal-generation ties. USB monitoring and the physical
 passcode can claim Main. Controls require the selected Main's MAC and current
@@ -117,12 +128,16 @@ Ordinary reboot and stale/foreign-round commands cannot perform a base return.
 Target state: hue bits 0..7; team-chosen/alive/playing/lights bits 8..11;
 team ID bits 12..14. Gun telemetry: hue 0..7, front/back 8/9, playing/alive/lights
 10..12, team 13..15, ammo 16..23, remaining respawns 24..31.
-Target telemetry: base hue 0..7, linked 8, rear 9, paired 10, gun ID 16..23.
+Target telemetry: base hue 0..7, linked 8, rear 9, paired 10, finalized 11,
+gun ID 16..23. Finalized means the persisted pairing phase is 3.
 Gun front/back flags require finalized application commits as well as fresh
 links. Target link presence alone does not prove that the complete kit is ready.
 Message 83 packs the four numeric rules in successive bytes; `term` contains
 friendly-fire bit 0 and used base returns in bits 8..15. All other bits are zero.
 These report flags are not administrative authority.
+Target capabilities carry the device's known Main ID in `session` and generation in
+`term`; dispatch waits for fresh settled matching reports. Older v5 capability
+reports without that metadata use a two-second online settlement interval.
 
 Telemetry is paced, not replicated to every gun by unicast. Presence and
 measurements expire after four seconds. Registry limit 32, RX queue 31 usable

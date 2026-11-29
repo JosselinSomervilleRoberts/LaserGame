@@ -58,6 +58,12 @@ targets finish the persisted pairing transaction. `friendlyFire` and
 Responses: 200 read/confirmed cache operation, 202 queued control,
 400 invalid input, 401/403 access rejected, 409 busy/not-ready, 503 memory pressure.
 
+Image/chunk/dispatch handlers attach deferred responses and perform flash writes
+in the serviced loop. Status is sent only after commit, not from the TCP callback.
+If a chunk reply is lost, the laptop may confirm its exact committed end offset
+on the same Main/generation before continuing. It never retransmits that chunk;
+an unconfirmed or changed offset halts the copy. Finish still verifies the MD5.
+
 Laptop and Android adapters assemble pages and reject a changed source/Main
 during collection. A 202 response is not device success: verify fresh reports.
 Relay states: 1 waiting for pull, 2 transferring, 3 reboot reported,
@@ -84,3 +90,10 @@ hardcoded receiver address.
 Android bundles the same website and uses per-network HTTP sockets. It
 re-enumerates joined arena Wi-Fi after loss and leaves cellular routing alone.
 No Expo Go, process-wide network binding or laptop is needed for game controls.
+
+Android 1.3 also discovers `_lasergame._tcp` services on home Wi-Fi. Arena Wi-Fi
+still takes priority at `192.168.4.1`; home endpoints must be private IPv4,
+port 80, inside the selected Wi-Fi subnet, and report the advertised gun ID.
+Network/address generations fence old discovery replies and queued controls.
+Disconnect pauses discovery and requests; rejoining or a changed home address
+is rediscovered without entering a gun number, home IP or second password.

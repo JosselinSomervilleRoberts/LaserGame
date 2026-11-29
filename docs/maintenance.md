@@ -77,7 +77,15 @@ and SDK staging checks. Job phase boundaries are journaled, not byte ticks.
 
 The monitor shows radio RX/drops, heap, loop gap, uptime, link state and errors.
 Radio TX success is not proof of an application link. Both targets need fresh
-matching challenge replies. Export saves a bounded JSON snapshot.
+matching challenges and finalized commits. Export saves a bounded JSON snapshot.
+Loop gap is the maximum interval between network-service passes in each report,
+not ping time. Flash work or a blocking menu can cause a one-off spike.
+The gun's A0 button is sampled no faster than every 20 ms; repeated ADC reads
+previously stalled Wi-Fi despite working association and TCP handshakes.
+
+Transient busy/timeouts preserve only still-fresh equipment reports for at most
+four seconds, pause controls and mark scores stale. Persistent loss turns lamps
+off. Source changes, invalid data and programming immediately invalidate reports.
 
 If Wi-Fi stays on “Obtaining IP address”, try forgetting/rejoining the AP.
 The earlier phone test required static 192.168.4.210/24, gateway 192.168.4.1;
