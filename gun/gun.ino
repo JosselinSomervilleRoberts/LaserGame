@@ -23,7 +23,7 @@
 
 #define TIME_IMMUNE 200
 
-const String softwareVersion = "3.3";
+const String softwareVersion = "3.5";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;    // D6
@@ -159,7 +159,7 @@ void enterRequestedMaintenance() {
   esp_now_deinit(); radio.ready = false;
   digitalWrite(laser, LOW);
   maintenanceMode = true;
-  maintenance.begin("gun", player);
+  maintenance.begin("gun", player, uint8_t(updateMode.token));
   lcd.clear(); lcd.print("WiFi maintenance");
 }
 
@@ -476,30 +476,8 @@ void setup() {
   define_pins();
   irsend.begin();
   init_lcd();
-  // GPIO0 must be high at reset. Give the user time to press black after boot,
-  // before the radio/game loop starts; never wait like this during gameplay.
-  lcd.setCursor(0,1);
-  lcd.print("Blue+black: OTA");
-  delay(2000);
-  maintenanceMode = checkButtonPressed(0) && checkButtonPressed(3);
-  if (maintenanceMode) {
-    const uint32_t heldAt = millis();
-    while (!lasergame::elapsed(millis(), heldAt, 200)) {
-      if (!checkButtonPressed(0) || !checkButtonPressed(3)) { maintenanceMode = false; break; }
-      delay(1);
-    }
-  }
-  if (maintenanceMode) {
-    digitalWrite(laser, LOW);
-    if (!maintenance.begin("gun", EEPROM.read(30))) {
-      lcd.clear();
-      lcd.print("Set OTA password");
-    } else {
-      lcd.clear();
-      lcd.print("WiFi maintenance");
-    }
-    return;
-  }
+  // Maintenance is requested through the console; normal boots start gameplay
+  // networking directly. USB remains the recovery path if radio is unavailable.
   init_wifi();
   init_df_player();
   init_data();
@@ -1124,7 +1102,7 @@ void verifierConnexion() {
     publish(Packet(lasergame::Resources, min(uint32_t(ESP.getFreeHeap()), uint32_t(65535)) |
             (min(maxServiceGap, uint32_t(65535)) << 16)));
     publish(Packet(lasergame::Uptime, now / 1000));
-    publish(Packet(lasergame::Capabilities, 2 | uint32_t(lasergame::passwordConfigured())));
+    publish(Packet(lasergame::Capabilities, 6 | uint32_t(lasergame::passwordConfigured())));
     fieldConsole.metrics(radio, maxServiceGap);
     maxServiceGap = 0;
     lastTelemetry = now;

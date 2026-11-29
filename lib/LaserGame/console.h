@@ -6,6 +6,7 @@
 #include "update_mode.h"
 #include "access_point.h"
 #include "local_api.h"
+#include "http_access.h"
 #include <StreamString.h>
 
 namespace lasergame {
@@ -50,7 +51,7 @@ class Console {
     host = self;
     server.on("/", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
-      request->send(200, "application/json", "{\"apiVersion\":1,\"protocol\":4,\"devices\":\"/api/devices\",\"controls\":\"/api/control\",\"matches\":\"/api/match\",\"maintenance\":\"/api/maintenance\"}");
+      request->send(200, "application/json", "{\"apiVersion\":1,\"protocol\":4,\"authMode\":\"wifi\",\"devices\":\"/api/devices\",\"controls\":\"/api/control\",\"matches\":\"/api/match\",\"maintenance\":\"/api/maintenance\"}");
     });
     server.on("/api/devices", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
@@ -69,7 +70,7 @@ class Console {
       if (authorize(request)) request->send(404, "text/plain", "Not found");
     });
     server.begin(); enabled = true;
-    Serial.printf("Game API: %s / http://192.168.4.1 (admin)\n", ssid.c_str());
+    Serial.printf("Game API: %s / http://192.168.4.1 (Wi-Fi access)\n", ssid.c_str());
     return true;
   }
   void observe(const Received& event, uint32_t now) {
@@ -128,8 +129,9 @@ class Console {
     return updateToken && (updateStatus == 0 || updateStatus == UpdateAccepted) && !elapsed(millis(), updateAt, 6000);
   }
   bool authorize(AsyncWebServerRequest* request) {
-    if (request->authenticate("admin", LASERGAME_PASSWORD)) return true;
-    request->requestAuthentication(AsyncAuthType::AUTH_BASIC, "LaserGame");
+    const IPAddress peer = request->client()->remoteIP();
+    if (arenaClient(peer[0], peer[1], peer[2], peer[3])) return true;
+    request->send(403, "text/plain", "Join the host gun Wi-Fi first");
     return false;
   }
   uint32_t snapshotCapacity() const {
@@ -148,7 +150,7 @@ class Console {
   }
   void writeSnapshot(Print& json) const {
     const uint32_t now = millis();
-    json.print("{\"apiVersion\":1,\"firmware\":\"3.3\",\"usbApiVersion\":1,\"ap\":{\"ip\":\"" + WiFi.softAPIP().toString() +
+    json.print("{\"apiVersion\":1,\"firmware\":\"3.5\",\"authMode\":\"wifi\",\"usbApiVersion\":1,\"ap\":{\"ip\":\"" + WiFi.softAPIP().toString() +
       "\",\"dhcp\":" + (WiFi.softAPDhcpServer().isRunning()?"true":"false") + ",\"clients\":" + String(WiFi.softAPgetStationNum()) +
       "},\"demo\":false,\"hostPlayer\":" + String(LASERGAME_HOST_PLAYER) +
       ",\"protocol\":4,\"match\":" + String(fleet.runningMatch(now) ? fleet.runningMatch(now) : lastMatch) +
@@ -172,7 +174,8 @@ class Console {
         ",\"age\":" + String(uint32_t(now - device.lastSeen) / 1000) + ",\"hue\":" + String(uint8_t(value)) +
         ",\"protocol\":" + String(device.protocol) + ",\"match\":" + String(device.match) +
         ",\"statusFresh\":" + (fresh ? "true" : "false") +
-        ",\"updateReady\":" + ((device.capabilities == 3 && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
+        ",\"updateReady\":" + (((device.capabilities & 3) == 3 && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
+        ",\"sharedUpdateReady\":" + ((device.capabilities == 7 && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
         ",\"uptime\":" + (uptimeFresh ? String(device.uptime) : "null") +
         ",\"rx\":" + (diagnosticsFresh ? String(device.rx) : "null") +
         ",\"drops\":" + (diagnosticsFresh ? String(device.drops) : "null") +
@@ -238,20 +241,24 @@ class Console {
     if (!device || !device->online(millis()) || device->protocol != kProtocolVersion) {
       return apiError(409, "Device offline or outdated");
     }
-    if (device->capabilities != 3 || elapsed(millis(), device->capabilitiesAt, 4000)) {
+    if ((device->capabilities & 3) != 3 || elapsed(millis(), device->capabilitiesAt, 4000)) {
       return apiError(409, "Remote update unavailable: install current firmware and configure its OTA password first");
     }
     if (fleet.anyPlaying(millis())) return apiError(409, "Stop the match before updating");
     if (updateToken && !updateStatus && !elapsed(millis(), updateAt, 6000)) {
       return apiError(409, "Update request pending");
     }
-    const uint32_t token = (os_random() & 0xffffff) | 1;
+    const bool shared = device->capabilities == 7;
+    const uint8_t address = maintenanceAddress(uint8_t(device - fleet.devices), mac == hostMac());
+    const uint32_t token = shared ? ((os_random() & 0xffff00) | address) : ((os_random() & 0xffffff) | 1);
     if (!commands.addDevice(mac, Packet(EnterMaintenance, token), millis())) {
       return apiError(409, "Command pending");
     }
     updateDevice = mac; updateToken = token; updateAt = millis(); updateStatus = 0;
     return {202, "{\"token\":" + String(token) + ",\"kind\":\"" + kind +
-      "\",\"id\":" + String(id) + ",\"ap\":\"lasergame-" + kind + "-" + String(id) + "\"}"};
+      "\",\"id\":" + String(id) + ",\"shared\":" + (shared ? "true" : "false") +
+      ",\"ip\":\"192.168.4." + String(shared ? address : 1) + "\",\"ap\":\"" +
+      (shared ? "LaserGame-" + String(LASERGAME_HOST_PLAYER) : "lasergame-" + kind + "-" + String(id)) + "\"}"};
   }
   ApiResult controlAction(const char* playerText, const char* actionText) {
     if (!playerText || !actionText) return apiError(400, "Invalid request");

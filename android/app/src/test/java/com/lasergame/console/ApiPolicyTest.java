@@ -10,17 +10,14 @@ public class ApiPolicyTest {
         assertFalse(ApiPolicy.allowed("/restart", "POST"));
         assertFalse(ApiPolicy.allowed("/api/devices", "POST"));
     }
-    @Test public void exactGunIdentity() {
-        assertTrue(ApiPolicy.ssid("LaserGame-5"));
-        assertFalse(ApiPolicy.ssid("LaserGame-0"));
-        assertFalse(ApiPolicy.ssid("LaserGame-10"));
-        assertFalse(ApiPolicy.ssid("Home-WiFi"));
+    @Test public void discoveredHostIdentity() {
+        assertTrue(ApiPolicy.hostId(5)); assertFalse(ApiPolicy.hostId(0)); assertFalse(ApiPolicy.hostId(10));
     }
-    @Test public void credentialsBounded() {
-        assertTrue(ApiPolicy.wifiPassword("test-password"));
-        assertFalse(ApiPolicy.wifiPassword("short"));
-        assertFalse(ApiPolicy.password("x".repeat(64)));
-        assertFalse(ApiPolicy.password("bad\0password"));
-        assertFalse(ApiPolicy.password("é".repeat(32)));
+    @Test public void connectedArenaSubnetOnly() {
+        assertTrue(ApiPolicy.arenaAddress("192.168.4.210",24));
+        assertFalse(ApiPolicy.arenaAddress("192.168.1.210",24));
+        assertFalse(ApiPolicy.arenaAddress("192.168.4.210",16));
+        assertFalse(ApiPolicy.arenaAddress("192.168.4.255",24));
+        assertFalse(ApiPolicy.arenaAddress("bad-address",24));
     }
 }

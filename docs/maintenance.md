@@ -3,7 +3,7 @@
 ## Access on an existing gun
 
 Create `config/secrets.h` from `config/secrets.example.h`. Set a private
-API/OTA password and `LASERGAME_HOST_PLAYER` to one existing gun ID (default 1).
+USB/OTA password and `LASERGAME_HOST_PLAYER` to one existing gun ID (default 1).
 Wi-Fi requires 8–63 characters; optionally set `LASERGAME_WIFI_PASSWORD`
 separately. By default both use `LASERGAME_PASSWORD`. Prefer the controller gun
 as host. The file is Git-ignored.
@@ -11,12 +11,13 @@ as host. The file is Git-ignored.
 After uploading gun firmware, the configured host serves `LaserGame-1` (or
 your ID). Join it, run the laptop website with `node scripts/preview.mjs`, and open
 `http://127.0.0.1:8766`. Select Real and enter the API address
-`http://192.168.4.1` and configured password. The gun provides an API only.
+`http://192.168.4.1`. From 3.5 there is no second game API password; the protected
+arena Wi-Fi is the access boundary. The gun provides an API only.
 See `docs/api.md` for the stable API and Android/laptop data path.
 
 The radio stays on channel 1 in AP+STA mode; STA is **not** associated to a router.
 ESP-NOW uses the custom station MAC; browsers use the AP. Do not connect the host
-to a router on another channel. The AP allows two clients. Web requests are
+to a router on another channel. The AP allows four clients. Web requests are
 asynchronous and enqueue commands; only the main loop changes game state.
 
 ## USB and a recovery copy
@@ -57,9 +58,29 @@ Use only the command matching the connected role. Update a gun and both targets
 together. Initializers are destructive and only for new/erased boards. Save
 physical labels, IDs, sibling IDs and each DFPlayer track order.
 
-## OTA
+## Shared OTA (3.5+)
 
-First install firmware containing ArduinoOTA and your private password via USB.
+OTA means updating firmware over Wi-Fi. With shared-OTA firmware, join the host
+Wi-Fi on the laptop, stop the match, and open Device debug → Wi-Fi updates.
+Select guns, targets or both and confirm stable power. Each device temporarily
+joins that same AP at a unique address; uploads are sequential and the host goes
+last. No per-device Wi-Fi switching or blue+black startup shortcut is needed.
+
+Build the normal role images first with `uv run pio run -e gun -e plastron`.
+The uploader authenticates exact maintenance identity, uploads the matching
+role, waits for a fresh recovery report, and only then advances. Failure stops
+the remaining queue; click the failure icon for details. It never blindly
+repeats an ambiguous upload. The private laptop configuration supplies the OTA
+password unless a temporary override is entered.
+
+Shared clients return to gameplay after 30 seconds without the host or two
+minutes idle, but never auto-restart while an upload is in progress. IDs and
+pairings remain saved. This shared path still needs physical bench acceptance.
+
+## Legacy OTA migration
+
+The first install of firmware containing ArduinoOTA still needs USB. Older OTA
+firmware needs one migration using its old per-device network, described below.
 Maintenance disables gameplay; it does not share the live console AP.
 
 - Stop the match. In Real mode open Device debug, choose Wi-Fi update beside

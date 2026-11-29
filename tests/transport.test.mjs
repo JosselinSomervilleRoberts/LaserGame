@@ -24,4 +24,6 @@ test('native shell keeps internet routing separate and remote content blocked',(
   assert.match(java,/removeCapability\(NetworkCapabilities.NET_CAPABILITY_INTERNET\)/);
   assert.match(java,/setAllowFileAccess\(false\)/);assert.match(java,/setInstanceFollowRedirects\(false\)/);
   assert.match(java,/ApiPolicy.allowed\(path, method\)/);
+  assert.match(java,/connectivity\.getAllNetworks\(\)/);assert.doesNotMatch(java,/WifiNetworkSpecifier/);
+  assert.doesNotMatch(java,/setRequestProperty\("Authorization"/);
 });

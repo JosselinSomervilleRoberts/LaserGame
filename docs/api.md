@@ -23,7 +23,10 @@ API is unavailable. The physical controller can start games without a laptop.
 ## Access
 
 Join `LaserGame-1` (or configured host ID). Base URL `http://192.168.4.1`.
-HTTP Basic authentication: user `admin`, password from private `config/secrets.h`.
+From firmware 3.5, game HTTP uses the protected arena Wi-Fi as its access boundary;
+there is no second API password. Clients must be in 192.168.4.0/24. Anyone on
+that Wi-Fi can view/control the game. USB debug and OTA still use the private
+password. Older game API firmware requires HTTP Basic auth (`admin`).
 AP and ESP-NOW stay on channel 1. No router association is required.
 
 | Method / path | Request | Result |
@@ -54,8 +57,9 @@ token and wait for `accepted`, `busy`, `disabled` or `timeout`.
 
 Run `node scripts/preview.mjs`, open `http://127.0.0.1:8766`. Demo is entirely
 client-side and sends no commands to hardware. Real mode connects through the
-local server to the configured API gun. Enter the private HTTP address and
-password in the connection form. Credentials stay in memory, not files/exports.
+local server to the configured API gun. Enter the private HTTP address; Wi-Fi
+access has no second password on 3.5+. USB/OTA credentials stay in memory.
+The Wi-Fi form no longer asks for that password; update old hosts to 3.5 first.
 The proxy binds to loopback, accepts private IPv4 HTTP hosts, blocks redirects
 and oversized replies, and refuses simulated responses as real data.
 
@@ -113,18 +117,37 @@ firmware without an updater cannot be upgraded wirelessly. Use the NodeMCU data
 USB port, not the battery charging connector; one initial service opening may
 be unavoidable if only the charger port is exposed.
 
-After that, stop the match, request Wi-Fi update for a gun/target from Device
+For legacy migration, stop the match, request Wi-Fi update for a gun/target from Device
 debug, and confirm. The device authenticates the configured host MAC, checks
 that gameplay is stopped and OTA is configured, acknowledges the token, waits
 three seconds, and starts `lasergame-gun-<id>` / `lasergame-target-<id>`. No pin
 jumper or IR receiver disconnect is used. Join that AP and upload via espota.
 Update the API host last. Power cycling exits maintenance without erasing IDs.
 
-Capabilities message 77 advertises OTA configured (bit 0) and remote maintenance
-entry (bit 1). Older builds that lack this report cannot be remotely switched
+Capabilities message 77 advertises OTA configured (bit 0), remote maintenance
+entry (bit 1), and shared-network updates (bit 2). Older builds that lack this report cannot be remotely switched
 to update mode. Requests 80 / replies 81 use a 24-bit token and reply status in
 the low byte (1 accepted, 2 game busy, 3 OTA disabled). Malformed/foreign requests
 are ignored. Match starts are blocked during the update transition.
 
 HTTP is not TLS and ESP-NOW MACs are spoofable. This is a trusted-local-network
 contract, not an internet-facing authenticated messaging system.
+
+## Shared fleet uploads (3.5+)
+
+The laptop's `POST /api/ota/fleet` accepts selected `kind:id` keys, explicit
+stable-power/stopped-game confirmation, and an optional OTA password override.
+`GET /api/ota/status` reports the sequential job. The password stays in memory;
+the private laptop configuration is used when the override is empty.
+
+Each device gets a unique address 192.168.4.20..51 and joins the existing host
+AP while gameplay/ESP-NOW are disabled. The host stays at .1 and updates last.
+The uploader authenticates the maintenance descriptor, checks exact role/ID,
+then sends only the matching normal `.pio/build/gun` or `plastron` image. A
+successful OTA result and fresh recovery report are required before continuing.
+Failure halts remaining updates; ambiguous controls/uploads are never repeated.
+No per-board Wi-Fi switching or GPIO shortcut is needed once shared OTA is installed.
+
+These uploads run on the laptop. The Android app currently only handles game
+access/reconnection, not native firmware-file uploads. Legacy firmware needs
+one migration with its old AP or USB; firmware without any updater needs USB.

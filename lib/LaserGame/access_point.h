@@ -4,7 +4,7 @@
 #include "protocol.h"
 
 namespace lasergame {
-inline bool startAccessPoint(const String& ssid, uint8_t clients = 2) {
+inline bool startAccessPoint(const String& ssid, uint8_t clients = 4) {
   const IPAddress address(192,168,4,1), mask(255,255,255,0);
   // Do not inherit IP/netmask/lease state from an earlier SDK configuration.
   // softAPConfig also sets a valid .100–.200 pool and the router option.

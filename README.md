@@ -33,7 +33,7 @@ The website runs on the laptop, independently of firmware.
 3. Build/upload the normal gun/target firmware by USB.
 4. Join `LaserGame-1` (or your host ID). Run `node scripts/preview.mjs`, open
    `http://127.0.0.1:8766`, select Real, and connect to `http://192.168.4.1`
-   using the configured password. Stay connected despite "no internet".
+   without a second API password (firmware 3.5+). Stay connected despite "no internet".
 
 The UI has live score/K/D, front/rear links, device presence, match controls,
 lights, packet/resource diagnostics, JSON export and setup/protocol instructions.
@@ -55,6 +55,16 @@ Disconnect debug before flashing or opening another serial monitor.
 **Android + 5G:** [install/build the Android app](android/README.md). It packages
 the same dashboard and routes only game HTTP requests through the gun's Wi-Fi.
 Mobile data can stay on. No Expo Go, cloud server or spare board is required.
+The app detects the host ID and reconnects after Wi-Fi rejoins; no in-app gun
+number or game password is required.
+
+**Fleet updates:** on the laptop, open Device debug → Wi-Fi updates. Select guns,
+targets or both and confirm stopped games/stable power. Equipment with shared
+OTA firmware 3.5+ temporarily joins the existing host AP, one board at a time.
+The uploader verifies identity, uploads its role image, waits for recovery, and
+updates the host last. Stay on one Wi-Fi network. Legacy OTA needs one initial
+migration; boards without OTA need their first USB install. Firmware uploads
+run on the laptop, not inside the Android app.
 
 **Wireless laptop + internet:** join the gun over Wi-Fi and use Ethernet for
 internet, or use a second OS-supported Wi-Fi adapter. Router/hotspot association
@@ -100,9 +110,12 @@ admin code is red/red/red/black/blue/black/red/blue/black/black/red, then trigge
 
 One gun has passed USB upload, configuration read-back and API startup checks.
 The phone reached the real API with a static IP; automatic DHCP still fails.
-Gun 5 now runs 3.3: USB snapshots passed a read-only smoke test and its EEPROM
+Gun 5 now runs 3.5: flash hash verified, USB snapshots passed and its EEPROM
 sector matches the pre-upload backup. Android Wi-Fi/5G routing still needs a
 physical phone test.
+Shared fleet OTA has build/host verification, not physical multi-board acceptance.
+Front Target 17 now runs 3.5 with unchanged EEPROM; it remains paired to Gun 9
+with sibling 18. Other equipment and radio/IR recovery still need bench checks.
 RF range, target compatibility, power stability, IR/WS2812 timing, concurrent
 web traffic and actual OTA still require the bench checklist.
 

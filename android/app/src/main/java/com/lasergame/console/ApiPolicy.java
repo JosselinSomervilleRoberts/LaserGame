@@ -8,9 +8,12 @@ final class ApiPolicy {
             ("POST".equals(method) && ("/api/connect".equals(path) || "/api/disconnect".equals(path) ||
              "/api/control".equals(path) || "/api/match".equals(path) || "/api/maintenance".equals(path)));
     }
-    static boolean ssid(String value) { return value != null && value.matches("LaserGame-[1-9]"); }
-    static boolean password(String value) {
-        return value != null && value.length() >= 1 && value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 63 && value.indexOf('\0') < 0;
+    static boolean hostId(int value) { return value >= 1 && value <= 9; }
+    static boolean arenaAddress(String address, int prefix) {
+        if (address == null || prefix != 24) return false;
+        String[] parts = address.split("\\.");
+        if (parts.length != 4 || !"192".equals(parts[0]) || !"168".equals(parts[1]) || !"4".equals(parts[2])) return false;
+        try { int last = Integer.parseInt(parts[3]); return last >= 2 && last <= 254; }
+        catch (NumberFormatException ignored) { return false; }
     }
-    static boolean wifiPassword(String value) { return password(value) && value.length() >= 8; }
 }

@@ -30,7 +30,10 @@ Real and Demo are separate data sources; Demo never sends hardware commands.
 Connection additions keep this direction: a compact Wi-Fi/USB selector, a
 collapsed connection form once live, and explicit serial-reset acknowledgement.
 Android packages the same UI and substitutes a per-network native transport;
-its setup asks for the host ID and leaves cellular routing untouched.
+it discovers the joined host automatically and leaves cellular routing untouched.
+Fleet updates use aligned checkbox rows, guns/targets/both presets, one active
+spinner, confirmed-success checks and clickable failure details. Quiet graphite
+surfaces and the existing 18 px line icons keep attention on equipment status.
 At the user's request, localized neon-style light is confined to those strips.
 
 Applied with **unslop by Damir Sokolovsky (@heydamir)**, CC BY 4.0.

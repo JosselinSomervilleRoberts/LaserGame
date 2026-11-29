@@ -1,5 +1,5 @@
 export function fixtures() {
-  const base={kind:'gun',protocol:4,online:true,front:1,back:1,playing:1,alive:1,lights:1,hue:0,ammo:34,respawns:3,age:0,match:2201,scoreFresh:true,statusFresh:true,updateReady:true,uptime:843,rx:3142,drops:0,heap:31800,gap:72};
+  const base={kind:'gun',protocol:4,online:true,front:1,back:1,playing:1,alive:1,lights:1,hue:0,ammo:34,respawns:3,age:0,match:2201,scoreFresh:true,statusFresh:true,updateReady:true,sharedUpdateReady:true,uptime:843,rx:3142,drops:0,heap:31800,gap:72};
   const guns=[
     {...base,id:1,hue:64,score:1150,kills:14,deaths:5},
     {...base,id:2,hue:160,score:950,kills:12,deaths:5,ammo:21},
@@ -7,7 +7,7 @@ export function fixtures() {
     {...base,id:4,hue:32,score:250,kills:4,deaths:3,playing:0,back:0,drops:2,gap:348},
     {...base,id:5,hue:0,score:-50,kills:1,deaths:3,online:false,scoreFresh:false,statusFresh:false,age:18,uptime:null,rx:null,drops:null,heap:null,gap:null}
   ].map(d=>({...d,mac:'32:32:32:32:32:'+d.id.toString(16).padStart(2,'0')}));
-  const targets=[{id:19,gun:1,position:'Front'},{id:20,gun:1,position:'Back'},{id:21,gun:2,position:'Front'},{id:22,gun:2,position:'Back'},{id:23,gun:4,position:'Front'},{id:24,gun:4,position:'Back',linked:0}].map(d=>({kind:'target',protocol:4,updateReady:true,online:true,linked:1,paired:1,age:0,uptime:812,rx:2498,drops:0,heap:34000,gap:23,...d,mac:'32:32:32:32:50:'+d.id.toString(16).padStart(2,'0')}));
+  const targets=[{id:19,gun:1,position:'Front'},{id:20,gun:1,position:'Back'},{id:21,gun:2,position:'Front'},{id:22,gun:2,position:'Back'},{id:23,gun:4,position:'Front'},{id:24,gun:4,position:'Back',linked:0}].map(d=>({kind:'target',protocol:4,updateReady:true,sharedUpdateReady:true,online:true,linked:1,paired:1,age:0,uptime:812,rx:2498,drops:0,heap:34000,gap:23,...d,mac:'32:32:32:32:50:'+d.id.toString(16).padStart(2,'0')}));
   return [...guns,...targets];
 }
 export function createDemoSource() {

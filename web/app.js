@@ -1,6 +1,7 @@
 import {colors,esc,gunLabel,ready,scoreKnown,number,uptime,rankPlayers,deviceState,confirmed,messages,activeMatch,currentScore,playerRoster,playerSignals} from './model.mjs';
 import {createDemoSource} from './demo.mjs';
 import {apiFetch as fetch,isAndroid} from './transport.mjs';
+import {canUpdate,planUpdates,updateStatus} from './updates.mjs';
 
 const byId = id => document.getElementById(id);
 async function responseError(response,fallback) {
@@ -13,9 +14,10 @@ const isPreview=isAndroid||['localhost','127.0.0.1','::1'].includes(location.hos
 let connectionType='wifi';
 const requestTimeout=()=>isAndroid||connectionType==='usb'?8000:3500;
 let configuredHostId=null;
-let dataMode=isAndroid?'real':isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,updateChoice=null;
+let dataMode=isAndroid?'real':isPreview?'demo':'real',demo=createDemoSource(),generation=0,pollTimer=null,inflight=null,pendingUpdate=null,otaJob={state:'idle'},otaTimer=null;
+let updateSelection=new Set();
 async function loadSourceHint() {
-  try{const response=await fetch('/api/source',{cache:'no-store'});if(!response.ok)return;const source=await response.json();if(source.ssid){configuredHostId=source.hostPlayer;byId('joinSsid').textContent=source.ssid;byId('apName').textContent=source.ssid;byId('androidGun').value=source.hostPlayer;}if(source.transport)connectionType=source.transport;showTransport();}catch{}
+  try{const response=await fetch('/api/source',{cache:'no-store'});if(!response.ok)return;const source=await response.json();if(source.ssid){configuredHostId=source.hostPlayer;byId('joinSsid').textContent=source.ssid;byId('apName').textContent=source.ssid;}if(source.transport)connectionType=source.transport;showTransport();}catch{}
 }
 async function refreshPorts(){
   try{const response=await fetch('/api/ports');if(!response.ok)throw await responseError(response,'Cannot list USB ports');const data=await response.json();byId('usbPort').innerHTML=data.ports.map(p=>'<option value="'+esc(p.port)+'">'+esc(p.port)+' · '+esc(p.description)+'</option>').join('');byId('usbHint').textContent=data.ports.length?'Firmware 3.3+ · close other serial monitors':'No USB device found · check the data cable';}
@@ -25,7 +27,8 @@ function showTransport(){
     byId('wifiFields').hidden=connectionType!=='wifi'||isAndroid;byId('usbFields').hidden=connectionType!=='usb';
   byId('realAddress').required=connectionType==='wifi'&&!isAndroid;byId('usbPort').required=connectionType==='usb';
   for(const button of document.querySelectorAll('[data-transport]'))button.setAttribute('aria-pressed',String(button.dataset.transport===connectionType));
-  byId('wifiSteps').hidden=connectionType!=='wifi'||isAndroid;byId('androidSteps').hidden=!isAndroid;byId('androidFields').hidden=!isAndroid;
+  byId('wifiSteps').hidden=connectionType!=='wifi'||isAndroid;byId('androidSteps').hidden=!isAndroid;
+  byId('passwordField').hidden=connectionType!=='usb';byId('realPassword').required=connectionType==='usb';
   byId('transportToggle').hidden=isAndroid;
   if(connectionType==='usb')refreshPorts();
 }
@@ -66,8 +69,10 @@ function render() {
   }
   byId('connectButton').disabled=busy;
   byId('connectButton').textContent=busy?'Connecting…':'Connect';
+  byId('fleetUpdates').disabled=busy||!!pending||!!pendingUpdate||!feedHealthy;
   byId('connectForm').hidden=feedHealthy&&dataMode==='real';
   byId('disconnectButton').hidden=!feedHealthy||dataMode!=='real';
+  byId('disconnectButton').disabled=busy||!!pendingUpdate;
   byId('credentialsNote').hidden=feedHealthy&&dataMode==='real';
   byId('wifiSteps').hidden=connectionType!=='wifi'||isAndroid||feedHealthy;
   byId('androidSteps').hidden=!isAndroid||feedHealthy;
@@ -151,11 +156,6 @@ async function poll() {
     if(mode==='real'){byId('connectionStatus').textContent='Connected to '+gunLabel(data.hostPlayer??1)+' · '+(connectionType==='usb'?'USB':'Wi-Fi');byId('connectError').hidden=true;}
     if(pending&&confirmed(pending,devices)){pending=null;byId('notice').textContent=mode==='demo'?'Demo state updated':'Confirmed by device reports';}
     else if(pending&&Date.now()>pending.until){pending=null;byId('notice').textContent='Not confirmed · check device links';}
-    if(pendingUpdate&&data.update?.token===pendingUpdate.token&&data.update.state!=='queued') {
-      const job=data.update;
-      byId('notice').textContent=job.state==='accepted'?(mode==='demo'?'Demo update mode simulated · no hardware changed':'Accepted · wait 3 seconds, then join '+job.ap+' and use the Wi-Fi update guide'):'Update not accepted · '+job.state;
-      pendingUpdate=null;
-    }
     render();
   } catch(error) {
     if(epoch!==generation)return;
@@ -165,26 +165,54 @@ async function poll() {
     byId('connectionStatus').textContent=error.message;
     if(mode==='real'){byId('hostLabel').textContent='Not connected';byId('hostMode').textContent='Real API unavailable';}
     if(pending&&Date.now()>pending.until)pending=null;
-    if(pendingUpdate&&Date.now()>pendingUpdate.until){byId('notice').textContent='No update confirmation · check the requested device Wi-Fi AP';pendingUpdate=null;}
     render();
   } finally {if(epoch===generation)pollTimer=setTimeout(poll,1000);}
 }
-async function requestUpdate(kind,id,confirmedUpdate=false) {
+function requestUpdate(kind,id) {
   if(busy||pending||pendingUpdate||!feedHealthy)return;
-  if(!confirmedUpdate){updateChoice={kind,id};byId('updateQuestion').textContent='Enter Wi-Fi update mode on '+(kind==='gun'?gunLabel(id):'target '+id)+'?';byId('updateConfirm').hidden=false;return;}
-  byId('updateConfirm').hidden=true;busy=true;render();
+  updateSelection=new Set(kind?[kind+':'+id]:[]);byId('updatesConsent').checked=false;byId('updateSelectionError').textContent='';
+  byId('phoneUpdateNote').hidden=!isAndroid;byId('otaPasswordField').hidden=isAndroid||dataMode==='demo';
+  renderUpdateSelection();byId('updatesDialog').showModal();
+}
+function renderUpdateSelection(){
+  const icon=kind=>kind==='gun'?'<path d="M4 8h12l4 4h-8l-3 7H5l2-7H4Z"/>':'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>';
+  put('updateDeviceChoices',[...devices].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id-b.id).map(d=>{
+    const key=d.kind+':'+d.id,allowed=canUpdate(d),name=d.kind==='gun'?gunLabel(d.id):'Target '+d.id;
+    const state=!d.online?'Offline':!d.updateReady?'USB installation required':!d.sharedUpdateReady?'One-time OTA migration':'Ready';
+    return '<label class="update-choice"><input type="checkbox" data-update-select="'+key+'"'+(updateSelection.has(key)&&allowed?' checked':'')+(!allowed?' disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+icon(d.kind)+'</svg><span><strong>'+name+'</strong><small>'+(d.kind==='target'?esc(d.position)+' target':d.id===meta.hostPlayer?'Host · updated last':'Gun firmware')+'</small></span><span class="eligibility">'+state+'</span></label>';
+  }).join(''));
+  const count=devices.filter(d=>canUpdate(d)&&updateSelection.has(d.kind+':'+d.id)).length;
+  byId('updateSelectionCount').textContent=count+' selected';byId('prepareUpdates').textContent=dataMode==='demo'?'Preview '+count+' updates':'Update '+count+' devices';
+  byId('prepareUpdates').disabled=!count||!byId('updatesConsent').checked||(isAndroid&&dataMode==='real');
+}
+function renderOtaJob(){
+  byId('updateJobs').hidden=otaJob.state==='idle';byId('updateBatchState').textContent=dataMode==='demo'?'Demo · no hardware changes':otaJob.state;
+  const paths={success:'<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',error:'<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3h.01"/>',queued:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',spinner:'<circle cx="12" cy="12" r="8" opacity=".2"/><path d="M12 4a8 8 0 0 1 8 8"/>'};
+  put('uploadList',(otaJob.devices??[]).map((d,index)=>{const status=updateStatus(d,otaJob),name=d.kind==='gun'?gunLabel(d.id):'Target '+d.id;
+    const text='<span><strong>'+name+'</strong><small>'+esc(d.ip??'Same arena Wi-Fi')+'</small></span><span class="update-result '+status.icon+'"><svg viewBox="0 0 24 24" class="'+(status.icon==='spinner'?'update-spinner':'')+'" aria-hidden="true">'+paths[status.icon]+'</svg><span>'+esc(status.label)+'</span></span>';
+    return d.state==='failed'?'<button class="upload-row upload-error" data-update-error="'+index+'" title="'+esc(status.error)+'" aria-label="Show '+name+' update error">'+text+'</button>':'<div class="upload-row">'+text+'</div>';
+  }).join(''));
+  byId('otaStatus').textContent=otaJob.error??(otaJob.state==='complete'?(dataMode==='demo'?'Demo update preview · no firmware was uploaded':'All selected devices updated and reporting again'):otaJob.upload?.state==='uploading'?'Uploading · '+otaJob.upload.progress+'%':'');
+}
+async function pollOtaJob(){
+  try{const response=await fetch('/api/ota/status',{signal:AbortSignal.timeout(5000)});if(!response.ok)throw await responseError(response,'Updater unavailable');otaJob=await response.json();pendingUpdate=['idle','complete','failed'].includes(otaJob.state)?null:{fleet:true};renderOtaJob();render();}
+  catch(error){byId('otaStatus').textContent=error.message;}
+  finally{if(pendingUpdate)otaTimer=setTimeout(pollOtaJob,1000);}
+}
+async function startFleetUpdate(){
+  if(busy||pendingUpdate||!byId('updatesConsent').checked)return;
+  let plan;try{plan=planUpdates(devices,[...updateSelection],meta.hostPlayer);}catch(error){byId('updateSelectionError').textContent=error.message;return;}
+  if(isAndroid&&dataMode==='real')return;
+  busy=true;render();
   try {
-    let result;
-    if(dataMode==='demo')result=demo.maintenance(kind,id);
+    if(dataMode==='demo'){otaJob={state:'complete',devices:plan.map(d=>({...d,state:'simulated'}))};renderOtaJob();}
     else {
-      const response=await fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'},body:new URLSearchParams({kind,id}),signal:AbortSignal.timeout(requestTimeout())});
-      if(!response.ok)throw await responseError(response,'Update failed');
-      result=await response.json();
+      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value}),signal:AbortSignal.timeout(8000)});
+      if(!response.ok)throw await responseError(response,'Update failed');otaJob=await response.json();pendingUpdate={fleet:true};clearTimeout(otaTimer);pollOtaJob();
     }
-    pendingUpdate={...result,until:Date.now()+6000};
-    byId('notice').textContent='Update mode queued · waiting for device acknowledgement';
-  }catch(error){byId('notice').textContent='Update failed · '+error.message;}
-  finally{busy=false;render();}
+    byId('updatesDialog').close();
+  }catch(error){byId('updateSelectionError').textContent=error.message;}
+  finally{byId('otaPassword').value='';busy=false;render();}
 }
 document.querySelectorAll('[data-source]').forEach(button=>button.addEventListener('click',()=>chooseSource(button.dataset.source)));
 byId('connectForm').addEventListener('submit',async event=>{
@@ -192,11 +220,11 @@ byId('connectForm').addEventListener('submit',async event=>{
   if(connectionType==='usb'&&!byId('usbResetConsent').checked){byId('connectError').textContent='Confirm the possible USB restart before connecting';byId('connectError').hidden=false;return;}
   generation++;inflight?.abort();clearTimeout(pollTimer);devices=[];meta={};feedHealthy=false;dataMode='real';busy=true;byId('connectError').hidden=true;byId('connectionStatus').textContent='Connecting over '+(connectionType==='usb'?'USB':'Wi-Fi')+'…';render();
   try {
-    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({transport:connectionType,url:byId('realAddress').value,password:byId('realPassword').value,port:byId('usbPort').value,confirmReset:byId('usbResetConsent').checked,ssid:'LaserGame-'+byId('androidGun').value,wifiPassword:byId('androidWifiPassword').value||byId('realPassword').value}),signal:AbortSignal.timeout(isAndroid?65000:connectionType==='usb'?18000:5000)});
+    const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({transport:connectionType,url:byId('realAddress').value,password:connectionType==='usb'?byId('realPassword').value:'',port:byId('usbPort').value,confirmReset:byId('usbResetConsent').checked}),signal:AbortSignal.timeout(connectionType==='usb'?18000:8000)});
     if(!response.ok)throw await responseError(response,'Connection failed');
     busy=false;chooseSource('real');
   }catch(error){busy=false;chooseSource('real');byId('connectError').textContent=(error.code?'['+error.code+'] ':'')+error.message;byId('connectError').hidden=false;}
-  finally{byId('realPassword').value='';byId('androidWifiPassword').value='';busy=false;render();}
+  finally{byId('realPassword').value='';busy=false;render();}
 });
 document.querySelectorAll('[data-transport]').forEach(button=>button.addEventListener('click',async()=>{
   if(busy||pending||pendingUpdate||connectionType===button.dataset.transport)return;
@@ -205,11 +233,18 @@ document.querySelectorAll('[data-transport]').forEach(button=>button.addEventLis
   connectionType=button.dataset.transport;showTransport();chooseSource('real');
 }));
 byId('refreshPorts').addEventListener('click',refreshPorts);
-byId('disconnectButton').addEventListener('click',async()=>{if(busy)return;await fetch('/api/disconnect',{method:'POST',headers:{'X-LaserGame-Control':'1'}});chooseSource('real');});
+byId('disconnectButton').addEventListener('click',async()=>{if(busy||pendingUpdate)return;await fetch('/api/disconnect',{method:'POST',headers:{'X-LaserGame-Control':'1'}});chooseSource('real');});
 byId('playerOverview').addEventListener('click',event=>{const button=event.target.closest('[data-select]');if(button){selected=Number(button.dataset.select);render();}});
 byId('equipment').addEventListener('click',event=>{const button=event.target.closest('[data-update-id]');if(button&&!button.disabled)requestUpdate(button.dataset.kind,Number(button.dataset.updateId));});
-byId('cancelUpdate').addEventListener('click',()=>{byId('updateConfirm').hidden=true;updateChoice=null;});
-byId('confirmUpdate').addEventListener('click',()=>{if(updateChoice)requestUpdate(updateChoice.kind,updateChoice.id,true);});
+byId('fleetUpdates').addEventListener('click',()=>requestUpdate());
+byId('closeUpdates').addEventListener('click',()=>{byId('otaPassword').value='';byId('updatesDialog').close();});
+byId('updatesDialog').addEventListener('cancel',()=>{byId('otaPassword').value='';});
+byId('updatesConsent').addEventListener('change',renderUpdateSelection);
+byId('updateDeviceChoices').addEventListener('change',event=>{const key=event.target.dataset.updateSelect;if(key){event.target.checked?updateSelection.add(key):updateSelection.delete(key);renderUpdateSelection();}});
+document.querySelectorAll('[data-update-preset]').forEach(button=>button.addEventListener('click',()=>{updateSelection=new Set(devices.filter(d=>canUpdate(d)&&(button.dataset.updatePreset==='both'||d.kind===button.dataset.updatePreset)).map(d=>d.kind+':'+d.id));renderUpdateSelection();}));
+byId('prepareUpdates').addEventListener('click',startFleetUpdate);
+byId('uploadList').addEventListener('click',event=>{const button=event.target.closest('[data-update-error]');if(!button)return;const device=otaJob.devices?.[Number(button.dataset.updateError)];if(!device)return;byId('updateErrorTitle').textContent=(device.kind==='gun'?gunLabel(device.id):'Target '+device.id)+' update failed';byId('updateErrorDetail').textContent=device.error??otaJob.error??'No update confirmation';byId('updateErrorDialog').showModal();});
+byId('closeUpdateError').addEventListener('click',()=>byId('updateErrorDialog').close());
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>selectView(button.dataset.view)));
 document.querySelector('.brand').addEventListener('click',event=>{event.preventDefault();selectView('scores');});
 document.querySelectorAll('[data-topic]').forEach(button=>button.addEventListener('click',()=>{

@@ -70,7 +70,7 @@ class Fleet {
         entry->uptime = packet.value; entry->hasUptime = true; entry->uptimeAt = now;
         break;
       case Capabilities:
-        if (packet.value <= 3) { entry->capabilities = packet.value; entry->capabilitiesAt = now; }
+        if (packet.value <= 7) { entry->capabilities = packet.value; entry->capabilitiesAt = now; }
         break;
       default: break;
     }

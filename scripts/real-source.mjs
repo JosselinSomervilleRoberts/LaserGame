@@ -6,7 +6,7 @@ function transportError(error) {
   const code=error.cause?.code??error.code;
   if(error.name==='TimeoutError'||error.name==='AbortError'||code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT')return new ConnectionError('TIMEOUT','The gun API did not respond within 3 seconds. Join its LaserGame Wi-Fi network first, keep the gun powered, then retry.');
   if(code==='ECONNREFUSED')return new ConnectionError('CONNECTION_REFUSED','The address is reachable but its API port is closed. Check the gun firmware and API startup.');
-  return new ConnectionError('NETWORK_UNREACHABLE','Cannot reach the gun API. Join its LaserGame Wi-Fi network and check the address; USB alone does not connect the website.');
+  return new ConnectionError('NETWORK_UNREACHABLE','Cannot reach the gun Wi-Fi API. Join its LaserGame Wi-Fi network and check the address.');
 }
 export function validateHost(text,{allowLoopback=false}={}) {
   let url;
@@ -26,7 +26,7 @@ export async function readBounded(response) {
   return text;
 }
 export function validateSnapshot(status,text) {
-  if(status===401||status===403)throw new ConnectionError('AUTH_FAILED','The gun rejected the API password. Use user admin and the configured API password.');
+  if(status===401||status===403)throw new ConnectionError('AUTH_FAILED','Access rejected. Join the gun Wi-Fi; password-free access requires firmware 3.5+. Older firmware requires its API password.');
   if(status===404)throw new ConnectionError('API_NOT_FOUND','This device does not expose /api/devices. Check the address and install the current API firmware.');
   if(status===503)throw new ConnectionError('HOST_BUSY','The gun API reports low memory or is busy. Wait a moment and retry.');
   if(status!==200)throw new ConnectionError('HTTP_ERROR','The gun API returned HTTP '+status+'.');
@@ -37,7 +37,7 @@ export function validateSnapshot(status,text) {
 export async function requestHost(config,path,{method='GET',body}={}) {
   let response;
   try {
-    response=await fetch(config.origin+path,{method,redirect:'error',signal:AbortSignal.timeout(3000),headers:{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64'),...(method==='POST'?{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'}:{})},body});
+    response=await fetch(config.origin+path,{method,redirect:'error',signal:AbortSignal.timeout(3000),headers:{...(config.password?{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64')}:{}),...(method==='POST'?{'Content-Type':'application/x-www-form-urlencoded','X-LaserGame-Control':'1'}:{})},body});
   } catch(error) {
     throw transportError(error);
   }

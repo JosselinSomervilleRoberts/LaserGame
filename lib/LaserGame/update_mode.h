@@ -3,6 +3,10 @@
 
 namespace lasergame {
 enum UpdateReply : uint8_t { UpdateAccepted = 1, UpdateBusy = 2, UpdateDisabled = 3 };
+inline uint8_t maintenanceAddress(uint8_t slot, bool host) { return host ? 1 : slot < 32 ? 20 + slot : 0; }
+inline bool maintenanceExpired(uint32_t now, uint32_t waitingAt, uint32_t idleAt, bool connected, bool uploading) {
+  return !uploading && (elapsed(now,idleAt,120000) || (!connected && elapsed(now,waitingAt,30000)));
+}
 struct UpdateMode {
   uint32_t token = 0, requestedAt = 0;
   bool pending = false;

@@ -125,6 +125,7 @@ void setup() {
   connection.state = lasergame::targetState(connection.baseHue, false, true, false, true);
   connection.restore(lasergame::Mac(gun));
   savedGun = connection.paired ? connection.gun : lasergame::Mac();
+  Serial.printf("LaserGame target 3.5 ID=%u position=%u sibling=%u gun=%u\n", selfId, connection.position, connection.sibling.bytes[5], connection.gun.bytes[5]);
   FastLED.addLeds<WS2812, kLedPin, GRB>(leds, kLedCount);
   irrecv.enableIRIn();
   if (!radio.begin(lasergame::Mac(self), OnDataRecv)) Serial.println("ESP-NOW initialization failed");
@@ -155,11 +156,16 @@ void loop() {
     irrecv.disableIRIn(); esp_now_deinit(); radio.ready = false;
     digitalWrite(kAliveLed, LOW); digitalWrite(kLinkLed, HIGH);
     fill_solid(leds, kLedCount, CRGB::Black); FastLED.show();
-    maintenanceMode = true; maintenance.begin("target", selfId);
+    maintenanceMode = true; maintenance.begin("target", selfId, uint8_t(updateMode.token));
     return;
   }
   connection.tick(now);
   radio.flush(connection.out);
+  static bool reportedOnline = false;
+  if (reportedOnline != connection.online) {
+    reportedOnline = connection.online;
+    Serial.printf("Target %u link=%s gun=%u\n", selfId, reportedOnline ? "online" : "offline", connection.gun.bytes[5]);
+  }
   savePairing();
   handleIr(now);
   if (connection.online) hitDelivery.tick(connection.gun, connection.out, now);
@@ -176,7 +182,7 @@ void loop() {
     radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Resources,
       min(uint32_t(ESP.getFreeHeap()), uint32_t(65535)) | (min(maxServiceGap, uint32_t(65535)) << 16)));
     radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Uptime, now / 1000));
-    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Capabilities, 2 | uint32_t(lasergame::passwordConfigured())));
+    radio.send(lasergame::hostMac(), lasergame::Packet(lasergame::Capabilities, 6 | uint32_t(lasergame::passwordConfigured())));
     maxServiceGap = 0;
     lastTelemetry = now;
   }

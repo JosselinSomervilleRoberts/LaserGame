@@ -3,11 +3,13 @@
 Host tests cover the shared packet/state machines and dashboard rendering.
 Firmware builds validate the actual ESP8266 API and library versions. Neither
 proves wiring, battery stability, RF range, WS2812 interrupt timing or real OTA.
-One gun has passed USB upload, configuration read-back and API startup checks.
-The full target/game/OTA acceptance checklist has not been run.
-Gun 5's API was reached from a phone with a static IP. DHCP remains unresolved.
-Gun 5's USB API 3.3 passed repeated read-only snapshot checks and an exact EEPROM
-sector comparison. USB controls/load and the Android app still need acceptance.
+Gun 5 runs 3.5 with verified flash hash, unchanged EEPROM and live USB snapshots.
+Its phone API worked with a static IP; DHCP remains unresolved. Front Target 17
+also passed USB upload, unchanged EEPROM and 3.5 boot checks; it remains paired
+to Gun 9 with sibling 18. Full radio/game/OTA acceptance has not been run.
+The shared uploader needs real temporary-address, three-client AP load,
+transfer/reboot and host-last recovery checks. Android reconnect/5G also needs
+physical acceptance of the new app.
 
 Before a game, test one gun and a reciprocal front/back pair, then all players:
 
@@ -52,6 +54,14 @@ Before a game, test one gun and a reciprocal front/back pair, then all players:
       return and verify current reports. Repeat with the static-IP workaround,
       denied permission, cancelled Wi-Fi prompt, wrong ID/password, gun power
       loss and reconnect. Export diagnostics and inspect unknown/stale states.
+- [ ] Android 1.1 / firmware 3.5: no app password or host ID input. Power the gun
+      off/on, rejoin the same Wi-Fi and verify automatic recovery without closing
+      the app. Late replies from the old network must not revive stale state.
+- [ ] Shared OTA: select one target, then two kits, then all equipment. Stay on
+      the host Wi-Fi throughout; verify only one board associates for an update
+      at a time, exact role/identity, successful upload, fresh recovery report
+      and host-last order. Wrong password/identity and interrupted uploads must
+      halt the remaining queue. Blue+black must not enter maintenance on boot.
 - [ ] Wireless laptop: game subnet uses the gun Wi-Fi interface while the
       internet default route uses Ethernet/a second Wi-Fi adapter. Verify live
       reports and internet together. Do not change the gun's radio channel.

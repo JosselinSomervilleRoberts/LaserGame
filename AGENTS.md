@@ -50,7 +50,13 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     API password, and never auto-repeat an ambiguous command. Serial open can
     reset a CH340 board; require explicit UI acknowledgement first.
 13. Android must use per-network sockets, not process-wide network binding.
+    Re-discover the joined arena network after loss; reject stale handles.
+    Game access trusts the protected arena Wi-Fi, not a second API password.
     Never expose the native bridge to remote pages or persist passwords.
+14. Shared OTA stops gameplay/ESP-NOW on the updating device and gives it a
+    unique temporary address on the existing host AP. Update one board at a
+    time, require authenticated maintenance identity and confirmed upload/
+    recovery before advancing, preserve pairings, and update the host last.
 
 ## Verification
 

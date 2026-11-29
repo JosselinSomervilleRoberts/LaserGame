@@ -106,7 +106,7 @@ saturate at 65535. Match IDs distinguish rounds, not cryptographic replay defens
 | 74 | equipment → host gun | validated RX low16 / invalid+overflow high16 |
 | 75 | equipment → host gun | free heap low16 / longest service gap high16 |
 | 76 | equipment → host gun | uptime seconds |
-| 77 | equipment → host gun | bit 0 OTA configured; bit 1 remote update entry supported |
+| 77 | equipment → host gun | bit 0 OTA configured; bit 1 remote entry; bit 2 shared-network OTA |
 | 80 / 81 | host ↔ equipment | update request token / echoed token plus low-byte status |
 
 Status (70): gun hue low8; front/rear online bits 8/9; playing/alive/lights bits
@@ -119,7 +119,18 @@ RX/drop, heap/gap and kills/deaths wire fields are 16-bit; scores are signed32.
 Unknown/missing fields are emitted as null. Maximum registry: 32 devices.
 Unknown measurements (battery, RSSI) are not invented.
 
+Shared OTA (firmware 3.5+): request-token low byte allocates a unique client
+address 20..51 from the host's registry slot; address 1 denotes the host itself.
+An updating client disables ESP-NOW/gameplay, joins the existing protected host
+AP on channel 1 with a static address, and starts password-protected ArduinoOTA.
+The host keeps its existing AP/SSID during its own final update. Four AP clients
+allow the laptop/phone plus one updating board; update sequentially, not all at
+once. Successful transfer and fresh post-reboot reports are required before
+advancing. Old capabilities=3 use the legacy per-device AP and need migration.
+
 Controls are accepted only from the configured controller MAC (EEPROM 24..29,
-fallback gun 1) or configured host gun. HTTP/AP are password-protected; modifying
-HTTP requests require a non-simple control header, with no CORS. ESP-NOW is
+fallback gun 1) or configured host gun. From 3.5, game HTTP trusts clients in the
+protected arena AP subnet without a second password; anybody on that Wi-Fi can
+control the game. Modifying requests require a non-simple control header, with
+no CORS. USB debug and OTA retain their private password. ESP-NOW is
 unencrypted and MACs can be spoofed: use a trusted local arena, not the internet.

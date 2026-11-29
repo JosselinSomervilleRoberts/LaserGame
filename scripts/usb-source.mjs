@@ -14,11 +14,12 @@ export class UsbSource {
   constructor(port,password){
     this.port=port;this.password=password;this.nextId=0;this.pending=new Map();this.closed=false;
     this.process=spawn('uv',['run','--locked','python',bridge,'--port',port],{cwd:root,stdio:['pipe','pipe','ignore']});
-    const fail=error=>{this.closed=true;for(const job of this.pending.values()){clearTimeout(job.timer);job.reject(error);}this.pending.clear();};
+    const fail=error=>{this.closed=true;this.password='';for(const job of this.pending.values()){clearTimeout(job.timer);job.reject(error);}this.pending.clear();};
     createInterface({input:this.process.stdout}).on('line',line=>{
       if(line.length>70000){this.close();fail(new ConnectionError('RESPONSE_TOO_LARGE','USB response too large.'));return;}
       let result;try{result=JSON.parse(line);}catch{return;}
       const error=result.error?new ConnectionError(result.error.code,result.error.message):null;
+      if(error&&['USB_DISCONNECTED','USB_PORT_MISSING','USB_PORT_BUSY'].includes(error.code)){this.close();fail(error);return;}
       if(!result.id&&error){fail(error);return;}
       const job=this.pending.get(result.id);if(!job)return;
       clearTimeout(job.timer);this.pending.delete(result.id);error?job.reject(error):job.resolve(result);

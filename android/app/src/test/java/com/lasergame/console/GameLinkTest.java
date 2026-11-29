@@ -1,0 +1,30 @@
+package com.lasergame.console;
+import org.junit.Test;
+import static org.junit.Assert.*;
+public class GameLinkTest {
+    @Test public void rejoinRecoversWithoutAppRestart() {
+        GameLink<String> link = new GameLink<>();
+        GameLink.Ticket<String> first = link.select("wifi-1"); assertTrue(link.confirm(first,5));
+        link.lost("wifi-1"); assertFalse(link.connected());
+        GameLink.Ticket<String> second = link.select("wifi-2"); assertTrue(link.confirm(second,5));
+        assertTrue(link.connected()); assertEquals(5,link.host());
+        assertFalse(link.confirm(first,5));
+    }
+    @Test public void lateLostOrFailedCallbackCannotClearNewNetwork() {
+        GameLink<String> link = new GameLink<>();
+        GameLink.Ticket<String> first = link.select("wifi-1"), second = link.select("wifi-2");
+        assertTrue(link.confirm(second,6)); link.lost("wifi-1"); link.fail(first);
+        assertTrue(link.connected()); assertEquals(6,link.host());
+    }
+    @Test public void timeoutRetriesSameNetworkWithFreshGeneration() {
+        GameLink<String> link = new GameLink<>();
+        GameLink.Ticket<String> first = link.select("wifi"); link.confirm(first,5); link.fail(first);
+        assertFalse(link.connected());
+        assertTrue(link.confirm(link.select("wifi"),5)); assertFalse(link.confirm(first,5));
+    }
+    @Test public void invalidHostAndCancelledReplyCannotConnect() {
+        GameLink<String> link = new GameLink<>(); GameLink.Ticket<String> first = link.select("wifi");
+        assertFalse(link.confirm(first,10)); link.clear(); assertFalse(link.confirm(first,5));
+        assertFalse(link.connected());
+    }
+}

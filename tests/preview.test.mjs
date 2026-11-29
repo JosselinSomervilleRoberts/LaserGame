@@ -64,3 +64,8 @@ test('USB simulated data cannot become the real source',async t=>{
   const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:'mock'}],openUsb:()=>usb}));
   assert.equal((await post(url+'/api/connect',{transport:'usb',port:'mock',password:'test-password',confirmReset:true})).status,502);assert.equal(closed,true);
 });
+test('Wi-Fi mode needs no second password and sends no Authorization header',async t=>{
+  const upstream=await listen(t,createServer((req,res)=>{assert.equal(req.headers.authorization,undefined);res.end(JSON.stringify({demo:false,protocol:4,devices:[]}));}));
+  const url=await listen(t,createPreviewServer({allowLoopback:true}));
+  assert.equal((await post(url+'/api/connect',{transport:'wifi',url:upstream})).status,200);
+});

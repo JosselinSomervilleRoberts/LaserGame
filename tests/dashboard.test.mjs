@@ -6,12 +6,13 @@ import {rankPlayers,deviceState,confirmed,uptime,scoreKnown,playerRoster,playerS
 
 const model=readFileSync(new URL('../web/model.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
 const demoScript=readFileSync(new URL('../web/demo.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
+const updatesScript=readFileSync(new URL('../web/updates.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
 const script=readFileSync(new URL('../web/app.js',import.meta.url),'utf8').replace(/^import .*?;\n/gm,'').replace(/poll\(\);\s*$/,'');
 function page(fetch=async()=>{throw new Error('offline');},android=false){
   const elements=new Map();
-  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',dataset:{},className:'',hidden:false,disabled:false,handlers:{},addEventListener(event,handler){this.handlers[event]=handler;},focus(){this.focused=true;},classList:{toggle(){}},setAttribute(){}});return elements.get(id);};
+  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',dataset:{},className:'',hidden:false,disabled:false,handlers:{},showModal(){this.open=true;},close(){this.open=false;},addEventListener(event,handler){this.handlers[event]=handler;},focus(){this.focused=true;},classList:{toggle(){}},setAttribute(){}});return elements.get(id);};
   const context=vm.createContext({fetch,isAndroid:android,URLSearchParams,AbortSignal,AbortController,Date,Blob,URL,structuredClone,clearTimeout(){},location:{hash:''},confirm(){return true;},setTimeout(){},document:{getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
-  vm.runInContext(model+'\n'+demoScript+'\n'+script,context);
+  vm.runInContext(model+'\n'+demoScript+'\n'+updatesScript+'\n'+script,context);
   return {elements,run(code){return vm.runInContext(code,context);}};
 }
 const gun={kind:'gun',protocol:4,id:1,mac:'32:32:32:32:32:01',online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
@@ -129,8 +130,22 @@ test('Android starts in real mode with native connection instructions',()=>{
   const p=page(undefined,true);
   assert.equal(p.run('dataMode'),'real');
   assert.equal(p.elements.get('transportToggle').hidden,true);
-  assert.equal(p.elements.get('androidFields').hidden,false);
+  assert.equal(p.elements.get('passwordField').hidden,true);
   assert.equal(p.elements.get('realAddress').required,false);
+});
+test('Wi-Fi connection submits no password or host number',async()=>{
+  let data;const p=page(async(url,options)=>{if(url==='/api/connect')data=JSON.parse(options.body);return {ok:true,json:async()=>url==='/api/connect'?{connected:true}:{demo:false,hostPlayer:5,devices:[]}};});
+  await p.elements.get('connectForm').handlers.submit({preventDefault(){}});
+  assert.equal(data.password,'');assert.ok(!('ssid' in data));assert.ok(!('hostPlayer' in data));
+});
+test('fleet selection requires stable-power acknowledgement and demo never uploads',async()=>{
+  const p=page(()=>assert.fail('Demo must not upload'));
+  p.run('dataMode="demo";demo.control("stop");devices=demo.snapshot().devices;meta=demo.snapshot();feedHealthy=true;requestUpdate()');
+  assert.equal(p.elements.get('updatesDialog').open,true);
+  assert.equal(p.elements.get('prepareUpdates').disabled,true);
+  p.run('updateSelection=new Set(["gun:1","target:19"]);byId("updatesConsent").checked=true;renderUpdateSelection()');
+  await p.run('startFleetUpdate()');assert.equal(p.elements.get('updatesDialog').open,false);
+  assert.match(p.elements.get('uploadList').innerHTML,/Demo preview/);
 });
 test('failed dashboard startup has a visible error and reload action',()=>{
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');

@@ -1,0 +1,54 @@
+import {spawn} from 'node:child_process';
+import {readFileSync,existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {requestHost,ConnectionError} from './real-source.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url));
+export function firmwareImage(kind){
+  if(!['gun','target'].includes(kind))throw new ConnectionError('INVALID_DEVICE','Choose gun or target firmware.');
+  const role=kind==='gun'?'gun':'plastron';
+  const path=fileURLToPath(new URL('../.pio/build/'+role+'/firmware.bin',import.meta.url));
+  let image;try{image=readFileSync(path);}catch{throw new ConnectionError('FIRMWARE_MISSING','Build normal firmware first: uv run pio run -e '+role);}
+  if(image.length<4096||image.length>1044464||image[0]!==0xe9||existsSync(path+'.signed'))throw new ConnectionError('INVALID_FIRMWARE','The role image is invalid or has an unexpected signed sidecar. Rebuild it.');
+  return {path,role,bytes:image.length,sha256:createHash('sha256').update(image).digest('hex')};
+}
+function configuredPassword(){
+  try{const text=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=text.match(/^\s*#define\s+LASERGAME_PASSWORD\s+("(?:[^"\\]|\\.)*")/m);if(match)return JSON.parse(match[1]);}catch{}
+  return '';
+}
+export async function verifyMaintenance(config,kind,id){
+  const response=await requestHost(config,'/');
+  if(response.status===401||response.status===403)throw new ConnectionError('OTA_AUTH_FAILED','The maintenance password was rejected.');
+  let descriptor;try{descriptor=JSON.parse(response.text);}catch{throw new ConnectionError('WRONG_NETWORK','Join the selected device maintenance Wi-Fi first.');}
+  const identity=descriptor.hostname??descriptor.ap;
+  if(response.status!==200||descriptor.mode!=='maintenance'||identity!=='lasergame-'+kind+'-'+id||descriptor.otaPort!==8266)throw new ConnectionError('WRONG_DEVICE','The maintenance API does not match the selected device. No firmware was sent.');
+}
+export class OtaUploads {
+  constructor({verify=verifyMaintenance,image=firmwareImage,launch=spawn}={}){this.verify=verify;this.image=image;this.launch=launch;this.job=null;this.process=null;}
+  status(){return this.job??{state:'idle'};}
+  async start(input){
+    if(['checking','uploading'].includes(this.job?.state))throw new ConnectionError('OTA_BUSY','One upload is already in progress.');
+    if(!['gun','target'].includes(input.kind)||!Number.isInteger(input.id)||input.id<1||input.id>(input.kind==='gun'?9:254)||input.confirmed!==true)throw new ConnectionError('INVALID_DEVICE','Confirm a valid selected device before uploading.');
+    const password=input.password||configuredPassword();
+    if(typeof password!=='string'||!password.length||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Enter the OTA password, or configure it privately on this laptop.');
+    this.job={state:'checking',kind:input.kind,id:input.id,progress:0,ap:'lasergame-'+input.kind+'-'+input.id};
+    try{
+      const image=this.image(input.kind);
+      const ip=input.ip??'192.168.4.1';
+      if(!/^192\.168\.4\.(1|2\d|3\d|4\d|50|51)$/.test(ip))throw new ConnectionError('INVALID_ADDRESS','Invalid shared maintenance address.');
+      await this.verify({origin:'http://'+ip,password},input.kind,input.id);
+      this.job={...this.job,state:'uploading',bytes:image.bytes,sha256:image.sha256};
+      const process=this.launch('uv',['run','--locked','python',fileURLToPath(new URL('./ota_upload.py',import.meta.url))],{cwd:root,stdio:['pipe','pipe','ignore']});
+      this.process=process;
+      const timeout=setTimeout(()=>{this.job={...this.job,state:'failed',error:'Upload timed out. It was not repeated; check the device before retrying.'};process.kill();},180000);
+      let acknowledged=false;
+      createInterface({input:process.stdout}).on('line',line=>{try{const data=JSON.parse(line);if(Number.isFinite(data.progress))this.job.progress=Math.max(0,Math.min(100,data.progress));if(data.done===true)acknowledged=true;}catch{}});
+      const finish=code=>{clearTimeout(timeout);this.process=null;if(this.job.state==='failed')return;const good=acknowledged&&code===0;this.job={...this.job,state:good?'complete':'failed',error:good?null:'No successful OTA result. Check power/network before retrying; no automatic repeat.'};};
+      process.on('close',finish);process.on('error',()=>finish(1));process.stdin.on('error',()=>finish(1));
+      process.stdin.end(JSON.stringify({image:image.path,password,ip})+'\n');
+      return this.status();
+    }catch(error){this.job={...this.job,state:'failed',error:error.message};throw error;}
+  }
+  close(){if(this.process){this.job={...this.job,state:'failed',error:'Uploader closed; check the device before retrying.'};this.process.kill();this.process=null;}}
+}

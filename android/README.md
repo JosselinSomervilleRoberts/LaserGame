@@ -10,11 +10,10 @@ on Android's default network, so 4G/5G remains available to other apps.
 Install the locally built `app/build/outputs/apk/debug/app-debug.apk` on your
 phone. This is a signed development APK, not a Play Store release.
 
-1. Leave mobile data on. Open LaserGame and select Real.
-2. Enter the host gun ID (the configured gun is **5**) and API password.
-   Leave the separate Wi-Fi password blank when both passwords are the same.
-3. Connect. Approve nearby-Wi-Fi access and Android's network connection dialog.
-   Android 10–12 require location permission/system location for Wi-Fi discovery.
+1. Install gun firmware 3.5+ for password-free game access.
+2. Join the gun Wi-Fi in Android settings. Leave mobile data on.
+3. Open LaserGame → Real. It detects the host ID automatically; no app password,
+   gun number, nearby-Wi-Fi or location permission is needed.
 4. Look for Real · connected and device reports. Controls remain disabled for
    stale/offline equipment; a queued command still needs a device report.
 
@@ -23,8 +22,10 @@ network and verifies the reported host ID. The current gun's DHCP failure is
 not fixed by this app: keep the working static-IP workaround until firmware is
 repaired. A new automatic Wi-Fi join can still fail without a DHCP lease.
 
-Disconnect releases the app's network request. No passwords are saved to disk,
-backups or exports. Export diagnostics opens Android's share chooser.
+After power/Wi-Fi loss, rejoin the arena Wi-Fi; polling acquires the new network
+handle without closing or reconfiguring the app. Disconnect pauses access until
+Connect is pressed. Wi-Fi settings remain owned by the user/OS. Export diagnostics
+opens the Android share chooser. Firmware uploads run on the laptop console.
 There is no background monitoring service; reopening/reconnecting may be needed
 after Android suspends the app. Gameplay never depends on the app staying open.
 
@@ -47,9 +48,9 @@ ship UI changes; the laptop reads those assets directly.
 JavaScript fetch and a plain WebView cannot select Android's local-only Wi-Fi
 network reliably while cellular is the default. Expo would need a custom native
 module and development build, not Expo Go. This small native shell avoids a
-second React UI and reuses the dashboard. It uses `WifiNetworkSpecifier` for
-joining and `Network.openConnection` for each game request; it never calls
-`bindProcessToNetwork`.
+second React UI and reuses the dashboard. It discovers the already-joined network
+and uses `Network.openConnection` for each game request, never
+`bindProcessToNetwork`. Generation checks reject late replies from lost networks.
 
 Only bundled assets can load in the WebView. The native bridge accepts an
 explicit API path/method allowlist; cleartext HTTP is restricted to
