@@ -11,22 +11,22 @@ class Maintenance {
  public:
   bool enabled = false;
   AsyncWebServer web{80};
-  bool begin(const char* role, uint8_t id = 0, uint8_t address = 0) {
+  bool begin(const char* role, uint8_t id = 0, uint8_t address = 0, uint8_t main = LASERGAME_HOST_PLAYER, uint8_t channel = 1) {
     if (!passwordConfigured()) { Serial.println("Set config/secrets.h to enable OTA"); return false; }
     WiFi.persistent(false);
     const String hostname = String("lasergame-") + role + "-" + (id ? String(id) : String(ESP.getChipId(), HEX));
-    const bool host = !strcmp(role, "gun") && id == LASERGAME_HOST_PLAYER;
+    const bool host = !strcmp(role, "gun") && id == main;
     const bool shared = (host && address == 1) || (address >= 20 && address <= 51);
     sharedClient = shared && !host;
-    const String ap = shared ? "LaserGame-" + String(LASERGAME_HOST_PLAYER) : hostname;
+    const String ap = shared ? "LaserGame-" + String(main) : hostname;
     if (sharedClient) {
       WiFi.mode(WIFI_STA);
       if (!WiFi.config(IPAddress(192,168,4,address),IPAddress(192,168,4,1),IPAddress(255,255,255,0))) return false;
       WiFi.setAutoReconnect(true);
-      WiFi.begin(ap.c_str(), LASERGAME_WIFI_PASSWORD, 1);
+      WiFi.begin(ap.c_str(), LASERGAME_WIFI_PASSWORD, channel);
     } else {
       WiFi.mode(host && shared ? WIFI_AP_STA : WIFI_AP);
-      if (!startAccessPoint(ap, shared ? 4 : 1)) return false;
+      if (!startAccessPoint(ap, shared ? 4 : 1,channel)) return false;
     }
     wifi_set_sleep_type(NONE_SLEEP_T);
     ArduinoOTA.setHostname(hostname.c_str());

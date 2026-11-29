@@ -10,6 +10,8 @@ test:
 	.build/test_scoring
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_local_api.cpp -o .build/test_local_api
 	.build/test_local_api
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_lifecycle.cpp -o .build/test_lifecycle
+	.build/test_lifecycle
 	uv run --locked python -m unittest discover -s tests -p 'test_*.py'
 	$(NODE) --test tests/*.test.mjs
 .PHONY: build ui

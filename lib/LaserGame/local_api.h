@@ -52,7 +52,7 @@ inline bool parseLocalRequest(char* line, LocalRequest& result) {
   return true;
 }
 struct FormFields {
-  char keys[3][12] = {}, values[3][64] = {};
+  char keys[3][12] = {}, values[3][193] = {};
   uint8_t count = 0;
   const char* get(const char* key) const {
     for (uint8_t i = 0; i < count; ++i) if (!strcmp(keys[i], key)) return values[i];
@@ -82,7 +82,7 @@ inline bool parseForm(const char* body, FormFields& form) {
     const char* end = strchr(body, '&'); if (!end) end = body + strlen(body);
     const char* equal = static_cast<const char*>(memchr(body, '=', size_t(end - body)));
     if (!equal || !decodeForm(body, size_t(equal - body), form.keys[form.count], 12) ||
-        !decodeForm(equal + 1, size_t(end - equal - 1), form.values[form.count], 64)) return false;
+        !decodeForm(equal + 1, size_t(end - equal - 1), form.values[form.count], 193)) return false;
     for (uint8_t i = 0; i < form.count; ++i) if (!strcmp(form.keys[i], form.keys[form.count])) return false;
     ++form.count;
     if (*end && !end[1]) return false;

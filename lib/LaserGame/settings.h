@@ -13,6 +13,12 @@
 #ifndef LASERGAME_HOST_PLAYER
 #define LASERGAME_HOST_PLAYER 1
 #endif
+#ifndef LASERGAME_HOME_SSID
+#define LASERGAME_HOME_SSID ""
+#endif
+#ifndef LASERGAME_HOME_PASSWORD
+#define LASERGAME_HOME_PASSWORD ""
+#endif
 static_assert(LASERGAME_HOST_PLAYER >= 1 && LASERGAME_HOST_PLAYER <= 9, "Host player must be 1..9");
 namespace lasergame {
 inline bool passwordsValid(const char* api, const char* wifi) {

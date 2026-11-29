@@ -21,10 +21,11 @@ struct Arena {
   GunConnection gun;
   TargetConnection front, back;
   uint32_t now = 100;
+  bool dropFrontPrepareEcho=false,dropBackFinalize=false,dropBackFinalEcho=false;
   Arena() {
     front.position = 1; front.sibling = targetMac(2); front.baseHue = 64;
     back.position = 2; back.sibling = targetMac(1); back.baseHue = 64;
-    gun.state = targetState(64, true, true, true, true);
+    gun.state = targetState(64, true, true, false, true);
   }
   void deliver(Outbox& out, const Mac& from, uint8_t dropId = 0) {
     // Clear before delivering: replies can enqueue into the original sender.
@@ -32,6 +33,10 @@ struct Arena {
     out.count = 0;
     for (const auto& message : messages) {
       if (message.packet.idMessage == dropId) continue;
+      if (message.packet.idMessage==PairCommit &&
+          ((dropFrontPrepareEcho && from==targetMac(1) && message.packet.value==2) ||
+           (dropBackFinalize && from==gunMac(1) && message.to==targetMac(2) && message.packet.value==5))) continue;
+      if(message.packet.idMessage==PairCommit&&dropBackFinalEcho&&from==targetMac(2)&&message.packet.value==6)continue;
       if (message.to == gunMac(1)) gun.receive(from, message.packet, now);
       else if (message.to == targetMac(1)) front.receive(from, message.packet, now);
       else if (message.to == targetMac(2)) back.receive(from, message.packet, now);
@@ -47,16 +52,17 @@ struct Arena {
     now += 100;
   }
   void run(int count, uint8_t dropId = 0) { for (int i = 0; i < count; ++i) step(dropId); }
-  void pair() { front.beginPair(gunMac(1), now); run(30); CHECK(gun.ready()); }
+  void beginPair() { gun.requestPairing(now); front.beginPair(gunMac(1),now); }
+  void pair() { beginPair(); run(30); CHECK(gun.ready()); }
 };
 
 static void protocolTests() {
   Packet decoded, original(Hit, 0x12345678);
-  CHECK(decodePacket(reinterpret_cast<uint8_t*>(&original), 8, decoded));
+  CHECK(decodePacket(reinterpret_cast<uint8_t*>(&original), sizeof(Packet), decoded));
   CHECK(decoded.idMessage == Hit && decoded.value == original.value);
   for (int size = 0; size <= 16; ++size)
-    if (size != 8) CHECK(!decodePacket(reinterpret_cast<uint8_t*>(&original), size, decoded));
-  CHECK(!decodePacket(nullptr, 8, decoded));
+    if (size != sizeof(Packet)) CHECK(!decodePacket(reinterpret_cast<uint8_t*>(&original), size, decoded));
+  CHECK(!decodePacket(nullptr, sizeof(Packet), decoded));
   CHECK(!Mac().valid());
   CHECK(isGun(gunMac(9)) && !isGun(gunMac(10)));
   CHECK(isTarget(targetMac(1)) && !isTarget(targetMac(0)));
@@ -88,7 +94,7 @@ static void protocolTests() {
 
 static void connectionTests() {
   Arena arena;
-  arena.front.beginPair(gunMac(1), arena.now);
+  arena.beginPair();
   arena.run(30, Accept); // Lost application accepts must not report ready.
   CHECK(!arena.gun.ready());
   CHECK(!arena.front.online && !arena.back.online);
@@ -154,35 +160,36 @@ static void connectionTests() {
 
 static void pairingTests() {
   Arena arena;
-  arena.front.beginPair(gunMac(1), arena.now);
+  arena.beginPair();
   arena.run(130, InviteBack); // Rear powered off through the pairing window.
-  CHECK(arena.gun.peers[0].paired && !arena.gun.peers[1].paired);
-  arena.run(40);
-  CHECK(arena.gun.ready()); // Late rear target must heal half-pairing.
+  CHECK(!arena.gun.peers[0].mac.valid() && !arena.gun.peers[1].mac.valid());
+  CHECK(arena.gun.pairRevision==0);
+  arena.beginPair(); arena.run(40);
+  CHECK(arena.gun.ready()); // A complete new attempt succeeds without a half-cache.
 
   Arena second;
-  second.front.beginPair(gunMac(1), second.now);
+  second.beginPair();
   second.run(30, InviteBack);
   GunConnection restarted;
   restarted.restore(0, targetMac(1));
-  second.gun = restarted;
+  restarted.restore(1,targetMac(2)); second.gun = restarted;
   second.run(60);
   CHECK(second.gun.ready()); // Reboot a half-paired gun before rear joins.
 
   Arena wrong;
   wrong.gun.receive(targetMac(3), Packet(JoinBack, 64 | (1 << 8)), 100);
   CHECK(!wrong.gun.peers[1].mac.valid());
-  wrong.front.beginPair(gunMac(1), wrong.now);
+  wrong.beginPair();
   wrong.run(20, InviteBack);
   wrong.gun.receive(targetMac(3), Packet(JoinBack, 64 | (1 << 8)), wrong.now);
-  CHECK(!wrong.gun.peers[1].mac.valid());
+  CHECK(wrong.gun.peers[1].mac == targetMac(2) && !wrong.gun.peers[1].paired);
   wrong.gun.receive(targetMac(2), Packet(JoinBack, 96 | (1 << 8)), wrong.now);
-  CHECK(!wrong.gun.peers[1].mac.valid());
+  CHECK(wrong.gun.peers[1].mac == targetMac(2) && !wrong.gun.peers[1].paired);
   wrong.back.receive(targetMac(3), Packet(InviteBack, 1), wrong.now);
   CHECK(!wrong.back.pending);
 
   Arena expired;
-  expired.front.beginPair(gunMac(1), expired.now);
+  expired.beginPair();
   expired.run(150, Accept);
   CHECK(!expired.front.paired && !expired.front.pending && !expired.front.gun.valid());
   CHECK(!expired.gun.peers[0].mac.valid());
@@ -194,16 +201,129 @@ static void pairingTests() {
   CHECK(wrap.gun.ready());
 }
 
+static void explicitPairingTests() {
+  for (bool rearShot : {false,true}) {
+    Arena arena;
+    arena.gun.state = targetState(64,true,true,false,true);
+    arena.gun.restore(0,targetMac(5)); arena.gun.restore(1,targetMac(6));
+    arena.front.restore(gunMac(9)); arena.back.restore(gunMac(9));
+    arena.now=5100;
+    arena.gun.requestPairing(arena.now);
+    if (rearShot) arena.back.pairFromIr(gunMac(1),arena.now);
+    else arena.front.pairFromIr(gunMac(1),arena.now);
+    arena.run(40);
+    CHECK(arena.gun.ready()); CHECK(arena.gun.peers[0].mac==targetMac(1)); CHECK(arena.gun.peers[1].mac==targetMac(2));
+    CHECK(arena.front.gun==gunMac(1)); CHECK(arena.back.gun==gunMac(1));
+    CHECK(arena.gun.pairRevision==1);
+  }
+  Arena failed;
+  failed.gun.state=targetState(64,true,true,false,true);
+  failed.gun.restore(0,targetMac(5)); failed.gun.restore(1,targetMac(6));
+  failed.front.restore(gunMac(9)); failed.back.restore(gunMac(9));
+  failed.now=5100;
+  failed.gun.requestPairing(failed.now); failed.front.pairFromIr(gunMac(1),failed.now);
+  failed.run(150,Accept);
+  CHECK(failed.gun.peers[0].mac==targetMac(5)); CHECK(failed.gun.peers[1].mac==targetMac(6));
+  CHECK(failed.front.gun==gunMac(9)); CHECK(failed.front.paired); CHECK(!failed.front.pending);
+  Arena unsolicited;
+  unsolicited.gun.restore(0,targetMac(5)); unsolicited.gun.restore(1,targetMac(6));
+  unsolicited.gun.receive(targetMac(1),Packet(JoinFront,64|(2<<8)),100);
+  CHECK(unsolicited.gun.peers[0].mac==targetMac(5));
+  unsolicited.front.restore(gunMac(9)); unsolicited.front.state=targetState(64,true,true,true,true);
+  unsolicited.front.pairFromIr(gunMac(1),100);
+  CHECK(unsolicited.front.gun==gunMac(9)); CHECK(!unsolicited.front.pending);
+}
+
+static void pairingTransactionTests() {
+  Arena failed;
+  failed.gun.restore(0,targetMac(5));failed.gun.restore(1,targetMac(6));failed.gun.restoreCommitToken(77);
+  failed.front.restore(gunMac(9));failed.back.restore(gunMac(9));failed.now=5100;
+  failed.dropFrontPrepareEcho=true;
+  failed.gun.requestPairing(failed.now);failed.front.pairFromIr(gunMac(1),failed.now);
+  failed.run(50);
+  CHECK(!failed.gun.ready()&&!failed.gun.cacheCommitted&&failed.gun.pairRevision==0);
+  CHECK(failed.gun.previousPair[0]==targetMac(5)&&failed.gun.previousPair[1]==targetMac(6));
+  CHECK(failed.front.pending&&failed.back.pending);
+  CHECK(failed.front.preparedToken&&failed.front.preparedToken==failed.back.preparedToken);
+  auto stale=Packet(PairCommit,2);stale.term=failed.gun.commitToken^1;
+  failed.gun.receive(targetMac(1),stale,failed.now);CHECK(!failed.gun.peers[0].prepared);
+  failed.run(80);
+  CHECK(failed.gun.peers[0].mac==targetMac(5)&&failed.gun.peers[1].mac==targetMac(6));
+  CHECK(failed.gun.commitToken==77&&failed.gun.pairRevision==0);
+  CHECK(failed.front.gun==gunMac(9)&&failed.back.gun==gunMac(9));
+
+  Arena interrupted;
+  interrupted.front.restore(gunMac(9));interrupted.back.restore(gunMac(9));interrupted.now=5100;
+  interrupted.dropBackFinalize=true;
+  interrupted.gun.requestPairing(interrupted.now);interrupted.front.pairFromIr(gunMac(1),interrupted.now);
+  interrupted.run(130);
+  CHECK(interrupted.gun.cacheCommitted&&interrupted.gun.pairRevision==1&&!interrupted.gun.ready());
+  CHECK(interrupted.front.paired&&!interrupted.front.pending&&interrupted.back.pending);
+  CHECK(interrupted.back.transactionPhase==2);
+  uint8_t savedFront[24],savedBack[24],savedGun[6];
+  interrupted.front.encodePairRecord(savedFront);interrupted.back.encodePairRecord(savedBack);
+  encodeGunCommit(interrupted.gun.commitToken,savedGun);
+  TargetPairRecord decoded;CHECK(decodeTargetPair(savedFront,decoded)&&decoded.phase==3);
+  CHECK(decodeTargetPair(savedBack,decoded)&&decoded.phase==2&&decoded.previousGun==9);
+  for(uint8_t i=0;i<24;++i) {savedBack[i]^=1;CHECK(!decodeTargetPair(savedBack,decoded));savedBack[i]^=1;}
+  uint32_t token=0;CHECK(decodeGunCommit(savedGun,token)&&token==interrupted.gun.commitToken);
+  for(uint8_t i=0;i<6;++i) {savedGun[i]^=1;CHECK(!decodeGunCommit(savedGun,token));savedGun[i]^=1;}
+  TargetConnection front,back;
+  front.position=1;front.sibling=targetMac(2);front.baseHue=64;
+  back.position=2;back.sibling=targetMac(1);back.baseHue=64;
+  CHECK(front.restorePairRecord(savedFront,interrupted.now));CHECK(back.restorePairRecord(savedBack,interrupted.now));
+  GunConnection restored;restored.restore(0,targetMac(1));restored.restore(1,targetMac(2));
+  CHECK(decodeGunCommit(savedGun,token));restored.restoreCommitToken(token);
+  interrupted.front=front;interrupted.back=back;interrupted.gun=restored;
+  interrupted.dropBackFinalize=false;interrupted.run(50);
+  CHECK(interrupted.gun.ready());
+  CHECK(interrupted.front.paired&&interrupted.back.paired&&!interrupted.front.pending&&!interrupted.back.pending);
+  CHECK(interrupted.front.gun==gunMac(1)&&interrupted.back.gun==gunMac(1));
+  CHECK(interrupted.gun.pairRevision==0); // Recovery is not another association change.
+  uint8_t unchanged[24],afterHeartbeat[24];interrupted.back.encodePairRecord(unchanged);
+  interrupted.run(20);interrupted.back.encodePairRecord(afterHeartbeat);
+  CHECK(!memcmp(unchanged,afterHeartbeat,24)); // No timestamp/heartbeat flash writes.
+
+  // A new deliberate attempt must roll both targets back to the same last
+  // kit owner, even if one had finalized before the preceding target reboot.
+  TargetConnection partialFront,partialBack;
+  partialFront.position=1;partialFront.sibling=targetMac(2);partialFront.baseHue=64;
+  partialBack.position=2;partialBack.sibling=targetMac(1);partialBack.baseHue=64;
+  CHECK(partialFront.restorePairRecord(savedFront,100));CHECK(partialBack.restorePairRecord(savedBack,100));
+  partialFront.pairFromIr(gunMac(2),5100);
+  partialFront.receive(gunMac(2),Packet(Accept,1),5100);
+  partialFront.receive(gunMac(2),Packet(Ping,42),5100);partialFront.tick(5100);
+  for(uint8_t i=0;i<partialFront.out.count;++i)if(partialFront.out.items[i].to==targetMac(2))
+    partialBack.receive(targetMac(1),partialFront.out.items[i].packet,5100);
+  CHECK(partialFront.pending&&partialBack.pending);
+  CHECK(partialFront.previousGun==gunMac(1)&&partialBack.previousGun==gunMac(1));
+  partialFront.cancelPair();partialBack.cancelPair();
+  CHECK(partialFront.gun==gunMac(1)&&partialBack.gun==gunMac(1));
+
+  Arena lostFinalEcho;lostFinalEcho.dropBackFinalEcho=true;lostFinalEcho.beginPair();lostFinalEcho.run(40);
+  CHECK(lostFinalEcho.gun.cacheCommitted&&!lostFinalEcho.gun.ready());
+  CHECK(lostFinalEcho.front.paired&&lostFinalEcho.back.paired);
+  lostFinalEcho.dropBackFinalEcho=false;lostFinalEcho.run(10);CHECK(lostFinalEcho.gun.ready());
+
+  Arena forgotten;forgotten.beginPair();forgotten.run(20,InviteBack);
+  forgotten.gun.unpair();forgotten.gun.out.count=0;forgotten.run(60);
+  CHECK(!forgotten.gun.peers[0].mac.valid()&&!forgotten.front.pending);
+  GunConnection unsolicited;unsolicited.receive(targetMac(1),Packet(JoinFront,64|(2<<8)),100);
+  CHECK(!unsolicited.peers[0].mac.valid()&&unsolicited.out.count==1&&unsolicited.out.items[0].packet.value==2);
+}
+
 int main() {
   protocolTests();
   connectionTests();
   pairingTests();
+  explicitPairingTests();
+  pairingTransactionTests();
   CHECK(validControl(gunMac(1), gunMac(1), Packet(Game, 1)));
-  CHECK(validControl(hostMac(), gunMac(1), Packet(Game, 2)));
+  CHECK(validControl(hostMac(), hostMac(), Packet(Game, 2)));
   CHECK(!validControl(gunMac(2), gunMac(1), Packet(Game, 1)));
   CHECK(!validControl(targetMac(1), gunMac(1), Packet(Game, 1)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(Game, 3)));
-  CHECK(validControl(hostMac(), gunMac(1), Packet(RespawnTime, 255)));
+  CHECK(validControl(hostMac(), hostMac(), Packet(RespawnTime, 255)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(RespawnTime, 256)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(LightsRule, 2)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(Doom, 31)));

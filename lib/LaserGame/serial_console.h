@@ -24,7 +24,7 @@ class SerialConsole {
     }
     if (used && uint32_t(millis() - lastByte) >= 1000) { used = 0; discarding = true; }
     // Bound both RX and TX work. No UART wait can starve game networking.
-    for (uint8_t count = 0; count < 32 && Serial.available(); ++count) {
+    for (uint8_t count = 0; count < 128 && Serial.available(); ++count) {
       const char c = char(Serial.read()); lastByte = millis();
       if (c == '\n') {
         if (!discarding && used) {

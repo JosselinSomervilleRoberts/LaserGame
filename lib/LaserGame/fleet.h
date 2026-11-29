@@ -12,6 +12,15 @@ struct Device {
   uint32_t capabilitiesAt = 0;
   uint8_t capabilities = 0;
   uint8_t protocol = 0;
+  uint16_t firmware = 0;
+  uint32_t remaining = 0, clockAt = 0;
+  bool hasClock = false;
+  uint32_t rules = 0;
+  bool hasRules = false;
+  bool friendlyFire = true;
+  uint8_t usedBaseReturns=0;
+  uint16_t rulesMatch=0;
+  uint32_t rulesAt=0;
   bool seen = false, hasStatus = false, hasScore = false, hasStats = false;
   bool hasDiagnostics = false, hasResources = false, hasUptime = false;
   bool online(uint32_t now) const { return seen && !elapsed(now, lastSeen, 4000); }
@@ -30,12 +39,11 @@ class Fleet {
     return nullptr;
   }
   void receive(const Mac& from, const Packet& packet, uint32_t now) {
-    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || packet.idMessage > Capabilities ||
+    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || (packet.idMessage > Firmware && packet.idMessage!=RulesStatus) ||
         packet.idMessage == KillCredit) return;
     if (packet.idMessage == Telemetry) {
       if (isGun(from)) {
-        if ((packet.value & 0xe000) || (uint8_t(packet.value) % 32) ||
-            ((packet.value >> 16) & 255) > 50) return;
+        if (((packet.value >> 16) & 255) > 50) return;
       } else if ((packet.value & 0xff00f800) || (uint8_t(packet.value) % 32) ||
                  ((packet.value >> 16) & 255) > kPlayers) return;
     } else if (packet.reserved[0] != kProtocolVersion) return;
@@ -45,7 +53,7 @@ class Fleet {
     entry->mac = from; entry->lastSeen = now; entry->seen = true;
     switch (packet.idMessage) {
       case Telemetry:
-        if (entry->match != packet.session()) entry->hasScore = entry->hasStats = false;
+        if (entry->match != packet.session()) entry->hasScore = entry->hasStats = entry->hasClock = false;
         entry->match = packet.session();
         entry->protocol = packet.reserved[0];
         entry->status = packet.value; entry->statusAt = now; entry->hasStatus = true;
@@ -70,7 +78,19 @@ class Fleet {
         entry->uptime = packet.value; entry->hasUptime = true; entry->uptimeAt = now;
         break;
       case Capabilities:
-        if (packet.value <= 7) { entry->capabilities = packet.value; entry->capabilitiesAt = now; }
+        if (packet.value <= 15) { entry->capabilities = packet.value; entry->capabilitiesAt = now; }
+        break;
+      case Firmware: if (packet.value <= 65535) entry->firmware=packet.value; break;
+      case RulesStatus: if (isGun(from) && !(packet.term&~uint32_t(0xff01))) {
+        const uint8_t used=packet.term>>8;
+        if(entry->hasRules && entry->rulesMatch==packet.session() && used<entry->usedBaseReturns) return;
+        entry->rules=packet.value;entry->hasRules=true;entry->friendlyFire=bool(packet.term&1);entry->usedBaseReturns=used;
+        entry->rulesMatch=packet.session();entry->rulesAt=now;
+      } break;
+      case RoundClock:
+        if (isGun(from) && packet.session()==entry->match && packet.value <= 255UL*60000) {
+          entry->remaining=packet.value; entry->clockAt=now; entry->hasClock=true;
+        }
         break;
       default: break;
     }

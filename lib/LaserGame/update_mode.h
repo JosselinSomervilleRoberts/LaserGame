@@ -8,10 +8,11 @@ inline bool maintenanceExpired(uint32_t now, uint32_t waitingAt, uint32_t idleAt
   return !uploading && (elapsed(now,idleAt,120000) || (!connected && elapsed(now,waitingAt,30000)));
 }
 struct UpdateMode {
+  Mac owner = hostMac();
   uint32_t token = 0, requestedAt = 0;
   bool pending = false;
   uint8_t receive(const Mac& from, const Packet& packet, bool playing, bool configured, uint32_t now) {
-    if (from != hostMac() || packet.idMessage != EnterMaintenance ||
+    if (from != owner || packet.idMessage != EnterMaintenance ||
         packet.reserved[0] != kProtocolVersion || !packet.value || packet.value > 0xffffff) return 0;
     if (playing) return UpdateBusy;
     if (!configured) return UpdateDisabled;

@@ -95,4 +95,16 @@ int main() {
   const uint8_t targetBytes[]={0x32,0x32,0x32,0x32,0x50,19};
   assert(queue.addDevice(Mac(targetBytes),request,400));assert(queue.next(400,outgoing)&&outgoing.to==Mac(targetBytes));
   puts("Scoring, match isolation, persistence layout, score freshness and command retry tests passed");
+  CommandQueue authority;
+  Packet command(Game,1);command.term=7;
+  assert(authority.add(1,command,0,5));authority.cancelStale(5,7);assert(authority.items[0].remaining==3);
+  authority.cancelStale(9,7);assert(!authority.items[0].remaining); // Same-term tie changed Main identity.
+  assert(authority.add(1,command,0,5));authority.cancelStale(5,8);assert(!authority.items[0].remaining);
+  assert(baseReturnAllowed(true,false,true,true,0,0,1));
+  assert(!baseReturnAllowed(false,false,true,true,0,0,1));assert(!baseReturnAllowed(true,true,true,true,0,0,1));
+  assert(!baseReturnAllowed(true,false,false,true,0,0,1));assert(!baseReturnAllowed(true,false,true,false,0,0,1));
+  assert(!baseReturnAllowed(true,false,true,true,1,0,1));assert(!baseReturnAllowed(true,false,true,true,0,1,1));
+  assert(!baseReturnAllowed(true,false,true,true,0,0,0));
+  assert(baseReturnIndex(1,0));assert(!baseReturnIndex(1,1)); // Redied before command retry: same return cannot be consumed again.
+  assert(baseReturnIndex(255,254));assert(!baseReturnIndex(256,255));assert(!baseReturnIndex(0,0));
 }

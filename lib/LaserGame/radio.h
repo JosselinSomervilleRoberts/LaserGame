@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <espnow.h>
+#include <EEPROM.h>
 #include "protocol.h"
 #include "access_point.h"
 
@@ -14,17 +15,21 @@ class Radio {
   uint32_t sendErrors = 0;
   uint32_t queued = 0;
   bool ready = false;
+  uint8_t channel = kChannel;
+  uint32_t tunedAt=0;
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
     WiFi.persistent(false);
-    const bool apiHost = self == hostMac() && passwordConfigured();
+    const bool apiHost = isGun(self) && passwordConfigured();
     WiFi.mode(apiHost ? WIFI_AP_STA : WIFI_STA);
     WiFi.disconnect();
     wifi_set_sleep_type(NONE_SLEEP_T);
     if (!self.valid() || !wifi_set_macaddr(STATION_IF, const_cast<uint8_t*>(self.bytes))) return false;
-    wifi_set_channel(kChannel);
+    const uint8_t storedChannel = EEPROM.read(248);
+    channel = storedChannel >= 1 && storedChannel <= 13 ? storedChannel : kChannel;
+    wifi_set_channel(channel);
     // Establish the AP/netif/DHCP service before ESP-NOW initializes. Do not
     // switch the radio mode underneath an already-running ESP-NOW instance.
-    if (apiHost && !startAccessPoint("LaserGame-" + String(LASERGAME_HOST_PLAYER))) return false;
+    if (apiHost && !startAccessPoint("LaserGame-" + String(self.bytes[5]), 4, channel)) return false;
     if (esp_now_init() != 0) return false;
     esp_now_set_self_role(ESP_NOW_ROLE_COMBO);
     active() = this;
@@ -35,6 +40,7 @@ class Radio {
     });
     esp_now_register_recv_cb(callback);
     ready = true;
+    tunedAt=millis();
     return true;
   }
   void receive(uint8_t* mac, uint8_t* data, uint8_t len) {
@@ -54,7 +60,8 @@ class Radio {
     return true;
   }
   bool send(const Mac& to, const Packet& packet) {
-    if (!ready || !to.valid()) return false;
+    const bool broadcast = !memcmp(to.bytes,broadcastBytes,6);
+    if (!ready || (!to.valid() && !broadcast)) return false;
     auto* address = const_cast<uint8_t*>(to.bytes);
     // Bound registered peers too: repeated re-pairing must not exhaust the SDK.
     int tracked = -1, oldest = 0;
@@ -65,11 +72,11 @@ class Radio {
     }
     if (tracked < 0) {
       tracked = oldest;
-      if (peers[tracked].valid()) esp_now_del_peer(peers[tracked].bytes);
+      if (peers[tracked].valid() || !memcmp(peers[tracked].bytes,broadcastBytes,6)) esp_now_del_peer(peers[tracked].bytes);
       peers[tracked] = to;
     }
     used[tracked] = sendClock;
-    if (!esp_now_is_peer_exist(address) && esp_now_add_peer(address, ESP_NOW_ROLE_COMBO, kChannel, nullptr, 0) != 0) {
+    if (!esp_now_is_peer_exist(address) && esp_now_add_peer(address, ESP_NOW_ROLE_COMBO, channel, nullptr, 0) != 0) {
       ++sendErrors;
       return false;
     }
@@ -85,7 +92,18 @@ class Radio {
     for (uint8_t i = 0; i < out.count; ++i) send(out.items[i].to, out.items[i].packet);
     out.count = 0;
   }
+  void broadcast(const Packet& packet) {
+    const uint8_t b[6] = {255,255,255,255,255,255}; send(Mac(b),packet);
+  }
+  void tune(uint8_t next) {
+    if (next < 1 || next > 13 || next == channel) return;
+    for (auto& peer : peers) { if (peer.valid()) esp_now_del_peer(peer.bytes); peer = Mac(); }
+    esp_now_del_peer(const_cast<uint8_t*>(broadcastBytes));
+    channel = next; wifi_set_channel(next);tunedAt=millis();
+    if (EEPROM.read(248) != next) { EEPROM.write(248,next); EEPROM.commit(); }
+  }
  private:
+  const uint8_t broadcastBytes[6] = {255,255,255,255,255,255};
   static Radio*& active() { static Radio* instance = nullptr; return instance; }
   Received inbox[32];
   volatile uint8_t head = 0, tail = 0;
