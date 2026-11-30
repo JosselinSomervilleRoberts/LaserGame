@@ -1,0 +1,131 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+namespace lasergame {
+constexpr size_t kControlHeaderBytes41 = 16, kControlPayloadBytes41 = 128, kControlMaxBytes41 = 148;
+constexpr const char* kControlMime41 = "application/vnd.lasergame.control";
+constexpr const char* kAckMime41 = "application/vnd.lasergame.ack";
+// LGC1: request at 4, opcode/target at 8, size at 10, expected revision at 12,
+// payload at 16, then CRC32. LGA1 is a separate 20-byte request-bound reply.
+enum ControlOp41 : uint8_t {
+  RenamePlayer41 = 1,
+  AssignTeam41 = 2,
+  EditTeam41 = 3,
+  EditRules41 = 4,
+  AdjustClock41 = 5,
+  PlayerAction41 = 6,
+  EditCheats41 = 7,
+  MatchAction41 = 8,
+  TestSound41 = 9,
+  EditSoundMap41 = 10
+};
+enum AckCode41 : uint16_t {
+  AckOk41 = 0,
+  AckInvalid41 = 1,
+  AckConflict41 = 2,
+  AckNotMain41 = 3,
+  AckBusy41 = 4,
+  AckStorage41 = 5,
+  AckTimeout41 = 6,
+  AckUnavailable41 = 7,
+  AckUpgrade41 = 8
+};
+inline uint16_t controlRead16(const uint8_t* bytes) {
+  return uint16_t(bytes[0]) | (uint16_t(bytes[1]) << 8);
+}
+inline uint32_t controlRead32(const uint8_t* bytes) {
+  return uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) |
+         (uint32_t(bytes[3]) << 24);
+}
+inline void controlWrite16(uint8_t* bytes, uint16_t value) {
+  bytes[0] = uint8_t(value);
+  bytes[1] = uint8_t(value >> 8);
+}
+inline void controlWrite32(uint8_t* bytes, uint32_t value) {
+  for (uint8_t i = 0; i < 4; ++i) bytes[i] = uint8_t(value >> (8 * i));
+}
+inline uint32_t controlCrc41(const uint8_t* bytes, size_t size) {
+  uint32_t crc = UINT32_MAX;
+  for (size_t i = 0; i < size; ++i) {
+    crc ^= bytes[i];
+    for (uint8_t bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (crc & 1 ? 0xedb88320u : 0);
+  }
+  return ~crc;
+}
+struct ControlView41 {
+  // The decoded view borrows the caller's frame; keep that storage alive until
+  // the validated command is copied or executed by the serviced loop.
+  uint32_t request = 0, expectedRevision = 0;
+  uint8_t operation = 0, target = 0;
+  const uint8_t* payload = nullptr;
+  size_t size = 0;
+};
+inline bool controlShape41(uint8_t operation, uint8_t target, size_t size) {
+  const bool player = target >= 1 && target <= 9;
+  switch (operation) {
+    case RenamePlayer41:
+      return player && size == 8;
+    case AssignTeam41:
+      return player && size == 1;
+    case EditTeam41:
+      return target <= 7 && size == 12;
+    case EditRules41:
+      return !target && size == 32;
+    case AdjustClock41:
+      return !target && size == 4;
+    case PlayerAction41:
+      return player && size == 3;
+    case EditCheats41:
+      return player && size == 1;
+    case MatchAction41:
+      return !target && size == 3;
+    case TestSound41:
+      return player && size == 1;
+    case EditSoundMap41:
+      return player && size == 29;
+    default:
+      return false;
+  }
+}
+inline bool decodeControl41(const uint8_t* bytes, size_t size, ControlView41& output) {
+  if (!bytes || size < 20 || size > kControlMaxBytes41 || memcmp(bytes, "LGC\1", 4)) return false;
+  const size_t payload = controlRead16(bytes + 10);
+  if (payload > kControlPayloadBytes41 || size != kControlHeaderBytes41 + payload + 4 ||
+      !controlRead32(bytes + 4) || !controlShape41(bytes[8], bytes[9], payload) ||
+      controlRead32(bytes + size - 4) != controlCrc41(bytes, size - 4))
+    return false;
+  output.request = controlRead32(bytes + 4);
+  output.operation = bytes[8];
+  output.target = bytes[9];
+  output.expectedRevision = controlRead32(bytes + 12);
+  output.payload = bytes + 16;
+  output.size = payload;
+  return true;
+}
+inline size_t encodeControl41(uint8_t* bytes, size_t capacity, uint32_t request, uint8_t operation,
+                              uint8_t target, uint32_t expected, const uint8_t* payload,
+                              size_t size) {
+  if (!bytes || !request || !controlShape41(operation, target, size) || (size && !payload) ||
+      capacity < 20 + size)
+    return 0;
+  memcpy(bytes, "LGC\1", 4);
+  controlWrite32(bytes + 4, request);
+  bytes[8] = operation;
+  bytes[9] = target;
+  controlWrite16(bytes + 10, uint16_t(size));
+  controlWrite32(bytes + 12, expected);
+  if (size) memcpy(bytes + 16, payload, size);
+  controlWrite32(bytes + 16 + size, controlCrc41(bytes, 16 + size));
+  return size + 20;
+}
+inline void encodeAck41(uint8_t (&bytes)[20], uint32_t request, uint16_t status, AckCode41 code,
+                        uint32_t revision) {
+  memcpy(bytes, "LGA\1", 4);
+  controlWrite32(bytes + 4, request);
+  controlWrite16(bytes + 8, status);
+  controlWrite16(bytes + 10, uint16_t(code));
+  controlWrite32(bytes + 12, revision);
+  controlWrite32(bytes + 16, controlCrc41(bytes, 16));
+}
+}  // namespace lasergame

@@ -18,7 +18,8 @@ void wifi_set_channel(uint8_t next){physical=next;++sets;}
 uint32_t millis(){return clockNow;}
 void esp_now_del_peer(uint8_t*){++deletes;}
 struct {uint8_t stored=11;uint8_t read(int){return stored;}void write(int,uint8_t value){stored=value;++writes;}void commit(){++commits;}} EEPROM;
-struct Radio {uint8_t channel=11;uint32_t tunedAt=0;Mac peers[16];const uint8_t broadcastBytes[6]={255,255,255,255,255,255};
+namespace lasergame{bool commitStorage(){EEPROM.commit();return true;}}
+struct Radio {bool ready=true;uint8_t channel=11,head=7,tail=5;uint32_t tunedAt=0;Mac peers[16];const uint8_t broadcastBytes[6]={255,255,255,255,255,255};
 ${source.slice(begin,end)}
 };
 int main(){
@@ -26,9 +27,11 @@ int main(){
   radio.tune(0);radio.tune(14);assert(sets==0&&radio.channel==11);
   radio.tune(11);assert(physical==11&&sets==1&&radio.tunedAt==75);
   assert(deletes==0&&writes==0&&commits==0&&radio.peers[0]==gunMac(5));
+  assert(radio.head==7&&radio.tail==5); // A scan restoring the same channel keeps valid queued work.
   clockNow=80;radio.tune(11);assert(sets==1&&radio.tunedAt==75);
   radio.tune(6);assert(physical==6&&radio.channel==6&&deletes==2&&writes==1&&commits==1);
   assert(!radio.peers[0].valid());
+  assert(radio.head==0&&radio.tail==0); // Actual channel migration fences old application echoes.
   physical=1;clockNow=90;radio.tune(6);assert(physical==6&&radio.tunedAt==90&&writes==1&&deletes==2);
 }
 `;

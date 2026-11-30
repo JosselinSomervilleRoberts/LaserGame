@@ -8,11 +8,11 @@ actually completed. Do not mark a box merely because its host test passed.
 
 Use one updated gun and its updated, reciprocal front/back kit. Keep games stopped.
 
-- [ ] Verify physical labels, firmware 4.0, unique IDs, sibling IDs and position.
+- [ ] Verify physical labels, firmware 4.1, unique IDs, sibling IDs and position.
 - [ ] Shoot the front, then repeat a fresh pairing through the rear. Both direct
       gun links become online; an unrelated target cannot occupy the rear slot.
 - [ ] Pairing shots make the normal shot sound without consuming ammo. Only the
-      front blinks before pairing; the rear strip stays dark. After finalization,
+      front blinks before pairing; the rear strip stays steadily lit. After finalization,
       both blue connection LEDs are on and both strips rotate while idle/alive.
 - [ ] On a first/replacement pairing, leave the rear off for more than ten seconds.
       The attempt must fail without replacing the gun's previous complete cache.
@@ -30,11 +30,11 @@ Use one updated gun and its updated, reciprocal front/back kit. Keep games stopp
 - [ ] Keep the owner off for five seconds while idle. The kit keeps its owner
       but accepts deliberate pairing. Without a new claim, the old owner returns
       automatically. During a round, the same dropout must not make it stealable.
-- [ ] Hold blue+black for less than two seconds, then release: cancel without
-      forgetting. Hold fully: one Disconnect action, clean progress bar, local
-      game stopped, saved kit cleared. New pairing requires another shot.
-- [ ] Hold red+blue fully: Main gets controls with Start the game first.
-      A non-main gun asks for Become Main; wrong code does not promote it.
+- [ ] Hold blue+black for less than three seconds, then release: cancel without
+      forgetting. Hold fully: clean progress bar and menu. Select Disconnect:
+      one action, local game stopped, saved kit cleared. New pairing needs a shot.
+- [ ] Hold red+blue fully for the same menu. Main has Start/Stop/Rules/Cheats.
+      Select Become Main on a follower; wrong code does not promote it.
 - [ ] Check the [LCD legend](hardware.md#gun-screen). Menus and holds restore
       the status display afterward; reload/respawn and round timers keep working.
 
@@ -46,6 +46,9 @@ Damage tests require two complete kits: self-hits are ignored.
       linked before a gun starts; a partial link must not allow game shots.
 - [ ] Hit front/rear together: one death, not two. Check dead-player immunity,
       reload, respawn delay, player 9 and repeated reports.
+- [ ] At 80/100-ms shot intervals with HP greater than one, distinct shots all
+      count; duplicate front/back copies do not. Check the exact 200-ms respawn
+      protection boundary and four-bit sequence wrap.
 - [ ] Exhaust respawns, then authorize Return to base through Main/the monitor.
       Exactly one allowed return is consumed; health/ammo/respawns recover while
       the same score and countdown continue. Repeat the command, reboot, exceed
@@ -58,6 +61,14 @@ Damage tests require two complete kits: self-hits are ignored.
 - [ ] New round resets scores; joining/recovering the same round preserves them.
       Reboot a participant: health/respawns remain saved, countdown recovers
       from a live same-match participant and never restarts at full duration.
+- [ ] Edit front/back hit and kill prices during a round: previous points stay
+      fixed, new accepted events use new prices, and a killing shot replaces hit
+      points. Delayed cumulative credit must not repeat confirmation audio.
+- [ ] Rename players/teams with seven characters, edit RGB and choose a team.
+      Reject eight-character/lowercase/control input without truncation. All
+      peers confirm complete revisions; partial/CRC-failed updates never apply.
+- [ ] Adjust a timed round up/down. A newer epoch wins over stale clock reports,
+      including after reboot. Untimed/unknown rounds expose no +/- controls.
 - [ ] Turn Main off mid-round: other guns finish using local rules/clocks and
       exchange cumulative score credit. Returning Main resynchronizes.
       Explicitly select another Main; the old one steps down when it returns.
@@ -84,7 +95,7 @@ Damage tests require two complete kits: self-hits are ignored.
 - [ ] Home LAN: Main joins configured 2.4 GHz Wi-Fi, discovery finds its private
       API address, dashboard and internet work together. Home loss preserves play.
       Router channel changes must not pull an active arena onto another channel.
-- [ ] Android 1.3: leave mobile data on; view reports, open an internet page in
+- [ ] Current Android app: leave mobile data on; view reports, open an internet page in
       another app, return and verify fresh data. Power gun off/on, rejoin Wi-Fi:
       reconnect without killing the app; late replies cannot revive stale state.
 - [ ] Android on home Wi-Fi: discovery finds Main without a fixed IP or gun ID.
@@ -94,10 +105,13 @@ Damage tests require two complete kits: self-hits are ignored.
       targets appear separately; Gun 5 paired to kit 17/18 groups both under 5.
       Brief busy replies do not flicker the whole roster; sustained loss expires.
 - [ ] HTTP game controls need no second password but reject missing control
-      header, malformed players/actions, stale devices and active-round rule edits.
+      header, malformed players/actions, stale devices and conflicting revisions.
+      Rules/catalogue/name edits are hot; assigning teams remains lobby-only.
       USB/image operations reject incorrect private credentials.
 - [ ] Use enough equipment to require multiple snapshot pages. All players remain
       visible; source/Main changes during collection cannot mix incompatible reports.
+- [ ] Monitor 40 devices through LGM2; health/action expiry is null, not zero.
+      Verify 4.0 equipment can be diagnosed but cannot start a 4.1 round.
 
 ## Firmware relay
 
@@ -109,12 +123,20 @@ Perform only with explicit update authorization, stopped games and stable power.
       flash space, digest verification and refusal to format unknown storage.
 - [ ] One receiver transfers/flashes/reboots at a time, Main last. Progress
       indicates its actual phase; only a fresh verified job/build report earns success.
+- [ ] Bootstrap a 4.0 Main alone first, then update receivers through the new
+      4.1 Main. Later batches keep Main last.
 - [ ] Wrong role/password, failed chunks, missing receiver and interrupted transfer
       stop remaining jobs. Click the failed row for phase/error details.
 - [ ] Restart laptop/Main between phases: the interrupted job is not silently
       resumed or blindly repeated. Verify operator-directed USB recovery.
 - [ ] Confirm identities, sibling links, cached owner, tracks, rules and scores
-      survive the update. Blue+black is Disconnect, not an OTA boot shortcut.
+      survive the update. Blue+black opens the menu, not an OTA boot shortcut.
+- [ ] On an explicitly backed-up bench board, interrupt an inactive configuration
+      bank write and mirror recovery. A/B selects valid old/new data; active copy
+      and legacy 0x3f9000 remain untouched. Unknown banks refuse automatic format.
+- [ ] Force a recoverable receiver network failure: old radio/API resumes once,
+      Main receives the exact failed token promptly. Unsafe faults remain blocked
+      after the five-second error and are not hidden by a transfer screen.
 
 Record board labels, firmware/build, range, LED state, route and failures.
 Only physical checks completed here justify calling a build field-tested.

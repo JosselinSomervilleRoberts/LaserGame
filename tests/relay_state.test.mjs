@@ -24,7 +24,7 @@ function compileRun(name,body){
 
 test('actual relay receipt/timeout logic keeps terminal jobs terminal and requires the bound transfer',()=>{
   const service=blockAt('void serviceRelay(');
-  const receipt=blockAt('if(event.packet.idMessage==FlashResult');
+  const receipt=blockAt('if (event.packet.idMessage == FlashResult');
   compileRun('test_relay_state',`
 #include <cassert>
 #include <cstring>
@@ -92,6 +92,45 @@ int main(){
   assert(pick(&device,gunMac(5),gunMac(5),1)==0x333301&&next==3);
   values={0x444400};next=0;
   assert(pick(nullptr,gunMac(9),gunMac(5),51)==0x444433&&next==1);
+}
+`);
+});
+test('duplicate pairing echoes are coalesced without hiding a new transaction',()=>{
+  const dedup=blockAt('if (event.packet.idMessage == KillCredit').replaceAll('return;','return true;');
+  compileRun('test_pair_trace_dedup',`
+#include <cassert>
+#include "protocol.h"
+using namespace lasergame;
+struct Received{Mac from;Packet packet;};
+struct Event{Mac from;uint8_t id;uint32_t value;uint16_t match;uint32_t term;};
+struct Context{Event events[20];uint8_t eventHead=1,eventCount=1;
+ bool duplicate(const Received& event){${dedup}return false;}
+};
+int main(){
+ Context c;const uint8_t frontBytes[]={50,50,50,50,80,17},backBytes[]={50,50,50,50,80,18};
+ const Mac front(frontBytes),back(backBytes);
+ c.events[0]={front,PairCommit,6,0,1234};Packet p(PairCommit,6);p.term=1234;
+ assert(c.duplicate({front,p}));p.term=1235;assert(!c.duplicate({front,p}));
+ p.term=1234;assert(!c.duplicate({back,p}));p.value=4;assert(!c.duplicate({front,p}));
+}
+`);
+});
+test('receiver failure reports are token-bound and cannot regress successful jobs',()=>{
+  const failure=blockAt('if (event.packet.idMessage == FlashFailure');
+  compileRun('test_relay_failure',`
+#include <cassert>
+#include "protocol.h"
+using namespace lasergame;
+struct Received{Mac from;Packet packet;};
+struct Context{Mac relayDevice=gunMac(2);uint32_t relayToken=123;uint8_t relayState=2;int32_t relayFailureCode=0;const char* relayError="";
+ void receive(const Received& event){${failure}}
+};
+int main(){Context c;Packet p(FlashFailure,123);p.term=uint32_t(-11);
+ c.receive({gunMac(3),p});assert(c.relayState==2);
+ p.value=124;c.receive({gunMac(2),p});assert(c.relayState==2);
+ p.value=123;c.receive({gunMac(2),p});assert(c.relayState==4&&c.relayFailureCode==-11);
+ c.relayState=5;c.receive({gunMac(2),p});assert(c.relayState==5);
+ c.relayState=2;p.reserved[0]=4;c.receive({gunMac(2),p});assert(c.relayState==2);
 }
 `);
 });

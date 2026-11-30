@@ -13,11 +13,14 @@ test('actual target renderer has front-only pairing indications and idle linked 
   const fixture=`
 #include <cstdint>
 #include <cassert>
-namespace lasergame { bool elapsed(uint32_t now,uint32_t then,uint32_t period) { return uint32_t(now-then)>=period; } }
+#include "protocol.h"
 struct CHSV { int hue,saturation,value; CHSV(int h,int s,int v):hue(h),saturation(s),value(v){} };
 struct CRGB {
   int hue=0,saturation=0,value=0;
   CRGB()=default; CRGB(CHSV hsv):hue(hsv.hue),saturation(hsv.saturation),value(hsv.value){}
+  int red=0,green=0,blue=0;
+  CRGB(uint8_t r,uint8_t g,uint8_t b):value(r>g?(r>b?r:b):(g>b?g:b)),red(r),green(g),blue(b){}
+  void nscale8(uint8_t scale){value=value*scale/256;red=red*scale/256;green=green*scale/256;blue=blue*scale/256;}
   static const CRGB Black;
 };
 const CRGB CRGB::Black=CRGB();
@@ -25,27 +28,29 @@ void fill_solid(CRGB* leds,uint8_t count,CRGB color) { for(uint8_t i=0;i<count;+
 struct { void show(){} } FastLED;
 constexpr uint8_t kLinkLed=13,kAliveLed=12,kLedCount=9;
 int pins[17]={}; void digitalWrite(uint8_t pin,bool value) { pins[pin]=value; }
-struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1;uint32_t state=0; } connection;
-CRGB leds[kLedCount]; uint32_t lastLedUpdate=0,deathAnimationStarted=0;
+struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1;uint32_t state=0,preparedToken=123;lasergame::Mac gun=lasergame::gunMac(3); } connection;
+lasergame::Mac colorOwner41;uint32_t colorToken41=0,teamColor41=0;
+CRGB leds[kLedCount]; uint32_t lastLedUpdate=0,deathAnimationStarted=0,lastIrActivity=0;
 bool wasAlive=true,deathAnimation=false;uint8_t currentLed=0;
 ${renderer}
 void reset(uint8_t position,bool pending=false) {
   connection=Link();connection.position=position;connection.pending=pending;
+  colorOwner41=lasergame::Mac();colorToken41=teamColor41=0;
   connection.state=(1u<<9)|(1u<<11);lastLedUpdate=0;wasAlive=true;deathAnimation=false;
   currentLed=0;for(auto& pin:pins)pin=0;fill_solid(leds,kLedCount,CRGB::Black);
 }
 int lit() { int count=0;for(auto led:leds)if(led.value)++count;return count; }
 int main() {
   reset(1);showLeds(450);assert(lit()==9&&pins[kLinkLed]==0);showLeds(850);assert(lit()==0);
-  reset(2);showLeds(450);assert(lit()==0&&pins[kLinkLed]==0);showLeds(850);assert(lit()==0);
+  reset(2);showLeds(450);assert(lit()==9&&pins[kLinkLed]==0);showLeds(850);assert(lit()==9);
   reset(1,true);showLeds(150);assert(lit()==9);showLeds(300);assert(lit()==0);
-  reset(2,true);showLeds(150);assert(lit()==0);showLeds(300);assert(lit()==0);
-  reset(1);connection.state=1u<<9;showLeds(450);assert(lit()==0);
-  reset(1);connection.state=1u<<11;showLeds(450);assert(lit()==0);
+  reset(2,true);showLeds(150);assert(lit()==9);showLeds(300);assert(lit()==9);
+  reset(1);connection.state=1u<<9;showLeds(450);assert(lit()==9); // Unpaired kit stays visible despite stale game lights.
+  reset(1);connection.state=1u<<11;showLeds(450);assert(lit()==9); // Stale death state cannot hide pairing indication.
   for(uint8_t position=1;position<=2;++position) {
     reset(position);connection.online=connection.paired=true;
-    showLeds(500);assert(pins[kLinkLed]==1&&pins[kAliveLed]==1);assert(lit()==8&&leds[0].value==0);
-    showLeds(550);assert(lit()==8&&leds[1].value==0&&leds[0].value==180);
+    showLeds(500);assert(pins[kLinkLed]==1&&pins[kAliveLed]==1);assert(lit()==4&&leds[0].value==0&&leds[1].value==0&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0);
+    showLeds(550);assert(lit()==4&&leds[1].value==0&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0&&leds[0].value==180);
     connection.state=1u<<9;showLeds(600);assert(lit()==0&&pins[kLinkLed]==1);
     connection.state=0;showLeds(650);assert(lit()==0&&pins[kAliveLed]==0&&pins[kLinkLed]==1);
     reset(position);connection.online=connection.paired=true;connection.state=1u<<11;
@@ -54,10 +59,14 @@ int main() {
     reset(position,true);connection.online=true;showLeds(150);assert(pins[kLinkLed]==0);
     reset(position);connection.paired=true;connection.online=false;showLeds(450);assert(pins[kLinkLed]==0);
   }
+  reset(1);connection.online=connection.paired=true;colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x123456;
+  showLeds(500);assert(lit()==4&&leds[5].red==0x12&&leds[5].green==0x34&&leds[5].blue==0x56);
+  colorToken41=124;showLeds(550);assert(leds[0].value==180&&leds[0].red==0); // Stale token cannot apply another kit's RGB.
 }
 `;
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});
   const binary=fileURLToPath(new URL('../.build/test_target_leds',import.meta.url));
-  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-o',binary,'-'],{input:fixture});
+  const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:fixture});
   execFileSync(binary);
 });

@@ -56,6 +56,6 @@ int main(){
   execFileSync(binary);
   const source=readFileSync(new URL('../lib/LaserGame/console.h',import.meta.url),'utf8');
   assert.match(source,/request->send\(response\)/);
-  assert.match(source,/pendingHttpWrite==response\)pendingHttpWrite=nullptr/);
-  assert.match(source,/if\(pendingHttpWrite==response\)response->complete/);
+  assert.match(source,/pendingHttpWrite\s*==\s*response\)\s*pendingHttpWrite\s*=\s*nullptr/);
+  assert.match(source,/if\s*\(pendingHttpWrite\s*==\s*response\)\s*response->complete/);
 });

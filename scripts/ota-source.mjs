@@ -10,8 +10,11 @@ export function firmwareImage(kind){
   const role=kind==='gun'?'gun':'plastron';
   const path=fileURLToPath(new URL('../.pio/build/'+role+'/firmware.bin',import.meta.url));
   let image;try{image=readFileSync(path);}catch{throw new ConnectionError('FIRMWARE_MISSING','Build normal firmware first: uv run pio run -e '+role);}
-  if(image.length<4096||image.length>900000||image[0]!==0xe9||!image.includes(Buffer.from('LaserGame '+kind+' 4.0 protocol5'))||existsSync(path+'.signed'))throw new ConnectionError('INVALID_FIRMWARE','The role image is invalid, outdated or exceeds the cache limit. Rebuild it.');
-  return {path,role,bytes:image.length,sha256:createHash('sha256').update(image).digest('hex')};
+  const marker=image.toString('latin1').match(new RegExp('LaserGame '+kind+' (\\d+)\\.(\\d+) protocol5'));
+  const firmwareCode=marker?Number(marker[1])*100+Number(marker[2]):0;
+  if(image.length<4096||image.length>900000||image[0]!==0xe9||firmwareCode<400||firmwareCode>65535||existsSync(path+'.signed'))throw new ConnectionError('INVALID_FIRMWARE','The role image is invalid, outdated or exceeds the cache limit. Rebuild it.');
+  if(kind==='gun'&&!image.includes(Buffer.from('/api/relay')))throw new ConnectionError('INVALID_FIRMWARE','Main image lacks lightweight relay status. Rebuild current gun firmware before updating.');
+  return {path,role,bytes:image.length,firmwareCode,sha256:createHash('sha256').update(image).digest('hex')};
 }
 export function configuredPassword(){
   try{const text=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=text.match(/^\s*#define\s+LASERGAME_PASSWORD\s+("(?:[^"\\]|\\.)*")/m);if(match)return JSON.parse(match[1]);}catch{}

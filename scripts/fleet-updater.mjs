@@ -7,16 +7,37 @@ import {firmwareImage,configuredPassword} from './ota-source.mjs';
 
 // Laptop sends images to main once, never directly to receivers.
 export class FleetUpdater {
-  constructor({request=requestHost,image=firmwareImage,read=readFileSync,wait=pause}={}) {
+  constructor({request=requestHost,image=firmwareImage,read=readFileSync,wait=pause,binary=()=>false}={}) {
     this.request=request;this.image=image;this.read=read;this.wait=wait;
     this.job=null;this.starting=false;this.closed=false;
+    this.binary=binary;this.binaryChunks=false;this.cacheReports=false;this.cacheStarted=false;
   }
   active(){return this.starting||!!(this.job&&!['complete','failed'].includes(this.job.state));}
   status(){return this.job??{state:'idle'};}
-  async snapshot(){const r=await this.request({},'/api/devices');return JSON.parse(r.text);}
+  async snapshot(){
+    for(let attempt=0;attempt<5;++attempt){
+      try{const r=await this.request({},'/api/devices');return JSON.parse(r.text);}
+      catch(error){if(attempt===4||!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))throw error;await this.wait(200);this.checkOpen();}
+    }
+  }
+  async relayReport(device){
+    const r=await this.request({},'/api/relay');
+    if(r.status===404)throw new ConnectionError('OTA_STATUS_REQUIRED','Update Main firmware first: this gun does not provide the small /api/relay update-status endpoint');
+    if(r.status===503)throw new ConnectionError('HOST_BUSY','Main update status is temporarily busy');
+    if(r.status!==200)throw new ConnectionError('HTTP_ERROR','Main rejected update status (HTTP '+r.status+')');
+    let report;try{report=JSON.parse(r.text);}catch{throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned malformed update status');}
+    const uint=(value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
+    if(!report||report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term)throw new ConnectionError('SOURCE_CHANGED','Main changed during upload; outcome needs inspection');
+    const relay=report.relay,d=report.device;
+    if(!uint(report.lastFlashToken,0xffffff)||!relay||!uint(relay.token,0xffffff)||!uint(relay.state,5)||!uint(relay.sent,900000)||!uint(relay.bytes,900000)||relay.sent>relay.bytes||!(relay.error===null||typeof relay.error==='string'))throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned invalid relay progress');
+    if(report.binaryCache===true){const c=report.cache;if(!c||typeof c.receiving!=='boolean'||typeof c.initializing!=='boolean'||!uint(c.total,900000)||!uint(c.received,c.total)||typeof c.error!=='string')throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned invalid cache status');}
+    if(d!==null&&(!d||!['gun','target'].includes(d.kind)||!Number.isInteger(d.id)||d.id<1||d.id>(d.kind==='gun'?9:254)||typeof d.online!=='boolean'||!uint(d.firmwareCode,65535)||!uint(d.lastFlashToken,0xffffff)))throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned an invalid receiver identity');
+    if(device&&(relay.token!==device.token||relay.state===0||d!==null&&(d.kind!==device.kind||d.id!==device.id)))throw new ConnectionError('UPDATE_JOB_CHANGED','Main lost or replaced this receiver update job; outcome unknown');
+    return report;
+  }
   async start(input){
     if(this.closed||this.active())throw new ConnectionError('OTA_BUSY','Updater unavailable or already running');
-    if(input.confirmed!==true||!Array.isArray(input.keys)||!input.keys.length||input.keys.length>32)throw new ConnectionError('INVALID_SELECTION','Confirm stopped games, stable power and selected devices');
+    if(input.confirmed!==true||!Array.isArray(input.keys)||!input.keys.length||input.keys.length>40)throw new ConnectionError('INVALID_SELECTION','Confirm stopped games, stable power and selected devices');
     this.starting=true;
     try {
       const data=await this.snapshot();
@@ -33,10 +54,10 @@ export class FleetUpdater {
         const sha256=createHash('sha256').update(bytes).digest('hex');
         if(manifest.sha256&&manifest.sha256!==sha256)throw new ConnectionError('FIRMWARE_CHANGED','Firmware changed during preparation; rebuild before retrying');
         if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
-        images.push({kind,bytes,md5:createHash('md5').update(bytes).digest('hex'),sha256});
+        images.push({kind,bytes,firmwareCode:manifest.firmwareCode??400,md5:createHash('md5').update(bytes).digest('hex'),sha256});
       }
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
-      this.job={state:'caching',hostPlayer:data.mainPlayer,term:data.mainTerm,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),error:null};
+      this.job={state:'caching',hostPlayer:data.mainPlayer,term:data.mainTerm,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       void this.run(password,images);return this.status();
     }finally{this.starting=false;}
   }
@@ -52,12 +73,26 @@ export class FleetUpdater {
     return JSON.parse(r.text);
   }
   async chunk(image,offset,bytes,password) {
-    try {return await this.post('/api/chunk',{offset,data:bytes.toString('hex')},password);}
+    try {
+      if(!this.binaryChunks)return await this.post('/api/chunk',{offset,data:bytes.toString('hex')},password);
+      this.checkOpen();
+      const r=await this.request({password},'/api/blob',{method:'POST',body:bytes,headers:{'Content-Type':'application/octet-stream','X-LaserGame-Offset':String(offset)}});
+      if(r.status!==200)throw new Error('Main rejected binary chunk (HTTP '+r.status+')');
+      return JSON.parse(r.text);
+    }
     catch(error) {
       if(!['TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))throw error;
       // A lost reply is not permission to resend. Read the exact committed
       // offset on the same Main; the final image digest still verifies bytes.
-      const report=await this.snapshot(),cache=report.cache;
+      let report;
+      for(let attempt=0;attempt<3;++attempt) {
+        try{report=this.cacheReports?await this.relayReport():await this.snapshot();break;}
+        catch(readError){
+          if(attempt===2||!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(readError.code))throw readError;
+          await this.wait(200);this.checkOpen();
+        }
+      }
+      const cache=report.cache;
       if(report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term||
           !cache?.receiving||cache.error||cache.total!==image.bytes.length||cache.received!==offset+bytes.length)throw error;
       return {received:cache.received};
@@ -65,54 +100,68 @@ export class FleetUpdater {
   }
   async run(password,images){
     try {
+      this.binaryChunks=false;this.cacheReports=false;this.cacheStarted=false;
+      try{
+        const capabilities=await this.relayReport();
+        this.cacheReports=capabilities.binaryCache===true;
+        this.binaryChunks=this.cacheReports&&this.binary();
+      }catch(error){
+        const onlyMain=this.job.devices.every(d=>d.kind==='gun'&&d.id===this.job.hostPlayer);
+        if(error.code!=='OTA_STATUS_REQUIRED'||!onlyMain)throw error;
+      }
       const total=images.reduce((sum,image)=>sum+image.bytes.length,0);let committed=0;
       for(const image of images) {
         const prepared=await this.post('/api/image',{kind:image.kind,size:image.bytes.length,md5:image.md5},password);
+        this.cacheStarted=true;
         if(prepared.initializing===true) {
           let ready=false;
           for(let attempt=0;attempt<150;attempt++) {
-            await this.wait(200);this.checkOpen();const report=await this.snapshot();
+            await this.wait(200);this.checkOpen();const report=this.cacheReports?await this.relayReport():await this.snapshot();
             if(report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term)throw new Error('Main changed during cache initialization');
             if(report.cache?.error)throw new Error(report.cache.error);
             if(report.cache?.receiving===true && report.cache.total===image.bytes.length){ready=true;break;}
           }
           if(!ready)throw new Error('Flash cache initialization was not confirmed');
         }
-        for(let offset=0;offset<image.bytes.length;offset+=96) {
-          const chunk=image.bytes.subarray(offset,offset+96);
+        const chunkBytes=this.binaryChunks?1024:96;
+        for(let offset=0;offset<image.bytes.length;offset+=chunkBytes) {
+          const chunk=image.bytes.subarray(offset,offset+chunkBytes);
           const r=await this.chunk(image,offset,chunk,password);
           if(r.received!==offset+chunk.length)throw new Error('Unexpected cache offset; transfer halted');
-          committed+=chunk.length;this.job.cache={kind:image.kind,received:committed,total,progress:Math.round(committed/total*100)};
+          committed+=chunk.length;this.job.cache={kind:image.kind,received:committed,total,chunkBytes,progress:Math.round(committed/total*100)};
         }
         await this.post('/api/image',{action:'finish'},password);
       }
       for(let index=0;index<this.job.devices.length;index++) {
         this.job.index=index;const device=this.job.devices[index];
+        const expectedFirmware=images.find(image=>image.kind===device.kind).firmwareCode;
         this.job.state=device.state='preparing';
-        const current=await this.snapshot();
+        const main=device.kind==='gun'&&device.id===this.job.hostPlayer;
+        const current=main?await this.snapshot():await this.relayReport();
         if(current.mainPlayer!==this.job.hostPlayer||current.mainTerm!==this.job.term)throw new Error('Main changed; update queue halted');
-        if(!device.recovery)planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer);
+        if(main&&!device.recovery)planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer);
+        // Receiver eligibility is checked authoritatively by /api/dispatch;
+        // avoid another full snapshot after the image cache copy.
+        // The new Main image bootstraps this endpoint after its own update.
+        // Other receivers must not enter maintenance behind an older Main.
         const r=await this.post('/api/dispatch',{kind:device.kind,id:device.id,...(device.recovery?{recovery:1}:{})},password);
         if(!Number.isInteger(r.token)||r.kind!==device.kind||r.id!==device.id)throw new Error('Invalid dispatch identity; no retry');
         if(r.token<1||r.token>0xffffff)throw new Error('Invalid dispatch token; no retry');
         device.token=r.token;this.job.state=device.state='uploading';this.job.upload={state:'uploading',progress:0};
         // Never reopen/reset USB while the main is committing its own image.
-        const main=device.kind==='gun'&&device.id===this.job.hostPlayer;
         if(main){device.state='restarting';await this.wait(45000);}
         let recovered=false;
         for(let attempt=0;attempt<180;attempt++) {
           await this.wait(1000);this.checkOpen();
-          let report;try{report=await this.snapshot();}catch(error){if(main||['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))continue;throw error;}
-          if(report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term)throw new Error('Main changed during upload; outcome needs inspection');
-          const d=report.devices.find(d=>d.kind===device.kind&&d.id===device.id);
+          let report;try{report=await this.relayReport(device);}catch(error){if(['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE',...(main?['CONNECTION_REFUSED','USB_API_TIMEOUT','USB_DISCONNECTED']:[])].includes(error.code))continue;throw error;}
+          const d=report.device;
+          if(report.relay.state===4)throw new Error(report.relay.error||'Receiver did not recover');
           if(main){
-            if(report.lastFlashToken===device.token&&d?.online&&d.firmwareCode===400){recovered=true;break;}
+            if(report.relay.state===5&&report.lastFlashToken===device.token&&d?.online&&d.firmwareCode===expectedFirmware&&d.lastFlashToken===device.token){recovered=true;break;}
           }else{
-            if(report.relay?.token!==device.token)throw new Error('Main lost this update job; outcome unknown');
             this.job.upload={state:'uploading',progress:report.relay.bytes?Math.min(100,Math.round(report.relay.sent/report.relay.bytes*100)):0};
-            if(report.relay.state===4)throw new Error(report.relay.error||'Receiver did not recover');
-            if(report.relay.state>=3)device.state='restarting';
-            if(report.relay.state===5&&d?.online&&d.firmwareCode===400){recovered=true;break;}
+            device.state=report.relay.state>=3?'restarting':report.relay.bytes>0&&report.relay.sent===report.relay.bytes?'verifying':'uploading';
+            if(report.relay.state===5&&d?.online&&d.firmwareCode===expectedFirmware&&d.lastFlashToken===device.token){recovered=true;break;}
           }
         }
         if(!recovered)throw new Error('No verified firmware recovery; remaining devices were not updated');
@@ -120,7 +169,7 @@ export class FleetUpdater {
       }
       this.job.state='complete';
     }catch(error){
-      if(this.job.state==='caching')try{await this.post('/api/image',{action:'abort'},password);}catch{}
+      if(this.job.state==='caching'&&this.cacheStarted)try{await this.post('/api/image',{action:'abort'},password);}catch{}
       this.job.state='failed';this.job.error=error.message;if(this.job.devices[this.job.index]){this.job.devices[this.job.index].state='failed';this.job.devices[this.job.index].error=error.message;}
     }
   }

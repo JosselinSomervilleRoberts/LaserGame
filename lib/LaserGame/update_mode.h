@@ -3,7 +3,15 @@
 
 namespace lasergame {
 enum UpdateReply : uint8_t { UpdateAccepted = 1, UpdateBusy = 2, UpdateDisabled = 3 };
-inline uint8_t maintenanceAddress(uint8_t slot, bool host) { return host ? 1 : slot < 32 ? 20 + slot : 0; }
+inline uint8_t maintenanceAddress(uint8_t slot,bool host,uint32_t occupied=0) {
+  if(slot>=40)return 0;
+  if(host)return 1;
+  for(uint8_t offset=0;offset<32;++offset) {
+    const uint8_t index=(slot+offset)%32;
+    if(!(occupied&(uint32_t(1)<<index)))return 20+index;
+  }
+  return 0;
+}
 inline bool maintenanceExpired(uint32_t now, uint32_t waitingAt, uint32_t idleAt, bool connected, bool uploading) {
   return !uploading && (elapsed(now,idleAt,120000) || (!connected && elapsed(now,waitingAt,30000)));
 }

@@ -7,6 +7,7 @@ namespace lasergame {
 struct ImageMeta { uint32_t bytes=0; char md5[33]={}; };
 class ImageCache {
  public:
+  static constexpr size_t kMaxBinaryChunk=1024;
   bool mounted=false, receiving=false, initializing=false;
   uint32_t received=0, expected=0;
   const char* error="";
@@ -55,9 +56,14 @@ class ImageCache {
     if (!length || length%2 || length>192 || received+length/2>expected) return fail("Invalid image chunk");
     uint8_t bytes[96];
     for (size_t i=0;i<length;i+=2) { const int a=hexDigit(hex[i]),b=hexDigit(hex[i+1]); if (a<0||b<0) return fail("Invalid image chunk"); bytes[i/2]=a*16+b; }
+    return chunkBytes(at,bytes,length/2);
+  }
+  bool chunkBytes(uint32_t at,const uint8_t* bytes,size_t length) {
+    if(!receiving||at!=received)return fail("Image offset mismatch; upload halted");
+    if(!bytes||!length||length>kMaxBinaryChunk||received>expected||length>expected-received)return fail("Invalid image chunk");
     if (!received && bytes[0]!=0xe9) return fail("Not an ESP8266 firmware image");
-    if (file.write(bytes,length/2)!=length/2) return fail("Cache write failed");
-    hash.add(bytes,length/2); received+=length/2; return true;
+    if (file.write(bytes,length)!=length) return fail("Cache write failed");
+    hash.add(bytes,length);received+=length;return true;
   }
   bool finish() {
     if (!receiving || received!=expected) return fail("Incomplete image");

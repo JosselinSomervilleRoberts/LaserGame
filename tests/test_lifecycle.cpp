@@ -6,8 +6,13 @@
 #include "round_clock.h"
 #include "connection.h"
 #include "lcd_status.h"
+#include "change_report.h"
 using namespace lasergame;
 int main() {
+  ChangeReport changes;
+  assert(changes.due(1,0));assert(!changes.due(1,1000));
+  assert(!changes.due(2,50));assert(changes.due(2,100));
+  ChangeReport rollover;assert(rollover.due(1,UINT32_MAX-50));assert(!rollover.due(2,25));assert(rollover.due(2,50));
   MainRole role; role.id=5; role.generation=10;
   assert(!role.accept(1,9)); assert(!role.accept(4,10)); assert(role.accept(6,10));
   assert(!role.accept(0,11)); assert(role.claim(2)); assert(role.id==2&&role.generation==11);
@@ -58,8 +63,8 @@ int main() {
   staleCommit.receive(gunMac(5),finalize,3100);assert(staleCommit.pending&&!staleCommit.paired);
   staleCommit.receive(gunMac(5),Packet(Ping,66),3101);
   staleCommit.receive(gunMac(5),finalize,3101);assert(!staleCommit.pending&&staleCommit.paired);
-  Shot shot; assert(decodeShot(encodeShot(1,0,1,0)|(6UL<<28),shot)&&shot.channel==6);
-  assert(!decodeShot(encodeShot(1,1,1,0)|(6UL<<28),shot));
+  Shot shot; assert(decodeShot(encodeShot(1,0,1,0,6,0),shot)&&shot.channel==6);
+  assert(!decodeShot(encodeShot(1,1,1,0,6,0),shot));
   assert(kScoreSchema==4 && kProtocolVersion==5);
   TargetConnection identityTarget;
   identityTarget.sibling=Mac(b);identityTarget.beginPair(gunMac(5),6000,true);identityTarget.out.count=0;

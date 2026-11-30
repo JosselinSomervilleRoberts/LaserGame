@@ -78,7 +78,7 @@ static void protocolTests() {
           CHECK(decodeShot(value, shot));
           CHECK(shot.player == player && shot.weapon == weapon && shot.role == role && shot.team == team);
           CHECK(!decodeShot(value ^ 1, shot));
-          CHECK(decodeHit((value & ~uint32_t(0xfff)) | 1, shot, target) == (weapon > 0));
+          CHECK(decodeHit(encodeHit(value,1,0), shot, target) == (weapon > 0));
         }
   CHECK(!decodeShot(UINT64_MAX, shot));
   CHECK(!decodeShot(encodeShot(0,1,1,0), shot));
@@ -352,17 +352,17 @@ int main() {
   CHECK(hits.count == 2 && delivery.attempts == 2);
   delivery.acknowledge(hit);
   CHECK(!delivery.pending);
-  delivery.begin(encodeShot(2, 1, 1, 0), 1, 300);
+  delivery.begin(encodeShot(2, 1, 1, 0,0,1), 1, 300);
   CHECK(receiver.first(0, delivery.value, 300));
   CHECK(!receiver.first(0, hit, 380)); // Reordered old event.
   delivery.tick(gunMac(1), hits, 800);
   CHECK(!delivery.pending); // Bounded retries, no stuck pending hits.
   delivery.sequence = 254;
-  delivery.begin(encodeShot(2, 1, 1, 0), 1, UINT32_MAX - 20);
+  delivery.begin(encodeShot(2, 1, 1, 0,0,14), 2, UINT32_MAX - 20);
   delivery.tick(gunMac(1), hits, 30);
   CHECK(delivery.attempts == 1);
   CHECK(receiver.first(1, delivery.value, UINT32_MAX - 20));
-  delivery.begin(encodeShot(2, 1, 1, 0), 1, 100);
+  delivery.begin(encodeShot(2, 1, 1, 0,0,15), 2, 100);
   CHECK(receiver.first(1, delivery.value, 100)); // Sequence rollover.
   Fleet fleet;
   fleet.receive(gunMac(1), Packet(Telemetry, 0x300 | 64), 100);

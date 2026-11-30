@@ -2,6 +2,8 @@ import {spawn,execFile} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {ConnectionError,validateSnapshot,snapshotPages,mergeSnapshotPage} from './real-source.mjs';
+import {decodeCommand,ACK_MESSAGES} from '../web/control-wire.mjs';
+import {decodeMonitor} from './monitor-wire.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const bridge=fileURLToPath(new URL('./usb_bridge.py',import.meta.url));
 export function listUsbPorts(){return new Promise((resolve,reject)=>{
@@ -31,14 +33,29 @@ export class UsbSource {
   close(){this.closed=true;this.password='';this.process.kill();}
   async request(path,{method='GET',body='',connect=false}={}){
     if(this.closed)throw new ConnectionError('USB_DISCONNECTED','USB connection closed. Reconnect the gun.');
+    if(path==='/api/devices'&&method==='GET'&&this.compactMonitor!==false){
+      const result=await this.request('/api/monitor',{method,body,connect});
+      if(result.status===404){this.compactMonitor=false;return this.request(path,{method,body,connect});}
+      if(result.status!==200)validateSnapshot(result.status,result.text);
+      let data;try{const value=JSON.parse(result.text).monitor;if(typeof value!=='string'||value.length%2||value.length>8124||!/^[0-9a-f]+$/i.test(value))throw new Error('Invalid USB monitor hex');data=decodeMonitor(Buffer.from(value,'hex'));}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
+      if(this.player!==undefined&&this.player!==data.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','USB monitor identity changed');
+      this.player=data.hostPlayer;this.compactMonitor=true;this.controlVersion=data.controlVersion??0;result.text=JSON.stringify(data);return result;
+    }
     if(this.pending.size>=4)throw new ConnectionError('USB_BUSY','USB requests are still pending.');
+    const command=path==='/api/command'&&method==='POST'?decodeCommand(body):null;
+    if(command)body=Buffer.from(body).toString('hex');
     const id=++this.nextId;
     const imageBegin=method==='POST'&&path==='/api/image'&&new URLSearchParams(body).has('kind');
     const result=await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{this.pending.delete(id);reject(new ConnectionError('USB_API_TIMEOUT','No USB reply. Check the gun firmware and data cable.'));this.close();},imageBegin?35000:connect?15000:6000);
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(new ConnectionError('USB_API_TIMEOUT','No USB reply. Check the gun firmware and data cable.'));this.close();},command?7000:imageBegin?35000:connect?15000:6000);
       this.pending.set(id,{resolve,reject,timer});
       this.process.stdin.write(JSON.stringify({id,password:this.password,path,method,body:String(body),connect})+'\n');
     });
+    if(command){
+      let ack;try{ack=JSON.parse(result.text);}catch{throw new ConnectionError('INVALID_RESPONSE','Malformed USB command acknowledgement');}
+      if(ack.request!==command.requestId||ack.status!==result.status||!Number.isInteger(ack.code)||ack.code<0||ack.code>8||!Number.isInteger(ack.revision)||ack.revision<0||ack.revision>0xffffffff)throw new ConnectionError('INVALID_RESPONSE','USB command acknowledgement did not match');
+      result.text=JSON.stringify({queued:ack.status===202&&ack.code===0,requestId:ack.request,status:ack.status,code:ack.code,revision:ack.revision,...(ack.code?{error:{code:'ACK_'+ack.code,message:ACK_MESSAGES[ack.code]}}:{})});
+    }
     if(path==='/api/devices') {
       const data=validateSnapshot(result.status,result.text),pages=snapshotPages(data);
       for(let page=1;page<pages;page++) {

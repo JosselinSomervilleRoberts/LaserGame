@@ -46,8 +46,10 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     never scan/retune an active round for home networking. Keep handlers bounded.
     Keep gameplay/scoring independent of the laptop. Use `uv sync --locked`
     and `uv run pio ...` for Python/firmware tooling.
-11. Scores are match-scoped cumulative counters. Duplicate/reordered reports
-    must not add kills; missing score/diagnostic reports are unknown, not zero.
+11. Scores are match-scoped signed earned-credit ledgers with independent
+    revisions. Hot rules never reprice old events; kills replace hit points.
+    Old counters remain K/D statistics, never audio triggers or 4.1 money.
+    Missing score/diagnostic reports are unknown, not zero.
 12. USB must reuse the same API validation/control queues, require the private
     API password, and never auto-repeat an ambiguous command. Serial open can
     reset a CH340 board; require explicit UI acknowledgement first.
@@ -59,9 +61,10 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     AP and stop their gameplay/ESP-NOW during update. Authenticate images/jobs,
     require verified reboot/job reports before advancing, preserve pairings,
     journal interruption, and update Main last. Never format unknown storage.
-15. Score schema 4 is independent of radio v5. EEPROM kind/Main/team/channel
-    metadata must not overlap legacy identity, tracks or scores. No battery
-    feature: stock boards do not have a wired sensor.
+15. Score schema 4 is independent of radio v5. Gun EEPROM is 768 bytes; targets
+    remain 256. Legacy 0..255 and tracks 201..228 do not move. Configuration uses
+    factory-bound A/B banks at 0x3f8000/0x3fa000; preserve legacy 0x3f9000.
+    No battery feature: stock boards do not have a wired sensor.
 16. Gun A0 is the blue button. Sample it only through `blueButtonPressed()` at
     20 ms intervals. The ESP8266 core does not cache ADC reads; rapid reads can
     starve Wi-Fi even when association, ping and TCP connection appear healthy.
@@ -77,6 +80,41 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 20. HTTP cache/journal writes run in the serviced loop. Attach a request-owned
     deferred response before leaving the TCP handler; send status only after
     commit. Never retry an ambiguous chunk or dispatch automatically.
+21. Read `docs/software-4.1.md` and `docs/core-4.1-wire.md` before changing shared
+    names, teams, rules, clocks or points. Dataset transactions are bounded to
+    three seconds and apply only complete validated revisions after persistence.
+22. IR 4.1 uses CRC-8 and four-bit shot sequences, with 600-ms cross-target dedup.
+    Hit delivery has its separate eight-bit sequence in `term`; ACK both value
+    and sequence. Legacy `...866` shots are rejected. New games require 4.1.
+23. Never use direct `EEPROM.commit()` in production configuration paths.
+    Preserve a verified inactive journal before replacing the EEPROM mirror;
+    unknown non-empty banks require inspection, not formatting. First typed
+    identity, pairing metadata and profile extension must commit together.
+
+## Initial USB flash on assembled equipment
+
+- Read `docs/maintenance.md` first. Stop games, use stable power, and connect
+  exactly one board's data USB. Close USB debug/serial monitors.
+- Build and test once after source changes: `make test`, then `uv run pio run`.
+  Reuse the checked role image for a batch; do not rebuild for every board.
+- Discover the current port. Upload with
+  `uv run python scripts/flash_checked.py --port PORT --role gun` or
+  `--role target`. Both target positions use the same normal target image.
+- The uploader identifies the board and verifies real 4-MB flash, saves the
+  full EEPROM sector privately, checks the image hash and unchanged sector
+  while still in the bootloader, then resets once and monitors startup on the
+  same serial handle. Exit 0 and `stage: complete` are required before swapping.
+- Never append a separate `esptool read_flash`, serial reopen, or reset after
+  flashing to verify configuration: startup/pairing writes can be interrupted
+  between sector erase and rewrite. `--before no_reset` alone is insufficient.
+- Invalid identity, role, record, hash or boot checks stop the batch. Do not
+  guess IDs, erase flash, upload an initializer or repeat an uncertain write.
+  Repair only from a validated checkpoint matching the physical factory MAC.
+- On journal-enabled firmware, an EEPROM-only restore is not sufficient: a
+  newer valid journal can replace it on boot. Inspect the board-bound A/B
+  records before recovery; never blindly erase their sectors or legacy data.
+- Report kind, ID and sibling explicitly; Gun 2 and Target 2 are different
+  devices. An upload/boot check is not proof of live pairing or RF/IR range.
 
 ## Verification
 

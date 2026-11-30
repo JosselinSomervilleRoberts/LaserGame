@@ -1,0 +1,85 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,mkdirSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+function block(source,marker){const start=source.indexOf(marker);assert.ok(start>=0,marker);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}assert.fail('Unclosed '+marker);}
+test('actual runtime settings/team/extension and packed commands persist before assignment and acknowledgement',()=>{
+  const runtime=readFileSync(new URL('../gun/runtime41.h',import.meta.url),'utf8'),gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
+  const globals=runtime.slice(runtime.indexOf('lasergame::SettingsReceiver'),runtime.indexOf('const char* playerName41'));
+  const methods=['bool saveArena41(','bool setLocalTeam41(','bool loadExtension41(','void observeSettings41(','void serviceSettings41(','lasergame::CommandResult41 handleCommand41('].map(m=>block(runtime,m)).join('\n');
+  mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_runtime41',import.meta.url));
+  const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:String.raw`
+#include <cassert>
+#include <cstring>
+#include <vector>
+#include <algorithm>
+#include "game_profile.h"
+#include "score_ledger.h"
+#include "settings_wire.h"
+#include "main_role.h"
+#include "fleet.h"
+#include "sound_events.h"
+#include "control_wire.h"
+#include "report_schedule.h"
+using namespace lasergame;
+using std::min;
+namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard guard;return guard;}struct Received{Mac from;Packet packet;};struct CommandResult41{uint16_t status;AckCode41 code;uint32_t revision;};}
+uint32_t now41=10000;uint32_t millis(){return now41;}
+bool commitOkay=true;int commits=0,errors=0,applies=0,publishCalls=0;bool lastUnsafe=false;
+namespace lasergame{bool commitStorage(){++commits;if(!commitOkay)storageGuard().failed=true;return commitOkay;}}
+struct {alignas(4) uint8_t data[768];void write(size_t index,uint8_t value){data[index]=value;}uint8_t read(size_t index){return data[index];}size_t length(){return 768;}uint8_t* getDataPtr(){return data;}const uint8_t* getConstDataPtr(){return data;}template<class T>void put(size_t index,const T& value){memcpy(data+index,&value,sizeof(value));}}EEPROM;
+struct Result{uint16_t status=202;};
+struct Console {
+  ArenaSettings arena;MainRole role;Fleet fleet;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady41=false;
+  struct{bool busy()const{return false;}}cache;uint32_t relayToken=0;uint8_t relayState=0;
+  struct{struct{uint8_t remaining=0;}items[9];}commands;
+  int queued=0;Packet lastPacket;
+  Console(){role.id=1;role.generation=7;}
+  bool queueCommand(uint8_t,Packet packet,uint32_t){++queued;lastPacket=packet;return true;}
+  Result requestMatch(const char*){return {};}Result requestPlayer(uint8_t,const char*){return {};}
+}fieldConsole;
+struct Radio{bool ready=true;std::vector<Packet> sent;void send(const Mac&,const Packet& packet){sent.push_back(packet);}}radio;
+uint8_t player=1,teamId=0,hue=0;bool admin=true,started=false,equipeChosen=false,needRefreshAll=false;
+uint8_t r_nbRespawns=3,r_nbMortsDefinitives=2;uint32_t r_timeRespawn=8000,r_timeGameDuration=20*60000;bool light_on=true,r_friendlyFire=true;
+Scores scores;ScoreLedger scoreLedger41;EpochClock roundClock;uint16_t noticeRevision41[9]={};
+SoundTracks41 soundTracks41;SoundEvents41 soundQueue41;
+ReportSchedule<16> reports41;
+void publish(const Packet& packet){assert(packet.idMessage>=NamesRevision&&packet.idMessage<=RuleRevision);++publishCalls;}
+struct {void play(uint8_t){}void playFromMP3Folder(uint8_t){}}myDFPlayer;
+void applyArenaRuntime41(){++applies;}void error41(const char*,const char*,bool unsafe=false){++errors;lastUnsafe=unsafe;}
+void sendParametersCibles(){}bool applySoundMap41(uint8_t,const uint8_t*){return true;}
+bool applyCheats41(bool,bool,bool){return commitStorage();}void deconnecter(){}
+${globals}
+${block(gun,'void persistScores(')}
+${methods}
+void promote(bool extensionAbsent){${block(gun,'if(extensionAbsent&&admin)')}}
+void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger41=ScoreLedger();roundClock=EpochClock();fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady41=true;settingsSending41=false;settingsPeer41=0;settingsReceiver41=SettingsReceiver();}
+ControlView41 control(uint8_t operation,uint8_t target,uint32_t revision,const uint8_t* payload,size_t size){static uint8_t bytes[148];const size_t count=encodeControl41(bytes,sizeof(bytes),55,operation,target,revision,payload,size);ControlView41 view;assert(count&&decodeControl41(bytes,count,view));return view;}
+int main(){
+  reset();ArenaSettings changed=fieldConsole.arena;assert(changed.setPlayerName(2,"OSCAR"));commitOkay=false;
+  assert(!saveArena41(changed)&&!strcmp(fieldConsole.arena.playerName(2),"PAM")&&applies==0&&lastUnsafe&&commits==1&&publishCalls==0);
+  reset();commitOkay=false;assert(!setLocalTeam41(3,true)&&teamId==0&&!equipeChosen&&lastUnsafe);commitOkay=true;assert(setLocalTeam41(3,true)&&teamId==3&&equipeChosen&&EEPROM.data[624]==1);
+  const int stable=commits;assert(setLocalTeam41(3,true)&&commits==stable);
+  reset();assert(loadExtension41()&&scoreLedger41.match()==0&&commits==0);assert(fieldConsole.arena.rules().respawns==3&&fieldConsole.arena.namesRevision()==1);for(uint8_t i=0;i<28;++i)assert(EEPROM.data[201+i]==i+1);
+  promote(true);assert(commits==1&&fieldConsole.arena.namesRevision()==2&&fieldConsole.arena.teamsRevision()==2&&fieldConsole.arena.rulesRevision()==2);
+  reset();const uint8_t name[8]={'O','S','C','A','R',0,0,0};commitOkay=false;auto result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.status==500&&result.code==AckStorage41&&!strcmp(fieldConsole.arena.playerName(2),"PAM"));
+  reset();result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.status==200&&result.revision==2&&!strcmp(fieldConsole.arena.playerName(2),"OSCAR"));int before=commits;result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.status==409&&result.code==AckConflict41&&commits==before);
+  reset();uint8_t bad[8];memset(bad,'A',8);result=handleCommand41(control(RenamePlayer41,2,1,bad,8));assert(result.status==400&&commits==0);
+  reset();player=2;result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.code==AckNotMain41&&commits==0);
+  reset();GameRules next;next.ammoMax=99;next.healthMax=9;next.killBack=400;uint8_t rules[32];encodeRules41(rules,next);result=handleCommand41(control(EditRules41,0,1,rules,32));assert(result.status==200&&fieldConsole.arena.rules().healthMax==9&&fieldConsole.arena.rulesRevision()==2);
+  reset();EEPROM.data[231]=0;auto nameOnly=fieldConsole.arena;assert(nameOnly.setPlayerName(2,"OSCAR")&&saveArena41(nameOnly)&&EEPROM.data[231]==0);
+  auto lights=fieldConsole.arena;GameRules dark=lights.rules();dark.flags&=~RuleLights41;assert(lights.setRules(dark)&&saveArena41(lights)&&EEPROM.data[231]==2); // Only global lights changes reset local override.
+  for(bool success:{false,true}){
+    reset();commitOkay=success;ArenaSettings update;assert(update.setPlayerName(2,"OSCAR"));SettingsSender sender;assert(sender.begin(NamesDataset,update,7,10000));
+    for(uint32_t tick=10000;tick<10500;++tick){Packet packet;if(sender.next(tick,packet))observeSettings41({gunMac(1),packet},tick);}
+    assert(!success?radio.sent.empty():radio.sent.size()==1);assert(!strcmp(fieldConsole.arena.playerName(2),success?"OSCAR":"PAM"));
+    if(success){const int count=commits;for(uint32_t tick=10500;tick<11000;++tick){Packet packet;if(sender.next(tick,packet))observeSettings41({gunMac(1),packet},tick);}assert(commits==count);}
+  }
+  reset();settingsMain41=settingsTerm41=0;for(uint32_t tick=10000;tick<14000;tick+=100)serviceSettings41(tick);assert(commits==0); // Heartbeats and empty sync never write storage.
+}
+`});
+  execFileSync(binary);
+});

@@ -22,6 +22,16 @@ class SerialConsole {
       }
       return;
     }
+    if(localCommandId41) {
+      CommandResult41 result;uint32_t request=0;
+      if(api.takeLocalCommand41(result,request)) {
+        headerLength=size_t(snprintf(header,sizeof(header),"LG1 response %lu %u ",static_cast<unsigned long>(localCommandId41),result.status));
+        reply=String("{\"request\":")+String(request)+",\"status\":"+String(result.status)+
+          ",\"code\":"+String(result.code)+",\"revision\":"+String(result.revision)+"}";
+        localCommandId41=0;return;
+      }
+      return; // The radio/API loop still services this bounded remote operation.
+    }
     if (used && uint32_t(millis() - lastByte) >= 1000) { used = 0; discarding = true; }
     // Bound both RX and TX work. No UART wait can starve game networking.
     for (uint8_t count = 0; count < 128 && Serial.available(); ++count) {
@@ -31,6 +41,18 @@ class SerialConsole {
           line[used] = 0;
           LocalRequest request;
           if (parseLocalRequest(line, request)) {
+            if(!strcmp(request.method,"POST")&&!strcmp(request.path,"/api/command")&&
+               !strcmp(request.password,LASERGAME_PASSWORD)) {
+              uint8_t bytes[kControlMaxBytes41];const size_t length=strlen(request.body);bool valid=length>=40&&length%2==0&&length<=sizeof(bytes)*2;
+              for(size_t i=0;valid&&i<length;i+=2){const int high=hexDigit(request.body[i]),low=hexDigit(request.body[i+1]);
+                if(high<0||low<0)valid=false;else bytes[i/2]=uint8_t(high*16+low);}
+              ControlView41 command;
+              if(valid&&decodeControl41(bytes,length/2,command)&&
+                 (command.operation==TestSound41||command.operation==EditSoundMap41)&&command.target!=api.selfId&&
+                 api.beginLocalCommand41(bytes,length/2,millis())) {
+                localCommandId41=request.id;used=0;discarding=false;break;
+              }
+            }
             ApiResult result = api.localRequest(request);
             headerLength = size_t(snprintf(header, sizeof(header), "LG1 response %lu %u ", static_cast<unsigned long>(request.id), result.status));
             reply = std::move(result.body);
@@ -50,6 +72,7 @@ class SerialConsole {
   size_t headerLength = 0;
   size_t used = 0, sent = 0;
   uint32_t lastByte = 0;
+  uint32_t localCommandId41=0;
   bool discarding = false;
   String reply;
 };

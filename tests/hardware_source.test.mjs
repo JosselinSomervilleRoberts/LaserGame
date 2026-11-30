@@ -20,6 +20,7 @@ test('AP-host guns use station ESP-NOW identity and pairing keeps shot audio',()
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   assert.match(radio,/isGun\(self\) \? ESP_NOW_ROLE_CONTROLLER : ESP_NOW_ROLE_COMBO/);
   const pairing=gun.slice(gun.indexOf('void shoot()'),gun.indexOf('  isReloading = false;',gun.indexOf('void shoot()')));
-  assert.match(pairing,/myDFPlayer\.play\(musique\[soundShoot\[weapon\]-1\]\)/);
+  assert.match(pairing,/queueSound41\(lasergame::SoundEvent41::Shot\)/);
+  assert.match(pairing,/encodeShot\(player,0,role,teamId,radio.channel,irSequence41\+\+&15\)/);
   assert.doesNotMatch(pairing,/munitions -=/);
 });

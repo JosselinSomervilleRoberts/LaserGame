@@ -12,6 +12,12 @@ test:
 	.build/test_local_api
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_lifecycle.cpp -o .build/test_lifecycle
 	.build/test_lifecycle
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_lcd41.cpp -o .build/test_lcd41
+	.build/test_lcd41
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_sound_events.cpp -o .build/test_sound_events
+	.build/test_sound_events
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_command_forward.cpp -o .build/test_command_forward
+	.build/test_command_forward
 	uv run --locked python -m unittest discover -s tests -p 'test_*.py'
 	$(NODE) --test tests/*.test.mjs
 .PHONY: build ui

@@ -24,6 +24,9 @@ struct Device {
   uint32_t lastFlashToken=0;
   uint32_t onlineSince=0,mainGeneration=0;
   uint8_t mainPlayer=0;
+  uint32_t actionRemaining=0,actionAt=0,namesRevision=0,teamsRevision=0,rulesRevision=0;
+  uint8_t health=0,capacity=0,actionFlags=0,clockEpoch=0;
+  bool hasAction=false;
   bool readyForMain(uint8_t main,uint32_t generation,uint32_t now) const {
     return online(now) && elapsed(now,onlineSince,2000) &&
       (!mainGeneration || (mainPlayer==main && mainGeneration==generation));
@@ -39,18 +42,24 @@ struct Device {
 };
 class Fleet {
  public:
-  Device devices[32];
+  static constexpr uint8_t kCapacity=40;
+  Device devices[kCapacity];
   uint32_t dropped = 0;
   Device* find(const Mac& mac) {
     for (auto& device : devices) if (device.seen && device.mac == mac) return &device;
     return nullptr;
   }
+  const Device* find(const Mac& mac) const {
+    for(const auto& device:devices)if(device.seen&&device.mac==mac)return &device;
+    return nullptr;
+  }
   void receive(const Mac& from, const Packet& packet, uint32_t now) {
-    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || (packet.idMessage > Firmware && packet.idMessage!=RulesStatus) ||
+    const bool details=packet.idMessage==GunDetails||packet.idMessage==NamesRevision||packet.idMessage==TeamsRevision||packet.idMessage==RuleRevision;
+    if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry || (packet.idMessage > Firmware && packet.idMessage!=RulesStatus&&!details) ||
         packet.idMessage == KillCredit) return;
     if (packet.idMessage == Telemetry) {
       if (isGun(from)) {
-        if (((packet.value >> 16) & 255) > 50) return;
+        if (((packet.value >> 16) & 255) > 99) return;
       } else if ((packet.value & 0xff00f000) || (uint8_t(packet.value) % 32) ||
                  ((packet.value >> 16) & 255) > kPlayers) return;
     } else if (packet.reserved[0] != kProtocolVersion) return;
@@ -61,7 +70,7 @@ class Fleet {
     entry->mac = from; entry->lastSeen = now; entry->seen = true;
     switch (packet.idMessage) {
       case Telemetry:
-        if (entry->match != packet.session()) entry->hasScore = entry->hasStats = entry->hasClock = false;
+        if (entry->match != packet.session()) entry->hasScore = entry->hasStats = entry->hasClock = entry->hasAction = false;
         entry->match = packet.session();
         entry->protocol = packet.reserved[0];
         entry->status = packet.value; entry->statusAt = now; entry->hasStatus = true;
@@ -90,6 +99,15 @@ class Fleet {
         if(packet.session()>=1 && packet.session()<=kPlayers && packet.term) {entry->mainPlayer=packet.session();entry->mainGeneration=packet.term;}
         break;
       case Firmware: if (packet.value <= 65535) entry->firmware=packet.value; break;
+      case GunDetails:
+        if(!isGun(from)||!entry->hasStatus||packet.session()!=entry->match||
+           (packet.value&0xff000000)||uint8_t(packet.value)>9||uint8_t(packet.value>>8)<1||
+           uint8_t(packet.value>>8)>99||(uint8_t(packet.value>>16)&~uint8_t(0x1e))||packet.term>600000)break;
+        entry->health=packet.value&255;entry->capacity=(packet.value>>8)&255;entry->actionFlags=(packet.value>>16)&255;
+        entry->actionRemaining=packet.term;entry->hasAction=true;entry->actionAt=now;break;
+      case NamesRevision:if(isGun(from)&&packet.value)entry->namesRevision=packet.value;break;
+      case TeamsRevision:if(isGun(from)&&packet.value)entry->teamsRevision=packet.value;break;
+      case RuleRevision:if(isGun(from)&&packet.value)entry->rulesRevision=packet.value;break;
       case RulesStatus: if (isGun(from) && !(packet.term&~uint32_t(0xff01))) {
         const uint8_t used=packet.term>>8;
         if(entry->hasRules && entry->rulesMatch==packet.session() && used<entry->usedBaseReturns) return;
@@ -99,6 +117,7 @@ class Fleet {
       case RoundClock:
         if (isGun(from) && packet.session()==entry->match && packet.value <= 255UL*60000) {
           entry->remaining=packet.value; entry->clockAt=now; entry->hasClock=true;
+          entry->clockEpoch=entry->firmware>=401&&packet.term>=1&&packet.term<=255?uint8_t(packet.term):0;
         }
         break;
       default: break;

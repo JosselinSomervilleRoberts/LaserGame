@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "settings.h"
+#include "version.h"
 
 namespace lasergame {
 constexpr uint8_t kChannel = 1;
@@ -72,7 +73,13 @@ enum Message : uint8_t {
   Unpair = 50, Doom = 60, Telemetry = 70, ScorePoints = 71, ScoreStats = 72,
   KillCredit = 73, Diagnostics = 74, Resources = 75, Uptime = 76, Capabilities = 77,
   RoundClock = 78, Firmware = 79, EnterMaintenance = 80, MaintenanceReply = 81,
-  MainClaim = 82, RulesStatus = 83, TeamConfig = 84, ForwardControl = 85, RelayUpdate = 86, FlashResult = 87
+  MainClaim = 82, RulesStatus = 83, TeamConfig = 84, ForwardControl = 85, RelayUpdate = 86, FlashResult = 87,
+  StorageAudit = 88, FlashFailure = 89, // Diagnostics / bound update failure, not gameplay.
+  NamesBegin=90,NamesChunk=91,NamesCommit=92,NamesAck=93,
+  TeamsBegin=94,TeamsChunk=95,TeamsCommit=96,TeamsAck=97,
+  RulesBegin=98,RulesChunk=99,RulesCommit=100,RulesAck=101,DatasetRequest=101,
+  EarnedCredit=102,AcceptedNotice=103,NamesRevision=104,TeamsRevision=105,RuleRevision=106,
+  ClockAdjustment=107,GunDetails=108,TargetColor=109,CheatsConfig=115,DisconnectKit=116
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {
@@ -82,30 +89,41 @@ inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {
 }
 
 struct Shot {
-  uint8_t player = 0, weapon = 0, role = 0, team = 0, channel = 0;
+  uint8_t player = 0, weapon = 0, role = 0, team = 0, channel = 0,sequence=0;
 };
-inline uint32_t encodeShot(uint8_t player, uint8_t weapon, uint8_t role, uint8_t team) {
-  return (uint32_t(player) << 24) | (uint32_t(weapon) << 20) |
-         (uint32_t(role) << 16) | (uint32_t(team) << 12) | 0x866;
+inline uint8_t shotCrc8(uint32_t payload) {
+  uint8_t crc=0;for(uint8_t index=0;index<3;++index){crc^=uint8_t(payload>>(index*8));for(uint8_t bit=0;bit<8;++bit)crc=crc&0x80?uint8_t((crc<<1)^7):uint8_t(crc<<1);}return crc;
+}
+inline uint32_t encodeShot(uint8_t player,uint8_t weapon,uint8_t role,uint8_t team,uint8_t channel=0,uint8_t sequence=0) {
+  if(!weapon&&!channel)channel=kChannel;
+  if(player<1||player>kPlayers||weapon>3||role<1||role>2||team>7||sequence>15||
+     (weapon?channel!=0:channel<1||channel>13))return 0;
+  const uint32_t payload=player|(uint32_t(team)<<4)|(uint32_t(role-1)<<7)|(uint32_t(weapon)<<8)|
+    (uint32_t(channel)<<10)|(uint32_t(sequence)<<14)|(1u<<18);
+  return (payload<<12)|(uint32_t(shotCrc8(payload))<<4)|0xa;
 }
 inline bool decodeShot(uint64_t value, Shot& shot) {
-  if (value > UINT32_MAX || (value & 0xfff) != 0x866) return false;
-  shot.channel = (value >> 28) & 15;
-  shot.player = (value >> 24) & 15;
-  shot.weapon = (value >> 20) & 15;
-  shot.role = (value >> 16) & 15;
-  shot.team = (value >> 12) & 15;
-  return shot.player >= 1 && shot.player <= kPlayers && shot.weapon <= 3 &&
-         shot.role >= 1 && shot.role <= 2 && shot.team <= 7 &&
-         (shot.channel == 0 || (shot.weapon == 0 && shot.channel <= 13));
+  if(value>UINT32_MAX||(value&15)!=0xa)return false;
+  const uint32_t payload=uint32_t(value)>>12;
+  if((payload>>18)!=1||((value>>4)&255)!=shotCrc8(payload))return false;
+  Shot next;next.player=payload&15;next.team=(payload>>4)&7;next.role=((payload>>7)&1)+1;
+  next.weapon=(payload>>8)&3;next.channel=(payload>>10)&15;next.sequence=(payload>>14)&15;
+  if(next.player<1||next.player>kPlayers||(next.weapon?next.channel!=0:next.channel<1||next.channel>13))return false;
+  shot=next;return true;
 }
 inline bool decodeHit(uint32_t value, Shot& shot, uint8_t& target) {
-  target = value & 15;
-  return (target == 1 || target == 2) &&
-         decodeShot((value & ~uint32_t(0xfff)) | 0x866, shot) && shot.weapon != 0;
+  target=value>>30;
+  return (target==1||target==2)&&decodeShot((value&0x3fffffffu)|(1u<<30),shot)&&shot.weapon!=0;
 }
-inline uint32_t encodeHit(uint32_t shot, uint8_t target, uint8_t sequence) {
-  return (shot & ~uint32_t(0xfff)) | (uint32_t(sequence) << 4) | target;
+inline bool encodeTeamConfig41(uint8_t team,uint8_t hue,bool friendly,bool confirmed,uint32_t& word){
+  if(team>7)return false;word=hue|(uint32_t(team)<<8)|(uint32_t(friendly)<<16)|(uint32_t(confirmed)<<17);return true;
+}
+inline bool decodeTeamConfig41(uint32_t word,uint8_t& team,uint8_t& hue,bool& friendly,bool& confirmed){
+  if(word&~uint32_t(0x307ff))return false;hue=word;team=(word>>8)&7;friendly=word&(1u<<16);confirmed=word&(1u<<17);return true;
+}
+inline uint32_t encodeHit(uint32_t value,uint8_t target,uint8_t) {
+  Shot shot;if((target!=1&&target!=2)||!decodeShot(value,shot)||!shot.weapon)return 0;
+  return (value&0x3fffffffu)|(uint32_t(target)<<30);
 }
 
 // Complete target state is resent with heartbeats; lost one-off commands heal.

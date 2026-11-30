@@ -8,6 +8,17 @@ class NetworkRoutes {
  public:
   bool homeConnected() const { return WiFi.status() == WL_CONNECTED; }
   bool scanning = false;
+  void observeMain(const Mac& from,const Packet& packet,const MainRole& role,uint32_t now) {
+    const bool claim=packet.idMessage==MainClaim&&packet.value==role.id;
+    const bool heartbeat=packet.idMessage==Telemetry;
+    if((claim||heartbeat)&&role.controls(from,packet)) {
+      seenMain=true;seenMainId=role.id;seenMainTerm=role.generation;lastMainSeen=now;
+    }
+  }
+  bool mainFresh(const MainRole& role,uint32_t now) const {
+    return self!=role.id&&seenMain&&seenMainId==role.id&&seenMainTerm==role.generation&&
+      !elapsed(now,lastMainSeen,5000);
+  }
   void begin(uint8_t gun) { self=gun; if (self) discovery.begin(14766); }
   void service(Radio& radio, const MainRole& role, bool playing) {
     const uint32_t now=millis();
@@ -32,7 +43,7 @@ class NetworkRoutes {
       }
     }
     // Scanning briefly leaves the channel. Never start one in an active round.
-    if (playing) { if (scanning && WiFi.scanComplete() >= 0) { WiFi.scanDelete(); scanning=false; } return; }
+    if (playing) { if (scanning && WiFi.scanComplete()!=WIFI_SCAN_RUNNING) { WiFi.scanDelete(); scanning=false;radio.tune(radio.channel); } return; }
     if (homeConnected() && self != role.id) { WiFi.disconnect(); mdns=false; }
     if (homeConnected()) {
       if (WiFi.localIP()[0]==192 && WiFi.localIP()[1]==168 && WiFi.localIP()[2]==4) {
@@ -40,6 +51,9 @@ class NetworkRoutes {
       }
       if (wifi_get_channel()!=radio.channel) radio.tune(wifi_get_channel());
       return;
+    }
+    if(!scanning&&self!=role.id&&seenMain&&seenMainId==role.id&&seenMainTerm==role.generation&&!elapsed(now,lastMainSeen,5000)) {
+      radio.tune(radio.channel);return;
     }
     if (!scanning && (first || elapsed(now,lastScan,20000))) {
       first=false; lastScan=now;
@@ -76,6 +90,7 @@ class NetworkRoutes {
   uint8_t self=0;
   uint32_t lastScan=0;
   bool first=true, mdns=false;
+  bool seenMain=false;uint8_t seenMainId=0;uint32_t seenMainTerm=0,lastMainSeen=0;
   WiFiUDP discovery;
 };
 }

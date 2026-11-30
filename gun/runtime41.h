@@ -1,0 +1,483 @@
+#pragma once
+
+// Main-loop adapters for the bounded, hardware-independent 4.1 contracts.
+// Included after the gun's hardware objects/globals; never called from RX/TCP
+// callbacks. Wire validation belongs to lib/LaserGame, while this file stages
+// EEPROM candidates and applies them to the local gun only after a safe commit.
+lasergame::SettingsReceiver settingsReceiver41;
+lasergame::SettingsSender settingsSender41;
+uint8_t settingsPeer41 = 0, settingsMain41 = 0;
+uint32_t settingsTerm41 = 0, settingsBootAt41 = 0, settingsRequestAt41 = 0;
+bool settingsSending41 = false, settingsReady41 = false;
+bool teamConfirmationPending41 = false;
+uint32_t teamConfirmationAt41 = 0;
+uint32_t lastTargetColor41 = 0;
+uint32_t settingsPullAt41 = 0, settingsPullRetry41 = 0;
+uint8_t settingsPullPeer41 = 0, settingsPullKind41 = 0;
+
+const char* playerName41(uint8_t id) {
+  const char* name = fieldConsole.arena.playerName(id);
+  return name ? name : "UNKNOWN";
+}
+const char* teamName41(uint8_t id) {
+  const auto* team = fieldConsole.arena.team(id);
+  return team ? team->name : "UNKNOWN";
+}
+
+void applyArenaRuntime41() {
+  const auto& rules = fieldConsole.arena.rules();
+  r_timeRespawn = rules.respawnMs;
+  r_timeGameDuration = uint32_t(rules.minutes) * 60000;
+  r_nbRespawns = rules.respawns;
+  r_nbMortsDefinitives = rules.returns;
+  r_viesMax = rules.healthMax;
+  const uint8_t lightOverride = EEPROM.read(231);
+  light_on = lightOverride <= 1 ? bool(lightOverride) : rules.lights();
+  r_friendlyFire = rules.friendlyFire();
+  timeReload[0] = rules.reloadMs;
+  timeBetweenShots[0] = rules.fireIntervalMs;
+  munitionsMax[0] = rules.ammoMax;
+  // Hot capacity/HP changes clamp current values; they never heal or refill.
+  munitions = min(munitions, int(rules.ammoMax));
+  vie = min(vie, int(rules.healthMax));
+  hue = teamId * 32;
+  sendParametersCibles();
+  needRefreshAll = true;
+  lastTargetColor41 = millis() - 1000;
+}
+bool saveArena41(const lasergame::ArenaSettings& next) {
+  // Preserve per-player light choices during name/palette edits. Only a new
+  // global lights rule deliberately restores inheritance across the arena.
+  if (next.rules().lights() != fieldConsole.arena.rules().lights()) EEPROM.write(231, 2);
+  if (!next.encodePersistent(EEPROM.getDataPtr(), EEPROM.length()) || !lasergame::commitStorage()) {
+    error41("Storage error", "Settings blocked", true);
+    return false;
+  }
+  fieldConsole.arena = next;
+  applyArenaRuntime41();
+  if (radio.ready && fieldConsole.selfId == player) {
+    publish(Packet(lasergame::NamesRevision, next.namesRevision()));
+    reports41.mark(12, millis());
+    publish(Packet(lasergame::TeamsRevision, next.teamsRevision()));
+    reports41.mark(13, millis());
+    publish(Packet(lasergame::RuleRevision, next.rulesRevision()));
+    reports41.mark(14, millis());
+  }
+  return true;
+}
+bool setLocalTeam41(uint8_t team, bool confirmed) {
+  if (team > 7 || started) return false;
+  if (teamId == team && equipeChosen == confirmed) return true;
+  EEPROM.write(249, team | (uint8_t(r_friendlyFire) << 3));
+  EEPROM.write(624, confirmed);
+  EEPROM.write(99, team * 32);
+  if (!lasergame::commitStorage()) {
+    error41("Storage error", "Team not saved", true);
+    return false;
+  }
+  teamId = team;
+  hue = team * 32;
+  equipeChosen = confirmed;
+  sendParametersCibles();
+  needRefreshAll = true;
+  lastTargetColor41 = millis() - 1000;
+  return true;
+}
+bool confirmTeam41(uint8_t team) {
+  if (team > 7 || started || !connection.ready()) return false;
+  if (player == fieldConsole.role.id) return setLocalTeam41(team, true);
+  if (teamConfirmationPending41) return true;
+  uint32_t word;
+  if (!lasergame::encodeTeamConfig41(team, team * 32, r_friendlyFire, true, word) ||
+      !fieldConsole.queueCommand(player, Packet(lasergame::TeamConfig, word), millis()))
+    return false;
+  // Keep the selection open until Main's authoritative echo is persisted.
+  teamConfirmationPending41 = true;
+  teamConfirmationAt41 = millis();
+  return true;
+}
+void getRules41(int32_t* v) {
+  const auto& r = fieldConsole.arena.rules();
+  const int32_t values[] = {int32_t(r.respawnMs), int32_t(r.reloadMs), r.fireIntervalMs, r.ammoMax,
+                            r.healthMax,          r.respawns,          r.returns,        r.minutes,
+                            r.lights(),           r.friendlyFire(),    r.hitFront,       r.hitBack,
+                            r.killFront,          r.killBack};
+  memcpy(v, values, sizeof(values));
+}
+bool applyRules41(const int32_t* v) {
+  if (!admin || !settingsReady41 || !v) return false;
+  for (uint8_t i = 0; i < 14; ++i)
+    if (v[i] < lasergame::ruleField41(i).minimum || v[i] > lasergame::ruleField41(i).maximum)
+      return false;
+  lasergame::GameRules r;
+  r.respawnMs = v[0];
+  r.reloadMs = v[1];
+  r.fireIntervalMs = v[2];
+  r.ammoMax = v[3];
+  r.healthMax = v[4];
+  r.respawns = v[5];
+  r.returns = v[6];
+  r.minutes = v[7];
+  r.flags = (v[8] ? 1 : 0) | (v[9] ? 2 : 0);
+  r.hitFront = v[10];
+  r.hitBack = v[11];
+  r.killFront = v[12];
+  r.killBack = v[13];
+  auto next = fieldConsole.arena;
+  return next.setRules(r) && saveArena41(next);
+}
+bool applyCheats41(bool immune, bool unlimited, bool rapid) {
+  if (!admin) return false;
+  EEPROM.write(190, immune);
+  EEPROM.write(191, unlimited);
+  EEPROM.write(192, rapid);
+  if (!lasergame::commitStorage()) {
+    error41("Storage error", "Cheats blocked", true);
+    return false;
+  }
+  invincible = immune;
+  munitions_illim = unlimited;
+  rapidFire = rapid;
+  return true;
+}
+void commandError41(lasergame::AckCode41 code) {
+  const char* message = code == lasergame::AckStorage41    ? "Storage error"
+                        : code == lasergame::AckTimeout41  ? "Reply timeout"
+                        : code == lasergame::AckConflict41 ? "Settings changed"
+                        : code == lasergame::AckUpgrade41  ? "Upgrade required"
+                                                           : "Command rejected";
+  error41(message, "Check monitor",
+          code == lasergame::AckStorage41 && lasergame::storageGuard().failed);
+}
+
+bool loadExtension41() {
+  const bool absent =
+      lasergame::ArenaSettings::persistentAbsent(EEPROM.getConstDataPtr(), EEPROM.length());
+  if (absent) {
+    fieldConsole.arena.importLegacyRules(r_nbRespawns, r_nbMortsDefinitives, r_timeRespawn,
+                                         r_timeGameDuration / 60000, light_on, r_friendlyFire);
+    if (scores.match) {
+      if (!scoreLedger41.importLegacy(scores)) return false;
+    } else
+      scoreLedger41.reset(0);
+    roundClock = lasergame::EpochClock();
+    roundClock.epoch = scores.match ? 1 : 0;
+    roundClock.timed = started && r_timeGameDuration;
+    equipeChosen = false;
+    EEPROM.write(624, 0);
+    EEPROM.write(231, 2);
+    fieldConsole.arena.encodePersistent(EEPROM.getDataPtr(), EEPROM.length());
+    persistScores();
+    // Stage the extension with kind/pairing migration; setup commits once.
+  } else {
+    if (!fieldConsole.arena.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length()) ||
+        !scoreLedger41.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length()) ||
+        scoreLedger41.match() != scores.match ||
+        !roundClock.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length(), scores.match) ||
+        EEPROM.read(624) > 1)
+      return false;
+    equipeChosen = EEPROM.read(624) == 1;
+  }
+  for (uint8_t i = 0; i < 9; ++i) noticeRevision41[i] = scoreLedger41.receivedRevision(i + 1);
+  applyArenaRuntime41();
+  return true;
+}
+
+void observeSettings41(const lasergame::Received& event, uint32_t now) {
+  settingsReceiver41.authority(fieldConsole.role.id, fieldConsole.role.generation);
+  if (settingsSending41 && event.from == lasergame::gunMac(settingsPeer41) &&
+      settingsSender41.acknowledge(event.packet)) {
+    settingsSender41.cancel();
+    settingsSending41 = false;
+  }
+  if (event.packet.idMessage == lasergame::DatasetRequest && !event.packet.session() &&
+      fieldConsole.role.controls(event.from, event.packet) && event.packet.value >= 1 &&
+      event.packet.value <= 3 && !settingsSending41) {
+    settingsPeer41 = fieldConsole.role.id;
+    settingsSending41 =
+        settingsSender41.begin(lasergame::SettingsDataset(event.packet.value), fieldConsole.arena,
+                               fieldConsole.role.generation, now);
+    return;
+  }
+  // A new Main explicitly requests a higher peer snapshot rather than erasing it.
+  const bool requested = admin && settingsPullPeer41 &&
+                         event.from == lasergame::gunMac(settingsPullPeer41) &&
+                         !lasergame::elapsed(now, settingsPullAt41, 3000) &&
+                         event.packet.idMessage >= 90 && event.packet.idMessage <= 101 &&
+                         uint8_t(1 + (event.packet.idMessage - 90) / 4) == settingsPullKind41;
+  const uint8_t peer = requested ? settingsPullPeer41 : 0;
+  const auto result =
+      settingsReceiver41.receive(event.from, event.packet, now, fieldConsole.arena, peer);
+  if (result == lasergame::SettingsReady41 || result == lasergame::SettingsAlreadyApplied41) {
+    lasergame::ArenaSettings next;
+    if (!settingsReceiver41.candidate(fieldConsole.arena, next)) return;
+    if (result == lasergame::SettingsReady41 && !saveArena41(next)) return;
+    radio.send(event.from, settingsReceiver41.acknowledgement());
+    settingsReceiver41.cancel();
+  }
+}
+void serviceSettings41(uint32_t now) {
+  if (settingsMain41 != fieldConsole.role.id || settingsTerm41 != fieldConsole.role.generation) {
+    settingsMain41 = fieldConsole.role.id;
+    settingsTerm41 = fieldConsole.role.generation;
+    settingsSender41.cancel();
+    settingsReceiver41.authority(settingsMain41, settingsTerm41);
+    settingsSending41 = false;
+    settingsPeer41 = 0;
+    settingsReady41 = fieldConsole.profileReady41 = false;
+    settingsBootAt41 = now;
+    settingsPullPeer41 = settingsPullKind41 = 0;
+  }
+  settingsReceiver41.tick(now);
+  if (teamConfirmationPending41 &&
+      (equipeChosen || lasergame::elapsed(now, teamConfirmationAt41, 3000))) {
+    teamConfirmationPending41 = false;
+    if (!equipeChosen) error41("Team timeout", "Try selection");
+  }
+  if (fieldConsole.cache.busy() || (fieldConsole.relayToken && fieldConsole.relayState < 4)) return;
+  if (settingsSending41) {
+    Packet packet;
+    if (settingsSender41.next(now, packet)) radio.send(lasergame::gunMac(settingsPeer41), packet);
+    if (settingsSender41.expired(now)) {
+      settingsSender41.cancel();
+      settingsSending41 = false;
+    }
+    return;
+  }
+  settingsReady41 = lasergame::elapsed(now, settingsBootAt41, 3000);
+  fieldConsole.profileReady41 = settingsReady41;
+  if (!admin) return;
+  // Recover higher peer revisions before Main pushes its own snapshots. A
+  // failed three-second pull cools down for five seconds without dropping the
+  // saved profile or stopping an existing game; starting/editing stays blocked.
+  for (uint8_t dataset = 1; dataset <= 3; ++dataset) {
+    const auto kind = lasergame::SettingsDataset(dataset);
+    const lasergame::Device* highest = nullptr;
+    uint32_t revision = fieldConsole.arena.revision(kind);
+    for (const auto& d : fieldConsole.fleet.devices)
+      if (lasergame::isGun(d.mac) && d.mac.bytes[5] != player && d.online(now) &&
+          d.firmware >= 401) {
+        const uint32_t r = dataset == 1   ? d.namesRevision
+                           : dataset == 2 ? d.teamsRevision
+                                          : d.rulesRevision;
+        if (r > revision) {
+          revision = r;
+          highest = &d;
+        }
+      }
+    if (highest) {
+      settingsReady41 = fieldConsole.profileReady41 = false;
+      settingsPeer41 = highest->mac.bytes[5];
+      if (settingsPullPeer41 != settingsPeer41 || settingsPullKind41 != dataset) {
+        settingsPullPeer41 = settingsPeer41;
+        settingsPullKind41 = dataset;
+        settingsPullAt41 = now;
+        settingsPullRetry41 = now;
+      }
+      if (lasergame::elapsed(now, settingsPullAt41, 3000) &&
+          !lasergame::elapsed(now, settingsPullRetry41, 5000)) {
+        if (settingsPullRetry41 == settingsPullAt41) {
+          error41("Settings timeout", "Waiting for Main");
+          settingsPullRetry41 = now;
+        }
+        return;
+      }
+      if (lasergame::elapsed(now, settingsPullRetry41, 5000)) {
+        settingsPullAt41 = now;
+        settingsPullRetry41 = now;
+      }
+      if (lasergame::elapsed(now, settingsRequestAt41, 600)) {
+        Packet request(lasergame::DatasetRequest, dataset);
+        request.term = settingsTerm41;
+        radio.send(highest->mac, request);
+        settingsRequestAt41 = now;
+      }
+      return;
+    }
+  }
+  if (!settingsReady41) return;
+  settingsPullPeer41 = settingsPullKind41 = 0;
+  for (const auto& d : fieldConsole.fleet.devices)
+    if (lasergame::isGun(d.mac) && d.mac.bytes[5] != player && d.online(now) && d.firmware >= 401) {
+      for (uint8_t dataset = 1; dataset <= 3; ++dataset) {
+        const uint32_t r = dataset == 1   ? d.namesRevision
+                           : dataset == 2 ? d.teamsRevision
+                                          : d.rulesRevision;
+        const auto kind = lasergame::SettingsDataset(dataset);
+        if (r < fieldConsole.arena.revision(kind)) {
+          settingsPeer41 = d.mac.bytes[5];
+          settingsSending41 = settingsSender41.begin(kind, fieldConsole.arena, settingsTerm41, now);
+          return;
+        }
+      }
+    }
+}
+
+void serviceTargetColor41(uint32_t now) {
+  if (!lasergame::elapsed(now, lastTargetColor41, 1000)) return;
+  const auto* team =
+      fieldConsole.arena.team(!started && display41.teamRequired ? display41.teamDraft : teamId);
+  if (!team) return;
+  for (const auto& peer : connection.peers)
+    if (peer.online && peer.committed) {
+      Packet color(lasergame::TargetColor, team->color());
+      color.term = connection.commitToken;
+      radio.send(peer.mac, color);
+    }
+  lastTargetColor41 = now;
+}
+
+lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
+  using namespace lasergame;
+  const uint32_t now = millis();
+  // Sound controls can be delegated by Main to the addressed gun only.
+  if ((c.operation == TestSound41 || c.operation == EditSoundMap41) && c.target == player) {
+    if (c.operation == TestSound41) {
+      if (c.payload[0] < 1 || c.payload[0] > 28 || !soundTracks41.ready())
+        return {400, AckInvalid41, 0};
+      soundQueue41.clear();
+      if (soundTracks41.filenames)
+        myDFPlayer.playFromMP3Folder(c.payload[0]);
+      else
+        myDFPlayer.play(soundTracks41.tracks[c.payload[0] - 1]);
+      return {200, AckOk41, 0};
+    }
+    if (c.payload[0] > 1 || !SoundTracks41::permutation(c.payload + 1))
+      return {400, AckInvalid41, 0};
+    for (uint8_t i = 0; i < 28; ++i) EEPROM.write(201 + i, c.payload[i + 1]);
+    EEPROM.write(229, c.payload[0]);
+    if (!commitStorage()) return {500, AckStorage41, 0};
+    applySoundMap41(c.payload[0], c.payload + 1);
+    return {200, AckOk41, 0};
+  }
+  if (player != fieldConsole.role.id) return {409, AckNotMain41, 0};
+  if (!settingsReady41) return {409, AckBusy41, 0};
+  ArenaSettings next = fieldConsole.arena;
+  if (c.operation == RenamePlayer41 || c.operation == EditTeam41 || c.operation == EditRules41) {
+    const auto kind = c.operation == RenamePlayer41 ? NamesDataset
+                      : c.operation == EditTeam41   ? TeamsDataset
+                                                    : RulesDataset;
+    if (c.expectedRevision != next.revision(kind)) return {409, AckConflict41, next.revision(kind)};
+    bool valid = false;
+    if (c.operation == RenamePlayer41)
+      valid = validNameField41(c.payload) &&
+              next.setPlayerName(c.target, reinterpret_cast<const char*>(c.payload));
+    else if (c.operation == EditTeam41) {
+      TeamRecord team;
+      memcpy(&team, c.payload, 12);
+      valid = next.setTeam(c.target, team);
+    } else {
+      GameRules rules;
+      valid = decodeRules41(c.payload, c.size, rules) && next.setRules(rules);
+    }
+    if (!valid) return {400, AckInvalid41, 0};
+    if (!saveArena41(next)) return {500, AckStorage41, 0};
+    return {200, AckOk41, next.revision(kind)};
+  }
+  if (c.operation == AssignTeam41) {
+    if (c.payload[0] > 7 || fieldConsole.fleet.anyPlaying(now)) return {409, AckInvalid41, 0};
+    if (c.expectedRevision != next.teamsRevision())
+      return {409, AckConflict41, next.teamsRevision()};
+    uint32_t word = 0;
+    if (!encodeTeamConfig41(c.payload[0], c.payload[0] * 32, r_friendlyFire, true, word))
+      return {400, AckInvalid41, 0};
+    if (c.target == player)
+      return setLocalTeam41(c.payload[0], true)
+                 ? CommandResult41{200, AckOk41, next.teamsRevision()}
+                 : CommandResult41{500, AckStorage41, 0};
+    if (!fieldConsole.fleet.canControl(gunMac(c.target), now, false))
+      return {409, AckUnavailable41, 0};
+    return fieldConsole.queueCommand(c.target, Packet(TeamConfig, word), now)
+               ? CommandResult41{202, AckOk41, next.teamsRevision()}
+               : CommandResult41{409, AckBusy41, 0};
+  }
+  if (c.operation == AdjustClock41) {
+    const int16_t minutes = int16_t(controlRead16(c.payload));
+    const uint16_t match = controlRead16(c.payload + 2);
+    if (!match || match != fieldConsole.fleet.runningMatch(now)) return {409, AckConflict41, 0};
+    if (!minutes || minutes < -255 || minutes > 255) return {400, AckInvalid41, 0};
+    EpochClock clock;
+    if (started && scores.match == match) clock = roundClock;
+    uint8_t recipients = 0;
+    for (uint8_t id = 1; id <= 9; ++id) {
+      const auto* d = fieldConsole.fleet.find(gunMac(id));
+      if (!d || !d->statusFresh(now) || d->match != match || !(d->status & (1 << 10))) continue;
+      if (fieldConsole.commands.items[id - 1].remaining) return {409, AckBusy41, 0};
+      ++recipients;
+      if (d->hasClock && !elapsed(now, d->clockAt, 4000) && d->clockEpoch > clock.epoch) {
+        clock.epoch = d->clockEpoch;
+        clock.remaining = d->remaining;
+        clock.at = d->clockAt;
+        clock.known = true;
+        clock.timed = d->remaining != 0;
+      }
+    }
+    if (!recipients || !clock.known) return {409, AckUnavailable41, 0};
+    if (c.expectedRevision != clock.epoch) return {409, AckConflict41, clock.epoch};
+    if (!clock.adjust(int32_t(minutes) * 60000, now)) return {409, AckInvalid41, 0};
+    if (started && scores.match == match) {
+      if (!clock.encodePersistent(EEPROM.getDataPtr(), EEPROM.length(), match) || !commitStorage())
+        return {500, AckStorage41, 0};
+      roundClock = clock;
+    }
+    // An unpaired Main may administer another player's game. Countdown changes
+    // survive there through participant records/reports, not a fabricated match.
+    for (uint8_t id = 1; id <= 9; ++id) {
+      const auto* d = fieldConsole.fleet.find(gunMac(id));
+      if (d && d->statusFresh(now) && d->match == match && (d->status & (1 << 10)))
+        fieldConsole.queueCommand(
+            id,
+            Packet(ClockAdjustment, clock.left(now) | (uint32_t(clock.epoch) << 24))
+                .inSession(match),
+            now);
+    }
+    return {202, AckOk41, clock.epoch};
+  }
+  if (c.operation == EditCheats41) {
+    if (c.payload[0] > 7) return {400, AckInvalid41, 0};
+    if (c.target == player)
+      return applyCheats41(c.payload[0] & 1, c.payload[0] & 2, c.payload[0] & 4)
+                 ? CommandResult41{200, AckOk41, c.payload[0]}
+                 : CommandResult41{500, AckStorage41, 0};
+    return fieldConsole.queueCommand(c.target, Packet(CheatsConfig, c.payload[0]), now)
+               ? CommandResult41{202, AckOk41, c.payload[0]}
+               : CommandResult41{409, AckBusy41, 0};
+  }
+  if (c.operation == MatchAction41 || c.operation == PlayerAction41) {
+    const uint8_t action = c.payload[0];
+    const uint16_t match = controlRead16(c.payload + 1);
+    if (action < 1 || action > 6) return {400, AckInvalid41, 0};
+    if (c.operation == MatchAction41) {
+      if (action > 2) return {400, AckInvalid41, 0};
+      if (action == 2 && match != fieldConsole.fleet.runningMatch(now))
+        return {409, AckConflict41, 0};
+      const auto result = fieldConsole.requestMatch(action == 1 ? "start" : "stop");
+      return {result.status, result.status < 400 ? AckOk41 : AckUnavailable41,
+              action == 1 ? fieldConsole.lastMatch : match};
+    }
+    const auto* d = fieldConsole.fleet.find(gunMac(c.target));
+    if (!d || !d->statusFresh(now)) return {409, AckUnavailable41, 0};
+    if (action != 1 && action != 3 && match != d->match) return {409, AckConflict41, 0};
+    if (action == 3) {
+      if (c.target == player) {
+        deconnecter();
+        return storageGuard().failed ? CommandResult41{500, AckStorage41, 0}
+                                     : CommandResult41{200, AckOk41, 0};
+      }
+      return fieldConsole.queueCommand(c.target, Packet(DisconnectKit, 1), now)
+                 ? CommandResult41{202, AckOk41, 0}
+                 : CommandResult41{409, AckBusy41, 0};
+    }
+    const char* name = action == 1   ? "start"
+                       : action == 2 ? "stop"
+                       : action == 4 ? "base-return"
+                       : action == 5 ? "lights-on"
+                                     : "lights-off";
+    const auto result = fieldConsole.requestPlayer(c.target, name);
+    return {result.status, result.status < 400 ? AckOk41 : AckUnavailable41,
+            action == 4   ? uint32_t(d->usedBaseReturns) + 1
+            : action == 1 ? fieldConsole.lastMatch
+                          : d->match};
+  }
+  return {400, AckInvalid41, 0};
+}

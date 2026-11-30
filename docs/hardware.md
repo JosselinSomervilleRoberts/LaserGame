@@ -31,44 +31,43 @@ ESP8266; bench-test reception with LEDs on and off. All pin numbers are GPIOs.
 
 ## Gun screen
 
-Idle example:
+The 4.1 boot screen centers Player ID / V4.1 and Main Gun or Follow Gun for two
+seconds while networking continues. Normal HUD example (right-side icons omitted):
 
 ```text
-G5 M* F-B- 4.0
-Aim + trigger
+12:34 KEVIN
+40/40 +100
 ```
 
-During a round:
+While dead:
 
 ```text
-G5 T2 12:34 F+B+
-A40 H1 R3 +100
+RESPAWN 8s
+SCORE +100
 ```
 
 | Display | Meaning |
 | --- | --- |
-| G5; M* / M5 | this gun ID; this gun is Main / selected Main ID |
-| F+ / F-; B+ / B- | front/back links, finalized and online / not ready |
-| T2 / FF; C06 | logical team / free-for-all; radio channel |
-| 12:34 / 4h15m | round time remaining, not uptime |
-| Free / Sync? | untimed round / no surviving clock recovered yet |
-| A40 / L02 / D08 / OUT | ammo / reload seconds / respawn seconds / no respawns left |
-| H1; R3; +100 | health; remaining respawns; signed score |
+| Last two columns | Main, home Wi-Fi, arena AP and fresh Main-link icons |
+| DECO FRONT / CONN BACK | missing/connected target with its actual ID |
+| 12:34 / 4h15 / FREE / --:-- | remaining time / long time / untimed / unknown clock |
+| 40/40; +100 | ammo/capacity; signed score |
+| RELOADING / RESPAWN / OUT | progress bar / respawn delay / exhausted respawns |
+| HIT / KILL / KILLED | accepted event, side and seven-character player name |
 
-Large scores use k/M shorthand; *** means the value cannot fit. The monitor
-retains the exact score. L++/D++ means more than 99 seconds, not a capped timer.
-Idle shows firmware and pairing/link status; when home Wi-Fi is connected it
-alternates with the LAN IP address. M5 identifies the designation, not its liveness.
+Large scores use k/M shorthand; the monitor retains the exact signed value.
+Normal status and progress screens use separate eight-character glyph banks.
+Five-second errors have priority; unsafe faults stay blocked afterward.
 
-Blue+black held for two seconds shows Disconnect and a custom-character bar.
-Red+blue held for two seconds opens controls or Become Main. Release early to
+Blue+black or red+blue held for three seconds shows a custom-character bar,
+then opens the menu. Release early to
 cancel either hold. Blue/black browse the menu; trigger confirms. Important
 status is restored when the menu/hold closes. The passcode is in the README.
-Main's menu contains Start the game, Stop the game, Game rules, Return to base,
-and Exit. The menu's base return applies to Main itself; the monitor can request
+Main's menu contains Disconnect, Start, Stop, Rules, Cheats, Return to base
+and Exit. A follower has Disconnect, Become Main and Exit. The menu's base return applies to Main itself; the monitor can request
 it for the selected eligible player.
 
-## EEPROM (256 bytes on both roles)
+## EEPROM · 768-byte gun / 256-byte target
 
 | Gun bytes | Meaning |
 | --- | --- |
@@ -82,6 +81,10 @@ it for the selected eligible player.
 | 193..197 | respawn count / base returns / respawn seconds / game minutes / lights |
 | 198..200 | health / remaining respawns / used base returns |
 | 201..228 | DFPlayer track mapping |
+| 229 / 230 / 231 | audio mode / legacy score schema 4 / local lights override (off/on/inherit) |
+| 256..475 | AP41 tag, names, RGB teams, 32-byte rules, revisions and CRC |
+| 480..607 | signed earned-point ledger with per-peer revisions and CRC |
+| 608..623 / 624 | match clock minimum epoch / confirmed team flag |
 
 The first v5 migration replaces the unused secondary-gun MAC at 18..23 with
 the pairing token record. Back up first; self/target MACs and tracks do not move.
@@ -129,9 +132,12 @@ Shared new metadata on both roles:
 Absent kind metadata is inferred from validated legacy MAC/position and creates
 the initial pairing records once. Corrupt or mismatched metadata fails closed;
 normal firmware never initializes identity.
-Score schema marker 230 remains 4. EEPROM is one emulated flash sector at
-0x3fb000: integrity detects corruption, but cannot guarantee recovery if power
-fails while that sector is erased. Keep private backups.
+Score schema marker 230 remains 4. The mirror is at 0x3fb000. Board-bound A/B
+records at 0x3f8000/0x3fa000 protect interrupted configuration writes; legacy
+0x3f9000 remains preserved. New records verify before replacing the mirror;
+boot repairs the mirror from the newest valid generation. Unknown banks do
+not get formatted. Interrupted first ownership leaves the mirror intact but
+requires inspection. Keep private backups and use the checked uploader.
 
 Provisioning erases all 256 bytes, including pairing and gun game state. It is
 not an ordinary firmware update. Keep a list of physical labels, IDs, sibling

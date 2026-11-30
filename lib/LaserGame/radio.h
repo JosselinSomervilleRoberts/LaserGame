@@ -5,6 +5,7 @@
 #include <EEPROM.h>
 #include "protocol.h"
 #include "access_point.h"
+#include "storage_commit.h"
 
 namespace lasergame {
 struct Received { Mac from; Packet packet; };
@@ -18,8 +19,10 @@ class Radio {
   uint8_t channel = kChannel;
   uint32_t tunedAt=0;
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
+    head=tail=0;
     WiFi.persistent(false);
     const bool apiHost = isGun(self) && passwordConfigured();
+    if(isGun(self)&&!armStorageGuard())return false;
     WiFi.mode(apiHost ? WIFI_AP_STA : WIFI_STA);
     WiFi.disconnect();
     wifi_set_sleep_type(NONE_SLEEP_T);
@@ -109,8 +112,9 @@ class Radio {
     }
     for (auto& peer : peers) { if (peer.valid()) esp_now_del_peer(peer.bytes); peer = Mac(); }
     esp_now_del_peer(const_cast<uint8_t*>(broadcastBytes));
+    head=tail=0; // Old-channel application echoes cannot establish a fresh link.
     channel = next; wifi_set_channel(next);tunedAt=millis();
-    if (EEPROM.read(248) != next) { EEPROM.write(248,next); EEPROM.commit(); }
+    if (EEPROM.read(248) != next) { EEPROM.write(248,next); if(!lasergame::commitStorage())ready=false; }
   }
  private:
   const uint8_t broadcastBytes[6] = {255,255,255,255,255,255};

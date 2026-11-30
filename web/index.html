@@ -11,17 +11,18 @@
 <aside class="sidebar">
   <a class="brand" href="#scores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 12h8m-4-4v8"/></svg>LaserGame</a>
   <nav aria-label="Sections">
-    <button class="nav-item active" data-view="scores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h4v10m4 0V4h4v16m4 0v-6h3v6"/></svg>Players</button>
+    <button class="nav-item active" data-view="scores"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/></svg>Players</button>
+    <button class="nav-item" data-view="game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10h4v10m4 0V4h4v16m4 0v-6h3v6"/></svg>Game</button>
     <button class="nav-item" data-view="debug"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 6 16 3-8h4"/></svg><span class="desktop-label">Device debug</span><span class="mobile-label">Debug</span></button>
-    <button class="nav-item" data-view="guide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3Zm9 2v15"/></svg><span class="desktop-label">Setup &amp; protocol</span><span class="mobile-label">Setup</span></button>
+    <button class="nav-item" data-view="guide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3Zm9 2v15"/></svg><span class="desktop-label">Guide</span><span class="mobile-label">Guide</span></button>
   </nav>
   <div class="host-note"><span class="label">Console host</span><strong id="hostLabel">Not connected</strong><span id="hostAddress" class="mono">192.168.4.1</span><span id="hostMode" class="muted">Game API</span></div>
   <div class="sidebar-foot"><span class="status-dot" id="feedDot"></span><span id="feed">Connecting</span></div>
 </aside>
 <div class="workspace">
-  <header class="topbar"><span class="breadcrumb">Arena <span>/</span> <span id="matchLabel">No active match</span></span><div><div class="source-toggle" role="group" aria-label="Data source"><button data-source="real" id="realSource" aria-pressed="false">Real</button><button data-source="demo" id="demoSource" aria-pressed="true">Demo</button></div><span id="updated" class="mono muted">—</span><button class="icon-button" id="export" aria-label="Export diagnostics" title="Export diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></svg></button></div></header>
+  <header class="topbar"><span class="breadcrumb">Arena <span>/</span> <span id="matchLabel">No active match</span></span><div><div class="source-toggle" role="group" aria-label="Data source"><button data-source="real" id="realSource" aria-pressed="true">Real</button><button data-source="demo" id="demoSource" aria-pressed="false">Demo</button></div><span id="connectionMethod" class="connection-method">Not connected</span><span id="updated" class="mono muted">—</span><button class="icon-button" id="export" aria-label="Export diagnostics" title="Export diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></svg></button></div></header>
   <main>
-    <div class="page-heading"><h1 id="pageTitle">Players</h1><div class="heading-actions"><button id="rulesButton" class="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg>Game rules</button><button id="matchButton" class="button primary" disabled>Start match</button></div></div>
+    <div class="page-heading"><h1 id="pageTitle">Players</h1><div class="heading-actions"><button id="teamsButton" class="button">Teams</button><button id="rulesButton" class="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg>Rules</button><button id="matchButton" class="button primary" disabled>Start game</button></div></div>
     <div id="notice" class="notice" role="status" aria-live="polite"></div>
     <div id="uiError" class="connection-error" role="alert" hidden><span id="uiErrorText"></span> <button id="uiReload" class="button" type="button">Reload dashboard</button></div>
     <div id="stopConfirm" class="confirm-bar" role="alertdialog" aria-labelledby="stopQuestion" hidden><strong id="stopQuestion">Stop all online games?</strong><div><button class="button" id="cancelStop">Cancel</button><button class="button primary" id="confirmStop">Stop match</button></div></div>
@@ -31,30 +32,76 @@
       <p id="androidSteps" class="connection-steps" hidden>Join a gun Wi-Fi or your home Wi-Fi in Android settings. The gun is detected automatically. Leave mobile data on.</p>
       <form id="connectForm">
         <div id="wifiFields"><label>Address<input id="realAddress" type="url" value="http://192.168.4.1" required></label><button id="findGuns" class="button" type="button">Find on home Wi-Fi</button><div id="discoveredGuns" class="discovered-guns" role="status"></div></div>
-        <div id="usbFields" hidden><div class="connection-fields"><label>USB port<select id="usbPort"></select></label><button id="refreshPorts" class="button" type="button">Refresh ports</button></div><p id="usbHint">Firmware 4.0 required</p><label class="check-label"><input id="usbResetConsent" type="checkbox">Games are stopped; opening USB may restart this gun</label></div>
+        <div id="usbFields" hidden><div class="connection-fields"><label>USB port<select id="usbPort"></select></label><button id="refreshPorts" class="button" type="button">Refresh ports</button></div><p id="usbHint">Firmware 4.1 required</p><label class="check-label"><input id="usbResetConsent" type="checkbox">Games are stopped; opening USB may restart this gun</label></div>
         <label id="passwordField" hidden>USB password<input id="realPassword" type="password" minlength="1" maxlength="63" autocomplete="off"></label>
         <button id="connectButton" class="button primary" type="submit">Connect</button><a id="openGunApi" class="small muted" href="http://192.168.4.1">Open the gun API</a>
       </form>
       <div id="connectionStatus" class="connection-status" role="status" aria-live="polite"></div><div id="connectError" class="connection-error" role="alert" hidden></div>
       <p id="credentialsNote">Credentials stay in memory and are not exported.</p>
     </section>
-    <dialog id="settingsDialog" class="updates-dialog" aria-labelledby="settingsTitle"><header><h2 id="settingsTitle">Game rules</h2><button id="closeSettings" class="icon-button" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header><form id="settingsForm"><div class="settings-body"><div id="teamSettings" class="settings-grid"><label>Team<select id="teamChoice"><option value="0">Free-for-all</option><option value="1">Team 1</option><option value="2">Team 2</option><option value="3">Team 3</option><option value="4">Team 4</option><option value="5">Team 5</option><option value="6">Team 6</option><option value="7">Team 7</option></select></label><label>Color<span class="color-preview" id="colorPreview"></span><input id="colorChoice" type="range" min="0" max="255" step="1"></label><label class="check-label"><input id="friendlyFire" type="checkbox" checked>Friendly fire</label></div><div class="settings-grid"><label>Respawns<input id="ruleRespawns" type="number" min="0" max="255" required></label><label>Base returns<input id="ruleReturns" type="number" min="0" max="255" required></label><label>Respawn delay · seconds<input id="ruleRespawn" type="number" min="0" max="255" required></label><label>Round · minutes<input id="ruleMinutes" type="number" min="0" max="255" required></label></div><p class="muted small">Zero minutes means no time limit. Changes apply in the lobby, not during a round.</p><p id="settingsStatus" role="status" aria-live="polite"></p></div><footer><span id="settingsScope" class="muted small"></span><button id="saveSettings" class="button primary" type="submit">Apply</button></footer></form></dialog>
+    <section id="usbConnectionsPanel" class="panel usb-connections-panel" hidden><div class="panel-head"><h2>USB connections</h2><button id="refreshUsbConnections" class="icon-button" type="button" aria-label="Refresh USB connections" title="Refresh USB connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 3v8h-8"/></svg></button></div><div id="usbConnections"></div><p id="usbConnectionsStatus" class="usb-connections-status" role="status"></p></section>
+    <dialog id="settingsDialog" class="updates-dialog" aria-labelledby="settingsTitle">
+      <header><h2 id="settingsTitle">Game rules</h2><button id="closeSettings" class="icon-button" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+      <form id="settingsForm"><div class="settings-body">
+        <p id="settingsEditNote" class="muted small"></p>
+        <fieldset id="settingsControls" class="settings-controls">
+          <legend>Player setup</legend>
+          <div id="teamSettings" class="settings-grid">
+            <label class="name-field">Name<input id="playerName" type="text" pattern="[A-Za-z0-9 _-]{1,7}" autocomplete="off" spellcheck="false"><span class="muted small">1–7 characters</span></label>
+            <button id="savePlayerName" class="button" type="button">Save name</button>
+            <label>Team<select id="teamChoice"></select><span id="colorPreview" class="color-preview"></span></label>
+            <span id="teamConfirmation" class="muted small"></span>
+          </div>
+          <input id="colorChoice" type="hidden">
+          <button id="disconnectPlayer" class="button danger" type="button">Disconnect kit</button>
+          <button id="settingsLights" class="button" type="button">Lights off</button>
+        </fieldset>
+        <section id="playerInspection" class="player-inspection" hidden>
+          <h3>Connection &amp; identity</h3><dl id="playerAddresses" class="inspection-grid"></dl>
+          <h3>Device diagnostics</h3><p id="inspectionFreshness" class="muted small"></p>
+          <div class="table-scroll"><table class="inspection-table"><thead><tr><th>Device</th><th>Radio MAC</th><th>Firmware</th><th class="numeric">Heap</th><th class="numeric">Loop gap</th><th class="numeric">RX / drops</th><th class="numeric">Uptime</th></tr></thead><tbody id="playerDiagnostics"></tbody></table></div>
+        </section>
+        <p id="settingsStatus" role="status" aria-live="polite"></p>
+      </div><footer><span id="settingsScope" class="muted small"></span><button id="saveSettings" class="button primary" type="submit">Confirm team</button></footer></form>
+    </dialog>
+
+    <dialog id="teamsDialog" class="updates-dialog teams-dialog" aria-labelledby="teamsTitle"><header><h2 id="teamsTitle">Teams</h2><button id="closeTeams" class="icon-button" aria-label="Close teams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header><div class="settings-body"><p class="muted small">Solo players score individually</p><div id="teamEditor"></div><p id="teamEditorStatus" role="status"></p></div></dialog>
+    <dialog id="rulesDialog" class="updates-dialog" aria-labelledby="rulesTitle"><header><h2 id="rulesTitle">Game rules</h2><button id="closeRules" class="icon-button" aria-label="Close rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header><form id="rulesForm"><div class="settings-body"><fieldset id="hotRulesControls" class="settings-controls"><div class="settings-grid">
+      <label>Respawn · ms<input id="ruleRespawn" type="number" min="0" max="600000" required></label>
+      <label>Reload · ms<input id="ruleReload" type="number" min="100" max="60000" required></label>
+      <label>Fire interval · ms<input id="ruleFireInterval" type="number" min="80" max="5000" required></label>
+      <label>Ammo capacity<input id="ruleAmmo" type="number" min="1" max="99" required></label>
+      <label>Health points<input id="ruleHealth" type="number" min="1" max="9" required></label>
+      <label>Respawns<input id="ruleRespawns" type="number" min="0" max="255" required></label>
+      <label>Base returns<input id="ruleReturns" type="number" min="0" max="255" required></label>
+      <label>Next round · minutes<input id="ruleMinutes" type="number" min="0" max="255" required></label>
+      <label>Front hit points<input id="ruleHitFront" type="number" min="-32768" max="32767" required></label>
+      <label>Back hit points<input id="ruleHitBack" type="number" min="-32768" max="32767" required></label>
+      <label>Front kill points<input id="ruleKillFront" type="number" min="-32768" max="32767" required></label>
+      <label>Back kill points<input id="ruleKillBack" type="number" min="-32768" max="32767" required></label>
+      <label class="check-label"><input id="ruleLights" type="checkbox">Lights</label>
+      <label class="check-label"><input id="friendlyFire" type="checkbox">Friendly fire</label>
+    </div></fieldset><p class="muted small">Future events only. Killing shots use kill points, not hit + kill.</p><p id="rulesStatus" role="status"></p></div><footer><span id="rulesRevision" class="mono muted"></span><button id="applyRules" class="button primary" type="submit">Apply rules</button></footer></form></dialog>
     <section id="updateJobs" class="panel update-jobs" hidden><div class="panel-head"><h2>Firmware updates</h2><span id="updateBatchState" class="muted small"></span></div><div class="guide-body"><p id="cacheProgress"></p><progress id="cacheBar" max="100" value="0" hidden></progress><div id="uploadList"></div><p id="otaStatus" role="status" aria-live="polite"></p></div></section>
     <dialog id="updateErrorDialog" class="updates-dialog" aria-labelledby="updateErrorTitle"><header><h2 id="updateErrorTitle">Update failed</h2><button id="closeUpdateError" class="icon-button" aria-label="Close error details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header><div class="guide-body"><p id="updateErrorDetail"></p><p>Remaining devices were not updated. Check power and Wi-Fi before retrying; an ambiguous upload is never repeated automatically.</p></div></dialog>
     <dialog id="updatesDialog" class="updates-dialog" aria-labelledby="updatesTitle"><header><div><span class="label">Equipment maintenance</span><h2 id="updatesTitle">Wi-Fi updates</h2></div><button id="closeUpdates" class="icon-button" aria-label="Close update selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header><div class="update-presets" role="group" aria-label="Select equipment"><button class="button" data-update-preset="gun"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12l4 4h-8l-3 7H5l2-7H4Z"/></svg>Guns</button><button class="button" data-update-preset="target"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Targets</button><button class="button" data-update-preset="both">Both</button></div><div id="updateDeviceChoices" class="update-device-choices"></div><div class="update-options"><label id="otaPasswordField">Update password <span class="muted small">Optional when configured on this laptop</span><input id="otaPassword" type="password" maxlength="63" autocomplete="off"></label><label class="update-consent"><input id="updatesConsent" type="checkbox">Match stopped and equipment has stable power</label><p id="updateSelectionError" class="warning-text" role="alert"></p><p id="phoneUpdateNote" hidden>Firmware uploads run on the laptop. Open its console to select equipment and update.</p></div><footer><p>One laptop connection. Main last. Older equipment needs its first 4.0 USB install.</p><div><span id="updateSelectionCount" class="mono muted">0 selected</span><button id="prepareUpdates" class="button primary" disabled>Update selected</button></div></footer></dialog>
     <section id="scoresView" class="view">
       <div class="overview-heading"><h2>Player kits</h2><span class="signal-legend"><span class="on">Paired</span><span class="warn">Online · unpaired</span><span class="off">Offline</span></span></div><div id="playerOverview" class="player-grid" aria-label="All player equipment"></div>
       <section id="unpairedTargetsPanel" class="unpaired-targets" hidden><div class="overview-heading"><h2>Unpaired targets</h2><span class="muted small">Not assigned to a completed kit</span></div><div id="unpairedTargetOverview" class="target-grid" aria-label="Unpaired target equipment"></div></section>
-      <div class="summary"><div><span class="label">Guns online</span><strong id="gunsCount">—</strong></div><div><span class="label">Ready to play</span><strong id="readyCount">—</strong></div><div><span class="label">Targets online</span><strong id="targetsCount">—</strong></div><div><span class="label">Reported kills</span><strong id="killCount">—</strong></div></div>
-      <div class="score-layout">
-        <section class="panel leaderboard"><div class="panel-head"><h2>Scores</h2><span class="mono muted">+100 kill · −50 enemy death</span></div><div class="table-scroll"><table class="score-table"><thead><tr><th class="rank">#</th><th>Player / links</th><th class="numeric">Score</th><th class="numeric">K / D</th><th>State</th></tr></thead><tbody id="players"><tr><td colspan="5" class="empty">Waiting for gun reports</td></tr></tbody></table></div></section>
-        <section class="panel inspector"><div class="panel-head"><h2 id="playerTitle">Player</h2><span class="mono muted" id="playerProtocol">—</span><button id="playerSettings" class="icon-button" aria-label="Team and rules" title="Team and rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg></button></div><div id="playerDetail" class="detail-body"><p class="empty">Select a player</p></div></section>
-      </div>
-      <section class="panel targets-panel"><div class="panel-head"><h2>Targets</h2><span class="muted small">Presence and gun link</span></div><div class="table-scroll"><table><thead><tr><th>Target</th><th>Position</th><th>Presence</th><th>Gun link</th><th class="numeric">Last seen</th></tr></thead><tbody id="targets"><tr><td colspan="5" class="empty">Waiting for target reports</td></tr></tbody></table></div></section>
+      <div class="summary"><div><span class="label">Guns online</span><strong id="gunsCount">—</strong></div><div><span class="label">4.1 ready</span><strong id="readyCount">—</strong></div><div><span class="label">Targets online</span><strong id="targetsCount">—</strong></div></div>
+      <section class="panel inspector setup-inspector"><div class="panel-head"><h2 id="playerTitle">Player</h2><span id="playerProtocol" class="mono muted"></span><button id="playerSettings" class="icon-button" aria-label="Player setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg></button></div><div id="playerDetail" class="detail-body"></div></section>
+      <section class="panel targets-panel"><div class="panel-head"><h2>Targets</h2><span class="muted small">Presence and gun link</span></div><div class="table-scroll"><table><thead><tr><th>Target</th><th>Position</th><th>Presence</th><th>Gun link</th><th class="numeric">Last seen</th><th class="numeric">Firmware</th></tr></thead><tbody id="targets"><tr><td colspan="6" class="empty">Waiting for target reports</td></tr></tbody></table></div></section>
+    </section>
+    <section id="gameView" class="view" hidden>
+      <div class="game-clock panel"><div><span id="gameState" class="label">No active game</span><strong id="gameTimer" class="game-timer">—</strong><span id="gameClockHint" class="muted small"></span></div><div class="clock-actions"><button id="subtractTime" class="button" disabled>−5 min</button><button id="addTime" class="button" disabled>+5 min</button></div><div class="game-total"><span class="label">Reported kills</span><strong id="killCount" class="mono">—</strong></div></div>
+      <div id="teamStandings" class="team-standings"></div>
+      <div class="game-layout"><section class="panel leaderboard"><div class="panel-head"><h2>Players</h2><span id="gameReportState" class="muted small"></span></div><div class="table-scroll"><table class="score-table"><thead><tr><th class="rank">#</th><th>Player</th><th class="numeric">Score</th><th class="numeric">K / D</th><th class="numeric">Ammo</th><th>Life</th><th></th></tr></thead><tbody id="players"><tr><td colspan="7" class="empty">No match reports</td></tr></tbody></table></div></section>
+      <aside class="panel hot-rules-card"><div class="panel-head"><h2>Rules</h2><button id="openHotRules" class="icon-button" aria-label="Edit game rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg></button></div><dl id="hotRulesSummary"></dl><p class="muted small">Future events only</p></aside></div>
     </section>
     <section id="debugView" class="view" hidden>
+      <section class="panel audio-diagnostic"><div class="panel-head"><h2>Sound mapping</h2></div><div class="guide-body"><p class="muted small">Read the saved map before testing an assembled SD card</p><div id="audioMapping">Not reported</div></div></section>
       <div class="debug-summary" id="hostMetrics"></div>
-      <section class="panel"><div class="panel-head"><h2>Equipment</h2><button id="fleetUpdates" class="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M4 15v6h16v-6"/></svg>Wi-Fi updates</button></div><div class="table-scroll"><table><thead><tr><th>Device</th><th>Presence</th><th>Link</th><th class="numeric">Uptime</th><th class="numeric">Heap</th><th class="numeric">Loop gap</th><th class="numeric">RX / drops</th><th>Update</th></tr></thead><tbody id="equipment"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Equipment</h2><button id="fleetUpdates" class="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M4 15v6h16v-6"/></svg>Wi-Fi updates</button></div><div class="table-scroll"><table><thead><tr><th>Device</th><th>Presence</th><th>Link</th><th class="numeric">Firmware</th><th class="numeric">Uptime</th><th class="numeric">Heap</th><th class="numeric">Loop gap</th><th class="numeric">RX / drops</th><th id="firmwareColumn">Update</th></tr></thead><tbody id="equipment"></tbody></table></div></section>
       <section class="panel trace-panel"><div class="panel-head"><h2>Radio trace</h2><span class="muted small">20 events · heartbeat traffic excluded</span></div><div class="table-scroll"><table class="trace-table"><thead><tr><th>Host time</th><th>Source</th><th>Message</th><th class="numeric">Payload</th></tr></thead><tbody id="trace"></tbody></table></div></section>
       <div class="debug-notes"><p><strong>TX delivered</strong> is a radio acknowledgement, not completed pairing. Both targets must finalize their connection.</p><p><strong>Loop gap</strong> is the longest pause in network servicing between resource reports. A 300 ms spike delays a heartbeat; it does not mean 300 ms of network latency.</p></div>
     </section>
@@ -64,10 +111,10 @@
         <div class="panel-head"><h2>Connect through any gun</h2><span class="mono muted">No extra board</span></div>
         <div class="guide-body">
           <ol class="steps">
-            <li><span>01</span><div><h3>Install the current firmware</h3><p>Use normal <code>gun</code> and <code>plastron</code> firmware 4.0 on all participants. IDs and sibling pairs are preserved. Keep private Wi-Fi/update credentials in ignored <code>config/secrets.h</code>.</p></div></li>
+            <li><span>01</span><div><h3>Install the current firmware</h3><p>Use normal <code>gun</code> and <code>plastron</code> firmware 4.1 on all participants. IDs and sibling pairs are preserved. Keep private Wi-Fi/update credentials in ignored <code>config/secrets.h</code>.</p></div></li>
             <li><span>02</span><div><h3>Choose a connection</h3><p>Phone: join any <code id="apName">LaserGame-&lt;ID&gt;</code> and open the Android app; mobile data can stay on. Laptop: join a gun and use <code>http://192.168.4.1</code>, stay on home Wi-Fi and use Find, or select USB debug. Game Wi-Fi needs no second API password.</p></div></li>
             <li><span>03</span><div><h3>Select Main when needed</h3><p>Main and Admin are one role. USB monitoring selects the connected gun. Otherwise hold red + blue for two seconds and enter the existing button passcode on a non-main gun. Charging and flashing do not change Main.</p></div></li>
-            <li><span>04</span><div><h3>Pair, then play</h3><p>Aim at either ready target and pull the trigger. Both targets link directly to the gun. A saved complete kit reconnects automatically; a half-link cannot start. Hold blue + black for two seconds to disconnect and forget it.</p></div></li>
+            <li><span>04</span><div><h3>Pair, then play</h3><p>Aim at either ready target and pull the trigger. Both targets link directly to the gun. A saved complete kit reconnects automatically; a half-link cannot start. Hold blue + black for three seconds to disconnect and forget it.</p></div></li>
           </ol>
           <h3>Home Wi-Fi</h3><p>Main joins the configured 2.4 GHz home network while keeping its own AP. Find on home Wi-Fi discovers its private API address. Every ESP8266 has one radio; an active game keeps its channel if the home route drops or changes.</p>
           <h3>Without a laptop</h3><p>Hold red + blue for controls; Start the game is the first item. Blue/black browse, trigger confirms. Existing games keep local rules, health and peer-to-peer scores if Main disappears.</p>
@@ -82,11 +129,12 @@
 make test
 uv run pio run
 uv run pio device list</code></pre>
-          <h3>Upload one matching role</h3><p>Use the NodeMCU data USB, not just the charging connector. Close serial monitors and USB debug first; save a private flash/configuration backup.</p>
-          <pre><code>uv run pio run -e gun -t upload --upload-port YOUR_PORT
+          <h3>Upload one matching role</h3><p>Stop games, connect one NodeMCU data USB and keep power stable. Close serial monitors and USB debug. The checked uploader identifies the board and saves a private configuration checkpoint.</p>
+          <pre><code>uv run python scripts/flash_checked.py --port YOUR_PORT --role gun
 # Target instead:
-uv run pio run -e plastron -t upload --upload-port YOUR_PORT</code></pre>
-          <p class="callout">Never upload gun_init or plastron_init to configured equipment. Initializers erase identity, pairing and game state. Firmware 4.0 uses radio v5; update a gun and both targets before playing together.</p>
+uv run python scripts/flash_checked.py --port YOUR_PORT --role target</code></pre>
+          <p>Build once per code change. Wait for <code>stage: complete</code> before swapping. Configuration is checked before boot; do not reopen serial or reset the app for another EEPROM check.</p>
+          <p class="callout">Never upload gun_init or plastron_init to configured equipment. Initializers erase identity, pairing and game state. Firmware 4.1 uses radio v5; update a gun and both targets before playing together.</p>
         </div>
       </article>
       <article class="guide panel" id="otaGuide" hidden>

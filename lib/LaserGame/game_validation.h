@@ -2,16 +2,18 @@
 #include "protocol.h"
 
 namespace lasergame {
-inline bool isControl(uint8_t id) { return id == Game || (id >= Respawns && id <= LightsRule) || id == BaseReturn || id == Doom || id == TeamConfig; }
+inline bool isControl(uint8_t id) { return id == Game || (id >= Respawns && id <= LightsRule) || id == BaseReturn || id == Doom || id == TeamConfig || id==CheatsConfig || id==DisconnectKit; }
 inline bool validControl(const Mac& from, const Mac& controller, const Packet& packet) {
   if (from != controller || packet.reserved[0]!=kProtocolVersion) return false;
   switch (packet.idMessage) {
     case Game: return packet.value == 1 || packet.value == 2;
-    case TeamConfig: return !(packet.value & ~uint32_t(0x107ff));
+    case TeamConfig: return !(packet.value & ~uint32_t(0x307ff));
     case BaseReturn: return packet.value>=1 && packet.value<=255;
     case Respawns: case Deaths: case RespawnTime: case Duration: return packet.value <= 255;
     case LightsRule: return packet.value <= 1;
     case Doom: return packet.value <= 224 && packet.value % 32 == 0;
+    case CheatsConfig: return packet.value<=7;
+    case DisconnectKit: return packet.value==1;
     default: return false;
   }
 }

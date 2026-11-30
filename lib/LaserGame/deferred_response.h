@@ -7,9 +7,10 @@ namespace lasergame {
 // The request owns this object; disconnecting also cancels an unstarted write.
 class DeferredApiResponse : public AsyncWebServerResponse {
  public:
+  explicit DeferredApiResponse(const char* type="application/json"):contentType(type){}
   ~DeferredApiResponse() override { delete result; }
   void complete(uint16_t status,const String& body) {
-    result=new AsyncBasicResponse(status,"application/json",body);
+    result=new AsyncBasicResponse(status,contentType,body);
     if(owner)_respond(owner);
   }
   bool _sourceValid() const override { return true; }
@@ -28,5 +29,6 @@ class DeferredApiResponse : public AsyncWebServerResponse {
   AsyncBasicResponse* result=nullptr;
   AsyncWebServerRequest* owner=nullptr;
   bool started=false;
+  const char* contentType;
 };
 }

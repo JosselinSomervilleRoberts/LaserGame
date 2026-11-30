@@ -1,0 +1,210 @@
+"""Checked USB upload on one serial handle; never resets an app to read EEPROM."""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from types import SimpleNamespace
+import urllib.request
+
+EEPROM_ADDRESS = 0x3fb000
+EEPROM_BYTES = 4096
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def checksum(data):
+    crc = 0
+    for value in data:
+        crc ^= value
+        for _ in range(8):
+            crc = ((crc << 1) ^ (7 if crc & 128 else 0)) & 255
+    return crc
+
+
+def inspect_config(data, role):
+    if len(data) != EEPROM_BYTES:
+        raise ValueError("Incomplete configuration checkpoint")
+    prefix = bytes([50, 50, 50, 50, 50 if role == "gun" else 80])
+    device_id = data[5]
+    if data[:5] != prefix or not 1 <= device_id <= (9 if role == "gun" else 254):
+        raise ValueError("Invalid or wrong-role identity; no firmware written")
+    result = {"kind": role, "id": device_id}
+    if role == "gun":
+        if data[30] != device_id:
+            raise ValueError("Gun ID does not match its stored MAC")
+        kind = 1
+    else:
+        if (data[6:11] != prefix or not 1 <= data[11] <= 254
+                or data[11] == device_id or data[24] not in (1, 2) or data[25] % 32):
+            raise ValueError("Invalid sibling, position or base hue")
+        kind = data[24] + 1
+        result.update(position="Front" if data[24] == 1 else "Back", sibling=data[11])
+    record = data[240:248]
+    legacy = all(value in (0, 255) for value in record)
+    if not legacy:
+        expected = bytes([76, 71, 1, kind, device_id, prefix[4], 0])
+        crc = 0xa7
+        for value in expected:
+            crc ^= value
+        if record != expected + bytes([crc]):
+            raise ValueError("Corrupt device-kind metadata; recovery is required")
+        if role == "gun":
+            pair = data[18:24]
+            if pair[0] != 0xc5 or pair[5] != checksum(pair[:5]):
+                raise ValueError("Corrupt gun pairing record; recovery is required")
+        else:
+            pair = data[32:56]
+            if (pair[:2] != bytes([80, 1]) or pair[2] > 3 or pair[3] > 9
+                    or pair[4] > 9 or pair[5] > 1 or any(pair[18:22])
+                    or pair[22] != checksum(pair[:22]) or pair[23] != (pair[22] ^ 0xa7)):
+                raise ValueError("Corrupt target pairing record; recovery is required")
+            token = int.from_bytes(pair[6:10], "little")
+            if pair[2] and (not pair[3] or not token):
+                raise ValueError("Incomplete target pairing transaction")
+            if any(int.from_bytes(pair[start:start + 4], "little") > 0x7fff for start in (10, 14)):
+                raise ValueError("Invalid saved target state")
+            if not pair[2] and any(pair[3:18]):
+                raise ValueError("Invalid empty target transaction")
+            if pair[2] == 3 and (pair[4] or pair[5] or any(pair[10:18])):
+                raise ValueError("Invalid finalized target transaction")
+    return result
+
+
+def validate_image(image, role):
+    if not 4096 <= len(image) <= 900000 or len(image) % 4 or image[0] != 0xe9 or image[3] & 0xf0 != 0x40:
+        raise ValueError("Invalid, oversized or non-4-MB normal firmware image")
+    match = re.search(rb"LaserGame " + role.encode() + rb" (\d+\.\d+) protocol5", image)
+    if not match:
+        raise ValueError("Wrong-role image; initializers cannot be uploaded here")
+    return match.group(1).decode()
+
+
+def boot_check(output, identity, version):
+    label = f"LaserGame {identity['kind']} {version} protocol5 ID={identity['id']}"
+    if identity["kind"] == "target":
+        label += f" position={1 if identity['position'] == 'Front' else 2} sibling={identity['sibling']}"
+    text = output.decode("utf-8", "replace")
+    if text.count(label) != 1:
+        raise ValueError("Expected one normal boot; absent/repeated boot needs inspection")
+    if re.search(r"Storage guard:|Storage error|integrity error|Invalid .*identity|initialization failed|Config/RF error|Pair data error", text, re.I):
+        raise ValueError("Firmware reported a startup/storage error")
+
+
+def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800):
+    version = validate_image(image, role)
+    device = tool.ESP8266ROM(connection, 115200)
+    device.connect()
+    device = device.run_stub()
+    factory = ":".join(f"{value:02x}" for value in device.read_mac())
+    flash_id = device.flash_id()
+    if (flash_id >> 16) & 255 != 22:
+        raise ValueError("This layout requires a verified 4-MB ESP8266")
+    device.flash_set_parameters(0x400000)
+    before = bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES))
+    identity = inspect_config(before, role)
+    checkpoint(before, factory, identity)
+    print(json.dumps({"stage": "identified", "factory": factory, **identity}), flush=True)
+    notify(identity, "uploading", None)
+    if baud != 115200:
+        device.change_baud(baud)
+    source = io.BytesIO(image)
+    args = SimpleNamespace(compress=True, no_compress=False, no_stub=False, encrypt=False,
+                           flash_size="4MB", flash_mode="keep", flash_freq="keep",
+                           erase_all=False, verify=False, addr_filename=[(0, source)])
+    tool.write_flash(device, args)
+    if device.flash_md5sum(0, len(image)) != hashlib.md5(image).hexdigest():
+        raise ValueError("Firmware hash failed; no normal boot attempted")
+    if baud != 115200:
+        device.change_baud(115200)
+    after = bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES))
+    if before != after:
+        raise ValueError("Configuration changed in bootloader; no normal boot attempted")
+    print(json.dumps({"stage": "configuration_verified_before_boot", **identity}), flush=True)
+    device.hard_reset()  # The only transition from bootloader to normal firmware.
+    connection.baudrate = 115200
+    output = capture(connection, factory, identity)
+    boot_check(output, identity, version)
+    major, minor = map(int, version.split("."))
+    notify(identity, "complete", major * 100 + minor)
+    print(json.dumps({"stage": "complete", "factory": factory, "firmware": version, **identity}), flush=True)
+    return identity
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", required=True)
+    parser.add_argument("--role", choices=("gun", "target"), required=True)
+    args = parser.parse_args()
+    import serial
+    from serial.tools import list_ports
+    if args.port not in {p.device for p in list_ports.comports() if p.vid is not None}:
+        raise ValueError("USB port is not present")
+    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
+    sys.path.insert(0, str(core / "packages/tool-esptoolpy"))
+    import esptool
+    environment = "gun" if args.role == "gun" else "plastron"
+    path = ROOT / ".pio/build" / environment / "firmware.bin"
+    if Path(str(path) + ".signed").exists():
+        raise ValueError("Signed images are not supported by this uploader")
+    image = path.read_bytes()
+    validate_image(image, args.role)
+    connection = serial.Serial(port=None, baudrate=115200, timeout=.1, write_timeout=3)
+    connection.dtr = connection.rts = False
+    connection.port = args.port
+    connection.open()
+    # Suppress hangup pin changes on close; subsequent baud changes preserve this.
+    import termios
+    attrs = termios.tcgetattr(connection.fileno())
+    attrs[2] &= ~termios.HUPCL
+    termios.tcsetattr(connection.fileno(), termios.TCSANOW, attrs)
+    stamp = str(time.time_ns())
+    root = ROOT / ".build"
+    root.mkdir(exist_ok=True)
+
+    def checkpoint(data, factory, identity):
+        (root / f"usb-{factory.replace(':', '')}-{stamp}-before.bin").write_bytes(data)
+
+    def capture(link, factory, identity):
+        link.timeout = .1
+        output = bytearray()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            chunk = link.read(max(1, min(link.in_waiting, 4096)))
+            if len(output) + len(chunk) > 32768:
+                raise ValueError("Excessive startup output; inspect the board")
+            output.extend(chunk)
+        (root / f"usb-{factory.replace(':', '')}-{stamp}-boot.log").write_bytes(output)
+        for line in output.decode("utf-8", "replace").splitlines():
+            if re.search("LaserGame|Storage|error|failed", line, re.I):
+                print(line.encode("ascii", "backslashreplace").decode(), flush=True)
+        return output
+
+    def notify(identity, state, code):
+        info = os.fstat(connection.fileno())
+        record = {**identity, "port": args.port, "connectionKey": f"{info.st_dev}:{info.st_ino}:{info.st_rdev}", "state": state}
+        if code is not None:
+            record["firmwareCode"] = code
+        request = urllib.request.Request("http://127.0.0.1:8766/api/usb/record", data=json.dumps(record).encode(),
+                                         headers={"Content-Type": "application/json", "X-LaserGame-Control": "1"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=1) as response:
+                response.read()
+        except OSError:
+            pass  # UI observation failure is not permission to repeat a flash.
+
+    try:
+        flash_session(esptool, connection, args.role, image, checkpoint, capture, notify)
+    finally:
+        connection.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(json.dumps({"stage": "failed", "error": str(error)}), flush=True)
+        sys.exit(1)

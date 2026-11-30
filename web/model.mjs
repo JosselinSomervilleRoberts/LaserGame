@@ -1,8 +1,17 @@
+import {colorSynced,playerTeam,rgbaTint,lifeState} from './arena.mjs';
+
 export const colors = ['#d08680','#d4b878','#a8bf83','#83b298','#85b9bb','#88a8d4','#b29cce','#cb9fba'];
 export const teamColor = hue => 'hsl('+Math.round((Number(hue)&255)*360/256)+' 55% 65%)';
+export function playerCardStyle(player,arena=null){
+  if(['offline','respawning','out'].includes(lifeState(player)))return '';
+  if(arena){if(!colorSynced(player,arena))return '';const color=playerTeam(player,arena).color;return '--kit-surface:'+rgbaTint(color)+';--kit-hover:'+rgbaTint(color,.18);}
+  if(player.seen===false||!Number.isInteger(player.hue)||player.hue<0||player.hue>255)return '';
+  const hue=Math.round(player.hue*360/256);
+  return '--kit-surface:hsl('+hue+' 32% 13%);--kit-hover:hsl('+hue+' 28% 16%)';
+}
 export const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const gunLabel = id => 'Gun ' + String(id).padStart(2,'0');
-export const ready = d => !!d.online && d.statusFresh !== false && !!d.front && !!d.back && d.protocol === 5;
+export const ready = d => !!d.online && !d.usbUploading && !d.usbUnavailableTarget && d.statusFresh !== false && !!d.front && !!d.back && d.protocol === 5;
 export const canReturnToBase = d => !!d && d.kind==='gun' && ready(d) && !!d.playing && (d.alive===false||d.alive===0) && d.respawns===0 &&
   Number.isInteger(d.match) && d.match>0 && d.match<=65535 && Number.isFinite(d.remainingMs) && d.remainingMs>=0 &&
   Number.isInteger(d.usedBaseReturns) && d.usedBaseReturns>=0 && Number.isInteger(d.rules?.returns) &&
@@ -10,8 +19,13 @@ export const canReturnToBase = d => !!d && d.kind==='gun' && ready(d) && !!d.pla
 export const scoreKnown = d => Number.isFinite(d.score) && Number.isInteger(d.kills) && Number.isInteger(d.deaths);
 export const number = n => Number.isFinite(n) ? n.toLocaleString('en-US') : '—';
 export const activeMatch = devices => devices.find(d => d.kind === 'gun' && d.online && d.playing && d.match)?.match ?? 0;
-export const currentScore = (d,match) => d.online && d.scoreFresh && scoreKnown(d) && (!match || d.match === match);
+export const currentScore = (d,match) => d.online && !d.usbUploading && d.scoreFresh && scoreKnown(d) && (!match || d.match === match);
 export const uptime = n => Number.isFinite(n) ? Math.floor(n/3600).toString().padStart(2,'0') + ':' + Math.floor(n/60%60).toString().padStart(2,'0') + ':' + Math.floor(n%60).toString().padStart(2,'0') : '—';
+export const firmwareVersion = code => Number.isInteger(code)&&code>=100&&code<=65535?Math.floor(code/100)+'.'+code%100:'—';
+export function firmwareLabel(device){
+  const version=firmwareVersion(device?.firmwareCode);
+  return version==='—'?version:version+(!device.online||device.statusFresh===false?' · last known':'');
+}
 export function rankPlayers(devices,match=activeMatch(devices)) {
   return devices.filter(d => d.kind === 'gun').sort((a,b) => {
     const af = currentScore(a,match), bf = currentScore(b,match);
@@ -21,6 +35,10 @@ export function rankPlayers(devices,match=activeMatch(devices)) {
   });
 }
 export function deviceState(d) {
+  if (d.receivingFirmware) return 'Receiving firmware'+(Number.isFinite(d.uploadProgress)?' · '+d.uploadProgress+'%':'');
+  if (d.verifyingFirmware) return 'Verifying';
+  if (d.updating) return 'Updating';
+  if (d.monitoringPaused) return 'Monitoring paused';
   if (d.seen === false) return 'Not seen';
   if (!d.online) return 'Offline';
   if (d.protocol !== 5) return 'Update firmware';
@@ -44,15 +62,54 @@ export function unpairedTargets(devices) {
   return devices.filter(d=>d.kind==='target'&&!grouped.has(d)).sort((a,b)=>a.id-b.id);
 }
 export function equipmentLamp(device,paired=false) {
-  return !device.online?'off':paired&&device.statusFresh!==false&&device.protocol===5?'on':'warn';
+  if(device.receivingFirmware||device.updating||device.verifyingFirmware)return 'transfer';
+  return device.usbUploading||device.monitoringPaused||!device.online?'off':paired&&device.statusFresh!==false&&device.protocol===5?'on':'warn';
+}
+export function usbRecord(port){
+  const r=port.record;
+  return typeof port.connectionKey==='string'&&port.connectionKey&&r&&['gun','target'].includes(r.kind)&&Number.isInteger(r.id)&&r.id>=1&&r.id<=(r.kind==='gun'?9:254)&&['connected','uploading','complete','failed'].includes(r.state)?r:null;
+}
+export function withUsbStatus(devices,ports,stale=false,now=Date.now()){
+  const result=devices.map(d=>({...d,usbConnected:false,usbUploading:false,usbUnavailableTarget:false}));
+  if(stale)return result;
+  for(const port of ports){
+    const r=usbRecord(port);if(!r)continue;
+    let device=result.find(d=>d.kind===r.kind&&d.id===r.id);
+    if(!device){device={kind:r.kind,id:r.id,seen:false,online:false,statusFresh:false,scoreFresh:false,mac:'',score:null,kills:null,deaths:null,...(['Front','Back'].includes(r.position)?{position:r.position}:{}),...(Number.isInteger(r.firmwareCode)?{firmwareCode:r.firmwareCode}:{})};result.push(device);}
+    const age=now-r.updatedAt;device.usbConnected=true;
+    device.usbUploading=r.state==='uploading'&&r.statusFresh===true&&Number.isFinite(age)&&age>=0&&age<10000;
+    if(device.usbUploading)device.updating=true;
+  }
+  for(const target of result)if(target.kind==='target'&&target.usbUploading&&targetAssociated(target)){
+    const owner=result.find(d=>d.kind==='gun'&&d.id===target.gun);if(owner)owner.usbUnavailableTarget=true;
+  }
+  return result;
+}
+export function withUpdateStatus(devices,updates,previous=[],monitoringPaused=false){
+  if(monitoringPaused){
+    const seen=new Set(devices.map(d=>d.kind+':'+d.id));devices=[...devices];
+    for(const d of previous)if(!seen.has(d.kind+':'+d.id)){devices.push(d);seen.add(d.kind+':'+d.id);}
+  }
+  const states=new Map(updates.map(d=>[d.kind+':'+d.id,d.state]));
+  const display=devices.map(d=>({...d,updating:states.has(d.kind+':'+d.id)&&states.get(d.kind+':'+d.id)!=='caching',receivingFirmware:states.get(d.kind+':'+d.id)==='caching',verifyingFirmware:states.get(d.kind+':'+d.id)==='verifying',monitoringPaused,...(monitoringPaused?{online:false,statusFresh:false,scoreFresh:false}:{})}));
+  for(const update of updates)if(!display.some(d=>d.kind===update.kind&&d.id===update.id)){
+    const known=previous.find(d=>d.kind===update.kind&&d.id===update.id);
+    display.push({...known,kind:update.kind,id:update.id,seen:known?.seen??false,online:false,statusFresh:false,scoreFresh:false,score:null,kills:null,deaths:null,age:null,mac:known?.mac??'',updating:update.state!=='caching',receivingFirmware:update.state==='caching',verifyingFirmware:update.state==='verifying',monitoringPaused});
+  }
+  for(const update of updates)if(Number.isFinite(update.progress)){
+    const device=display.find(d=>d.kind===update.kind&&d.id===update.id);
+    if(device)device.uploadProgress=Math.max(0,Math.min(100,Math.round(update.progress)));
+  }
+  return display;
 }
 export function confirmed(pending, devices) {
   if (!pending.players.length) return false;
   return pending.players.every(id => {
     const d = devices.find(d => d.kind === 'gun' && d.id === id);
-    if (!d || !d.online) return false;
+    if (!d || !d.online || d.statusFresh===false) return false;
     if (pending.action === 'start') return !!d.playing && !!d.match && (!pending.match || d.match === pending.match);
     if (pending.action === 'stop') return !d.playing;
+    if(pending.action==='disconnect')return d.actionKnown===true&&d.actionFresh===true&&d.hasSavedKit===false;
     if (pending.action === 'base-return') return d.statusFresh!==false && d.match===pending.match && !!d.alive &&
       Number.isInteger(pending.previousReturns) && pending.previousReturns>=0 && d.usedBaseReturns===pending.previousReturns+1;
     return !!d.lights === (pending.action === 'lights-on');
@@ -61,18 +118,18 @@ export function confirmed(pending, devices) {
 export function playerRoster(devices) {
   return Array.from({length:9},(_,index)=> {
     const id=index+1,gun=devices.find(d=>d.kind==='gun'&&d.id===id);
-    return gun?{...gun,seen:true}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0};
+    return gun?{...gun,seen:gun.seen!==false}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0};
   });
 }
 export function playerSignals(gun,devices) {
-  const result=[{label:'Gun',state:equipmentLamp(gun,ready(gun)),text:gun.seen===false?'Not seen':!gun.online?'Offline':ready(gun)?'Paired':'Unpaired'}];
+  const result=[{label:'Gun'+(gun.usbConnected?' · USB':''),state:equipmentLamp(gun,ready(gun)),text:gun.receivingFirmware?deviceState(gun):gun.verifyingFirmware?'Verifying':gun.updating?'Updating':gun.monitoringPaused?'Monitoring paused':gun.seen===false?'Not seen':!gun.online?'Offline':ready(gun)?'Paired':'Unpaired',firmware:firmwareLabel(gun)}];
   const kit=playerKit(gun,devices);
   for(const [index,position,field] of [[0,'Front','front'],[1,'Back','back']]) {
     const target=kit[index];
-    let state='off',text='Not paired';
-    if(target){state=equipmentLamp(target,targetLinked(target)&&!!gun.online&&gun.statusFresh!==false&&!!gun[field]);text=state==='off'?'Offline':state==='on'?'Paired':'Reconnecting';}
+    let state='off',text=gun.monitoringPaused?'Unknown':'Not paired';
+    if(target){state=equipmentLamp(target,targetLinked(target)&&!!gun.online&&gun.statusFresh!==false&&!!gun[field]);text=target.verifyingFirmware?'Verifying':target.updating?'Updating':target.monitoringPaused?'Unknown':state==='off'?'Offline':state==='on'?'Paired':'Reconnecting';}
     else if(gun.online&&gun.statusFresh!==false&&gun[field]){state='on';text='Paired';}
-    result.push({label:position+(target?' '+target.id:''),state,text,targetId:target?.id});
+    result.push({label:position+(target?' '+target.id:'')+(target?.usbConnected?' · USB':''),state,text,targetId:target?.id,firmware:firmwareLabel(target)});
   }
   return result;
 }

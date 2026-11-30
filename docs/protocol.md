@@ -1,11 +1,26 @@
-# Radio contract v5 / firmware 4.0
+# Radio contract v5 / firmware 4.1
 
 All participants must use v5. Legacy v4 gameplay is rejected by packet size,
-version and authority checks. EEPROM identities and score schema 4 are preserved.
+version and authority checks. The v5 envelope remains compatible with 4.0 OTA,
+but 4.1 game starts require Main, gun and both targets at firmware code 401 or
+later. IR is intentionally incompatible with 4.0. Identities and score schema 4
+are preserved; [shared 4.1 layouts](core-4.1-wire.md) define settings and credits.
 
 Guns: station MAC 32:32:32:32:32:01..09.
 Targets: 32:32:32:32:50:01..fe. Sibling IDs are reciprocal, opposite positions,
 with the same kit base hue. Both targets communicate directly with their gun.
+
+## First install and migration
+
+Install the normal gun image and both normal target images by checked USB
+before playing v5. Use `scripts/flash_checked.py` with `--role gun` or
+`--role target`. Follow [the upload procedure](maintenance.md); initializers
+are not updates. The check preserves IDs, sibling associations, rules and audio
+mapping, verifies configuration in the bootloader, then observes one normal boot
+without reopening serial. An incompatible legacy gun round is stopped only on
+its first migration. Corrupt current records require validated recovery, not
+automatic reprovisioning. Successful flashing is separate from a completed
+pairing transaction and live gameplay acceptance.
 
 ## Envelope and channel
 
@@ -46,7 +61,7 @@ partitions cannot provide a strong global single-Main guarantee.
 
 ## Pairing
 
-Pairing shots advertise the channel in the unused IR top nibble. Shoot either
+Pairing shots carry the channel in the CRC-protected IR payload. Shoot either
 ready target; a rear forwards intent through its fixed front sibling.
 Unprepared candidates expire after ten seconds. Both direct links validate
 reciprocal IDs/base hue and return fresh challenges, then run the persisted
@@ -80,24 +95,32 @@ Unpair and clears only the gun's kit association/local participation.
 
 ## IR, hits and scores
 
-IR is 32-bit NEC/NEC-like, no repeat frames:
-`0xCPWRT866`: channel C only for pairing (weapon 0); player P 1..9;
-weapon W 0..3 (only pistol 1 enabled); role R 1..2; logical team T 0..7.
-Team zero is free-for-all; color is independent.
+IR is 32-bit NEC/NEC-like, no repeat frames: `(payload20 << 12) | (crc8 << 4) | A`.
+Payload bits: player 0..3, team 4..6, secondary role 7, weapon 8..9,
+pairing channel 10..13, shot sequence 14..17, version 1 in 18..19.
+CRC-8 uses polynomial 0x07, initial zero, over three little-endian payload bytes.
+Player is 1..9, team 0..7, role 1/2 and weapon 0..3; pairing uses channel 1..13,
+game shots channel zero. Old `...866` words, bad CRCs and repeats are rejected.
 
-Hits include target position and an 8-bit event sequence. Four attempts at
-80 ms, expiry 500 ms; acknowledgements and sequence deduplication suppress
-repeats. Shared 200 ms immunity suppresses front/rear duplicate damage.
+Hit radio values replace IR's fixed high version bits with side 1/2; receivers
+restore version 1 before CRC validation. A separate 8-bit delivery sequence is
+in `term`; ACK echoes both value and sequence. Four attempts at 80 ms expire
+after 500 ms. Shooter/shot sequence dedup suppresses front/back duplicates for
+600 ms, below the 1.28 s minimum sequence reuse time. Respawn/base return retain
+200-ms protection; ordinary distinct fast hits have no extra damage cooldown.
 This repairs ordinary loss, not guaranteed delivery or cryptographic replay.
 
-Victims accumulate enemy/friendly death credit per shooter. Shooters consume
-monotonic cumulative counters per victim/match: loss heals on a later report;
-duplicates/reordering cannot add kills. Enemy kill +100; friendly kill −50;
-enemy death −50; friendly death 0. A new match resets scores; recovery does not.
+Victims accumulate signed earned points per shooter with monotonic revisions;
+later reports heal loss, duplicates/reordering cannot add awards. Front/back hit
+and kill prices are configurable; defaults are 0/0 and 100/100. Kills replace
+hit points. Friendly kills earn −50, friendly hits zero; enemy deaths cost −50
+and friendly deaths zero. Rule edits affect future accepted events only. Legacy
+death-credit counters retain K/D, not pricing or confirmation audio.
 Score EEPROM schema stays 4 at byte 230, independent of radio version.
 
 Running guns publish remaining time for their match. A restarted participant
-recovers from a live same-match gun and never extends a known countdown.
+recovers from a live same-match gun. Main-authorized adjustments carry a new
+epoch; peer clock reports include it, so old reports cannot undo an extension.
 No surviving clock means unknown countdown, not a new full-duration round.
 Local rules/health/scores continue without Main or a monitor.
 
@@ -122,10 +145,17 @@ Ordinary reboot and stale/foreign-round commands cannot perform a base return.
 | 46 | Main-authorized base return: expected used returns + 1 (1..255), current match |
 | 50 | Explicit unpair |
 | 70..77 | Presence, points, K/D, cumulative credit, RX/drops, resources, uptime, capabilities |
-| 78 / 79 | Remaining milliseconds / firmware code (400 for 4.0) |
+| 78 / 79 | Remaining milliseconds + epoch / firmware code (401 for 4.1) |
 | 82 / 83 / 84 | Main claim / rule snapshot / team-color configuration |
 | 85 | Control forwarded from an API gun to Main |
 | 86 / 87 | Main relay request / post-flash job result |
+| 88 | Optional storage-write audit: value=caller address, session=byte count; term=flash address low 24 bits, operation 24..27, setup phase 28..29, result 30..31. Not gameplay or authority |
+| 89 | Receiver-reported failed transfer: job token in value, signed library error in term. Only the current sender/token/active job can fail a relay |
+| 90..101 | Names/teams/rules begin, chunk, CRC commit and persisted ACK; 101 also requests a dataset with session zero |
+| 102 / 103 | Signed earned credit / accepted-hit notice; notice alone drives confirmation audio |
+| 104..109 | Dataset revisions / authoritative clock adjustment / gun details / owner-bound target RGB |
+| 110..114 | Bounded command forwarding and full-request revision/ACK replies |
+| 115 / 116 | Main-authorized cheats / explicit kit disconnect |
 
 Target state: hue bits 0..7; team-chosen/alive/playing/lights bits 8..11;
 team ID bits 12..14. Gun telemetry: hue 0..7, front/back 8/9, playing/alive/lights
@@ -142,13 +172,17 @@ Target capabilities carry the device's known Main ID in `session` and generation
 reports without that metadata use a two-second online settlement interval.
 
 Telemetry is paced, not replicated to every gun by unicast. Presence and
-measurements expire after four seconds. Registry limit 32, RX queue 31 usable
+measurements expire after four seconds. Registry limit 40, RX queue 31 usable
 entries, registered TX peers 16. Missing data is unknown, never a fake zero.
 
 Relay capability is bit 3 of message 77. Requests pin Main, channel, receiver,
 role image and 24-bit job token. Receivers stop local gameplay/ESP-NOW, pull from
 Main's AP at unique addresses .20..51 and report after verified flash/reboot.
-Main caches images and updates last. Failed/interrupted jobs do not auto-repeat.
+Main caches images and updates last after its initial 4.0→4.1 bootstrap. The
+existing 32-address pool is allocated against associated clients, cached ARP
+and known failed jobs; unknown occupancy or a full AP refuses dispatch.
+Failed/interrupted jobs do not auto-repeat. A safe receiver failure can resume
+old radio/API firmware once and report message 89; unsafe faults stay blocked.
 Each of the three dispatch attempts first sends Main's ID/generation directly
 to the receiver, then its bound job after 125 ms. Broadcast discovery alone is
 not enough to assume that a newly powered/scanning receiver knows Main.

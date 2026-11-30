@@ -71,3 +71,5 @@ loss/reconnection and controls still need the [bench checks](../docs/bench-tests
 
 Version 1.3 adds home-Wi-Fi discovery and route recovery. Firmware uploads remain
 laptop operations. Stock boards have no battery sensor, so battery UI is omitted.
+Version 1.4 adds equipment firmware labels and the laptop's explicit update-state
+display. USB enumeration remains laptop-only; it never opens a port automatically.

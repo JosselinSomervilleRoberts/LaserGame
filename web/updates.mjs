@@ -1,7 +1,20 @@
 export const deviceKey=device=>device.kind+':'+device.id;
+export function freshUpdateJob(job,receivedAt,now=Date.now()){
+  return Number.isFinite(receivedAt)&&Number.isFinite(now)&&now>=receivedAt&&now-receivedAt<10000&&['caching','preparing','uploading','verifying','restarting'].includes(job?.state);
+}
+export function activeUpdateDevices(job,receivedAt,now=Date.now()){
+  if(!freshUpdateJob(job,receivedAt,now))return [];
+  if(job.state==='caching')return Number.isInteger(job.hostPlayer)&&job.hostPlayer>=1&&job.hostPlayer<=9?[{kind:'gun',id:job.hostPlayer,state:'caching',...(Number.isFinite(job.cache?.progress)?{progress:Math.max(0,Math.min(100,Math.round(job.cache.progress)))}:{})}]:[];
+  if(!Array.isArray(job.devices))return [];
+  return (job.devices??[]).filter(d=>['preparing','uploading','verifying','restarting'].includes(d.state)&&['gun','target'].includes(d.kind)&&Number.isInteger(d.id)&&d.id>=1&&d.id<=(d.kind==='gun'?9:254));
+}
+export function updateMonitoringPaused(job,receivedAt,errorCode,now=Date.now()){
+  if(!freshUpdateJob(job,receivedAt,now)||!Number.isInteger(job.hostPlayer)||job.hostPlayer<1||job.hostPlayer>9)return false;
+  return job.state==='caching'||job.state==='preparing'||activeUpdateDevices(job,receivedAt,now).some(d=>['uploading','verifying','restarting'].includes(d.state)&&(d.kind==='gun'&&d.id===job.hostPlayer?errorCode==='MAIN_UPDATING':errorCode==='RECEIVER_UPDATING'));
+}
 export function updateStatus(device,job){
-  const labels={queued:'Queued',preparing:'Preparing',uploading:'Uploading',restarting:'Reconnecting',complete:'Updated',failed:'Failed',simulated:'Demo preview'};
-  const active=['preparing','uploading','restarting'].includes(device.state);
+  const labels={queued:'Queued',preparing:'Preparing',uploading:'Uploading',verifying:'Verifying',restarting:'Reconnecting',complete:'Updated',failed:'Failed',simulated:'Demo preview'};
+  const active=['preparing','uploading','verifying','restarting'].includes(device.state);
   const percent=device.state==='uploading'&&job.upload?.state==='uploading'?' · '+Math.max(0,Math.min(100,Math.round(job.upload.progress)))+'%':'';
   return {label:(labels[device.state]??device.state)+percent,icon:active?'spinner':device.state==='complete'?'success':device.state==='failed'?'error':'queued',error:device.error??''};
 }

@@ -1,2 +1,4 @@
 android/gradlew text eol=lf
 android/gradlew.bat text eol=crlf
+tests/fixtures/monitor-*.json linguist-generated=true
+tests/fixtures/monitor-*.hex linguist-generated=true

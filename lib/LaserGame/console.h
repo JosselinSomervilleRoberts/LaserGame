@@ -1,46 +1,268 @@
 #pragma once
 #include <ESPAsyncWebServer.h>
-#include "radio.h"
-#include "fleet.h"
-#include "commands.h"
-#include "update_mode.h"
-#include "access_point.h"
-#include "local_api.h"
-#include "http_access.h"
 #include <StreamString.h>
-#include "main_role.h"
-#include "image_cache.h"
-#include "game_validation.h"
-#include "relay_receiver.h"
+#include <lwip/etharp.h>
+
+#include <new>
+#include <utility>
+
+#include "access_point.h"
+#include "command_forward.h"
+#include "commands.h"
+#include "control_wire.h"
 #include "deferred_response.h"
+#include "fleet.h"
+#include "game_profile.h"
+#include "game_validation.h"
+#include "http_access.h"
+#include "image_cache.h"
+#include "local_api.h"
+#include "main_role.h"
+#include "monitor_wire.h"
+#include "radio.h"
+#include "relay_receiver.h"
+#include "settings_wire.h"
+#include "snapshot_response.h"
+#include "update_mode.h"
 
 namespace lasergame {
-struct RadioEvent { Mac from; uint32_t at = 0, value = 0; uint8_t id = 0; uint16_t match = 0; };
-struct ApiResult { uint16_t status; String body; };
+struct RadioEvent {
+  Mac from;
+  uint32_t at = 0, value = 0;
+  uint8_t id = 0;
+  uint16_t match = 0;
+  uint32_t term = 0;
+};
+struct ApiResult {
+  uint16_t status;
+  String body;
+};
+struct CommandResult41 {
+  uint16_t status;
+  AckCode41 code;
+  uint32_t revision;
+};
 class RelayImageResponse : public AsyncAbstractResponse {
  public:
-  RelayImageResponse(File image,uint32_t bytes,uint32_t& sent): file(image),progress(sent) {
-    _code=200;_contentType="application/octet-stream";_contentLength=bytes;
-    _sendContentLength=true;_chunked=false;
+  RelayImageResponse(File image, uint32_t bytes, uint32_t& sent) : file(image), progress(sent) {
+    _code = 200;
+    _contentType = "application/octet-stream";
+    _contentLength = bytes;
+    _sendContentLength = true;
+    _chunked = false;
   }
   bool _sourceValid() const override { return bool(file); }
-  size_t _fillBuffer(uint8_t* buffer,size_t capacity) override {
-    const size_t count=file.read(buffer,min(capacity,size_t(1024)));progress+=count;return count;
+  size_t _fillBuffer(uint8_t* buffer, size_t capacity) override {
+    const size_t count = file.read(buffer, min(capacity, size_t(1024)));
+    progress += count;
+    return count;
   }
+
  private:
-  File file; uint32_t& progress;
+  File file;
+  uint32_t& progress;
 };
 class Console {
  public:
+  ArenaSettings arena;
+  CommandResult41 (*commandHandler41)(const ControlView41&) = nullptr;
+  void (*commandError41)(AckCode41) = nullptr;
+  void serviceCommand41(uint32_t now) {
+    commandReceiver41.authority(role.id, role.generation);
+    commandReceiver41.tick(now);
+    if (commandOwner41 && !commandResponse41 && !commandExecuting41 &&
+        elapsed(now, commandStarted41, 3000))
+      cancelCommand41();
+    if (!commandPending41()) return;
+    if (commandMain41 != role.id || commandTerm41 != role.generation) {
+      finishCommand41({409, AckNotMain41, 0}, now);
+      return;
+    }
+    if (!radioForCommands41 || !radioForCommands41->ready) {
+      finishCommand41({503, AckUnavailable41, 0}, now);
+      return;
+    }
+    if (elapsed(now, commandStarted41, commandDeadline41)) {
+      finishCommand41({504, AckTimeout41, 0}, now);
+      return;
+    }
+    if (cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning || pendingBlobRequest) {
+      finishCommand41({409, AckBusy41, 0}, now);
+      return;
+    }
+    if (commandIssued41) {
+      Packet packet;
+      if (commandSender41.next(now, packet))
+        radioForCommands41->send(gunMac(commandDestination41), packet);
+      return;
+    }
+    if (!commandResponse41 && !commandLocal41 && !commandForwarded41) return;
+    ControlView41 command;
+    if (!decodeControl41(commandBytes41, commandSize41, command)) {
+      finishCommand41({400, AckInvalid41, 0}, now);
+      return;
+    }
+    commandRequest41 = command.request;
+    if (selfId != commandMain41) {
+      commandDestination41 = commandMain41;
+      if (!commandSender41.begin(commandBytes41, commandSize41, commandDestination41, commandTerm41,
+                                 now, 6000)) {
+        finishCommand41({400, AckInvalid41, 0}, now);
+        return;
+      }
+      commandIssued41 = true;
+      return;
+    }
+    if (remoteSound41(command)) {
+      const auto* target = fleet.find(gunMac(command.target));
+      if (!target || !target->online(now)) {
+        finishCommand41({503, AckUnavailable41, 0}, now);
+        return;
+      }
+      if (target->firmware < 401) {
+        finishCommand41({409, AckUpgrade41, 0}, now);
+        return;
+      }
+      commandDestination41 = command.target;
+      commandDownstream41 = true;
+      commandDeadline41 = 3000;
+      commandStarted41 = now;
+      if (!commandSender41.begin(commandBytes41, commandSize41, commandDestination41, commandTerm41,
+                                 now)) {
+        finishCommand41({400, AckInvalid41, 0}, now);
+        return;
+      }
+      commandIssued41 = true;
+      return;
+    }
+    finishCommand41(executeCommand41(selfId, commandBytes41, commandSize41, now), now);
+  }
+  void commandRadio41(Radio& radio) { radioForCommands41 = &radio; }
+  bool beginLocalCommand41(const uint8_t* bytes, size_t size, uint32_t now) {
+    ControlView41 command;
+    if (commandPending41() || commandExecuting41 || localCommandReady41 || !localEnabled ||
+        selfId != role.id || !radioForCommands41 || !radioForCommands41->ready || cache.busy() ||
+        relayBusy() || pendingHttpWrite || httpWriteRunning ||
+        !decodeControl41(bytes, size, command) || !remoteSound41(command))
+      return false;
+    memcpy(commandBytes41, bytes, size);
+    commandSize41 = commandUsed41 = size;
+    commandBodyValid41 = true;
+    commandRequest41 = command.request;
+    commandCrc41 = controlRead32(bytes + size - 4);
+    commandMain41 = role.id;
+    commandTerm41 = role.generation;
+    commandStarted41 = now;
+    commandDeadline41 = 6000;
+    commandLocal41 = true;
+    commandIssued41 = false;
+    return true;
+  }
+  bool takeLocalCommand41(CommandResult41& result, uint32_t& request) {
+    if (!localCommandReady41) return false;
+    result = localCommandResult41;
+    request = localCommandRequest41;
+    localCommandReady41 = false;
+    return true;
+  }
+  void observeCommand41(const Received& event, uint32_t now) {
+    commandReceiver41.authority(role.id, role.generation);
+    if (commandPending41() && (commandMain41 != role.id || commandTerm41 != role.generation)) {
+      finishCommand41({409, AckNotMain41, 0}, now);
+      return;
+    }
+    // RX processing precedes serviceCommand41. Enforce the whole request's
+    // deadline here too: a late ACK must not revive a job after a stalled loop.
+    if (commandPending41() && elapsed(now, commandStarted41, commandDeadline41)) {
+      finishCommand41({504, AckTimeout41, 0}, now);
+      return;
+    }
+    if (commandPending41() && commandIssued41 &&
+        commandSender41.acknowledge(event.from, event.packet, commandDestination41, commandTerm41,
+                                    now)) {
+      finishCommand41({commandSender41.responseStatus(), AckCode41(commandSender41.responseCode()),
+                       commandSender41.responseRevision()},
+                      now);
+      return;
+    }
+    if (!radioForCommands41 || !radioForCommands41->ready) return;
+    if (selfId != role.id && event.from != gunMac(role.id)) return;
+    if (!commandReceiver41.receive(event.from, event.packet, role.generation, now)) return;
+    ControlView41 command;
+    if (!decodeControl41(commandReceiver41.data(), commandReceiver41.size(), command)) {
+      commandReceiver41.cancel();
+      return;
+    }
+    const Mac source = event.from;
+    const uint32_t request = command.request,
+                   crc = controlRead32(commandReceiver41.data() + commandReceiver41.size() - 4);
+    if (cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning || pendingBlobRequest ||
+        commandExecuting41) {
+      sendCommandResult41(source, request, {409, AckBusy41, 0}, role.generation);
+      commandReceiver41.cancel();
+      return;
+    }
+    if (selfId != role.id) {
+      if ((command.operation != TestSound41 && command.operation != EditSoundMap41) ||
+          command.target != selfId) {
+        sendCommandResult41(source, request, {409, AckNotMain41, 0}, role.generation);
+        commandReceiver41.cancel();
+        return;
+      }
+      const CommandResult41 result = executeCommand41(source.bytes[5], commandReceiver41.data(),
+                                                      commandReceiver41.size(), now);
+      sendCommandResult41(source, request, result, role.generation);
+      commandReceiver41.cancel();
+      return;
+    }
+    if (commandPending41()) {
+      if (!(commandForwarded41 && commandRequester41 == source.bytes[5] &&
+            commandRequest41 == request && commandCrc41 == crc))
+        sendCommandResult41(source, request, {409, AckBusy41, 0}, role.generation);
+      commandReceiver41.cancel();
+      return;
+    }
+    const auto* previous = commandHistory41.find(source.bytes[5], request, now);
+    if (previous) {
+      sendCommandResult41(
+          source, request,
+          previous->crc == crc
+              ? CommandResult41{previous->status, AckCode41(previous->code), previous->revision}
+              : CommandResult41{409, AckConflict41, 0},
+          role.generation);
+      commandReceiver41.cancel();
+      return;
+    }
+    if (remoteSound41(command)) {
+      commandSize41 = commandUsed41 = commandReceiver41.size();
+      memcpy(commandBytes41, commandReceiver41.data(), commandSize41);
+      commandRequest41 = request;
+      commandCrc41 = crc;
+      commandRequester41 = source.bytes[5];
+      commandMain41 = role.id;
+      commandTerm41 = role.generation;
+      commandStarted41 = now;
+      commandDeadline41 = 6000;
+      commandForwarded41 = true;
+      commandIssued41 = false;
+      commandReceiver41.cancel();
+      return;
+    }
+    const CommandResult41 result =
+        executeCommand41(source.bytes[5], commandReceiver41.data(), commandReceiver41.size(), now);
+    sendCommandResult41(source, request, result, role.generation);
+    commandReceiver41.cancel();
+  }
   MainRole role;
   ImageCache cache;
-  uint8_t selfId=0;
-  uint32_t relayToken=0, relayAt=0;
+  uint8_t selfId = 0;
+  uint32_t relayToken = 0, relayAt = 0;
   Mac relayDevice;
-  uint8_t relayState=0;
-  uint32_t relayTransferred=0,relayBytes=0;
-  bool relaySelf=false;
-  const char* relayError="";
+  uint8_t relayState = 0;
+  uint32_t relayTransferred = 0, relayBytes = 0;
+  int32_t relayFailureCode = 0;
+  bool relaySelf = false;
+  const char* relayError = "";
   Fleet fleet;
   CommandQueue commands;
   bool enabled = false;
@@ -50,165 +272,349 @@ class Console {
   bool localEnabled = false;
   bool networkBusy = false;
   bool mainReady = false;
-  uint32_t httpRequests=0,httpReplies=0;
-  void serviceHttpWrites() {
-    if(!pendingHttpWrite)return;
-    auto* response=pendingHttpWrite;httpWriteRunning=true;
-    const ApiResult result=pendingHttpRoute==0?imageAction(pendingHttpFields):pendingHttpRoute==1?chunkAction(pendingHttpFields):
-      dispatchAction(pendingHttpFields.get("kind"),pendingHttpFields.get("id"),pendingHttpFields.get("recovery")&&!strcmp(pendingHttpFields.get("recovery"),"1"));
-    if(pendingHttpWrite==response)response->complete(result.status,result.body);
-    // A disconnect may have deleted the request while flash or TCP yielded.
-    if(pendingHttpWrite==response)pendingHttpWrite=nullptr;
-    httpWriteRunning=false;
+  bool profileReady41 = false;
+  bool readyToStart41(uint8_t id, uint32_t now) const {
+    if (!profileReady41) return false;
+    const auto* main = fleet.find(gunMac(role.id));
+    if (!main || !main->online(now) || main->firmware < 401) return false;
+    const auto* gun = fleet.find(gunMac(id));
+    if (!gun || !gun->statusFresh(now) || gun->firmware < 401 || (gun->status & 0x300) != 0x300 ||
+        !gun->hasAction || elapsed(now, gun->actionAt, 4000) ||
+        !(gun->actionFlags & ActionTeamConfirmed41) ||
+        gun->namesRevision != arena.namesRevision() ||
+        gun->teamsRevision != arena.teamsRevision() || gun->rulesRevision != arena.rulesRevision())
+      return false;
+    bool front = false, back = false;
+    for (const auto& target : fleet.devices)
+      if (isTarget(target.mac) && target.statusFresh(now) && target.firmware >= 401 &&
+          ((target.status >> 16) & 255) == id && (target.status & (1 << 8)) &&
+          (target.status & (1 << 11))) {
+        if (target.status & (1 << 9))
+          back = true;
+        else
+          front = true;
+      }
+    return front && back;
   }
-  void beginLocal(const Mac& self) { selfId=self.bytes[5]; host=self; localEnabled = isGun(self) && passwordConfigured(); }
+  uint32_t httpRequests = 0, httpReplies = 0;
+  void serviceHttpWrites() {
+    if (!pendingHttpWrite) return;
+    auto* response = pendingHttpWrite;
+    auto* blobRequest = pendingBlobRequest;
+    httpWriteRunning = true;
+    const ApiResult result =
+        pendingHttpRoute == 0   ? imageAction(pendingHttpFields)
+        : pendingHttpRoute == 1 ? chunkAction(pendingHttpFields)
+        : pendingHttpRoute == 2
+            ? dispatchAction(pendingHttpFields.get("kind"), pendingHttpFields.get("id"),
+                             pendingHttpFields.get("recovery") &&
+                                 !strcmp(pendingHttpFields.get("recovery"), "1"))
+            : blobAction();
+    if (pendingHttpWrite == response) response->complete(result.status, result.body);
+    // A disconnect may have deleted the request while flash or TCP yielded.
+    if (pendingHttpWrite == response) pendingHttpWrite = nullptr;
+    if (pendingBlobRequest == blobRequest) pendingBlobRequest = nullptr;
+    httpWriteRunning = false;
+  }
+  void beginLocal(const Mac& self) {
+    selfId = self.bytes[5];
+    host = self;
+    localEnabled = isGun(self) && passwordConfigured();
+  }
   ApiResult localRequest(const LocalRequest& request) {
     if (!localEnabled) return apiError(503, "USB API disabled on this gun");
-    if (strcmp(request.password, LASERGAME_PASSWORD)) return apiError(401, "Incorrect API password");
-    uint8_t page=0;
-    if (!strcmp(request.method, "GET") && snapshotPage(request.path,page) && !*request.body) {
+    if (strcmp(request.password, LASERGAME_PASSWORD))
+      return apiError(401, "Incorrect API password");
+    if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/relay") && !*request.body)
+      return {200, relaySnapshot()};
+    if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/monitor") && !*request.body) {
+      if (cache.busy())
+        return {503,
+                "{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
+                "/api/relay\"}}"};
+      if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf)
+        return {503,
+                "{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
+                "progress; use /api/relay\"}}"};
+      const size_t capacity = monitorCapacity();
+      if (!capacity || ESP.getFreeHeap() < capacity * 2 + 32 + 6000)
+        return apiError(503, "Host memory low");
+      StreamString output;
+      if (!output.reserve(capacity * 2 + 32)) return apiError(503, "Host memory low");
+      output.print("{\"monitor\":\"");
+      HexMonitorPrint41 hex(output);
+      if (!writeMonitor(hex) || !hex.good) return apiError(503, "Monitor write failed");
+      if (output.print("\"}") != 2) return apiError(503, "Monitor write failed");
+      return {200, std::move(static_cast<String&>(output))};
+    }
+    uint8_t page = 0;
+    if (!strcmp(request.method, "GET") && snapshotPage(request.path, page) && !*request.body) {
       const uint32_t capacity = snapshotCapacity(page);
+      if (cache.busy()) return apiError(503, "Image cache busy; use /api/relay");
       if (ESP.getFreeHeap() < capacity + 6000) return apiError(503, "Host memory low");
+      if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf)
+        return apiError(503, "Firmware stream in progress; use /api/relay");
       StreamString output;
       if (!output.reserve(capacity)) return apiError(503, "Host memory low");
-      writeSnapshot(output,page);
+      writeSnapshot(output, page);
       return {200, output};
     }
     if (strcmp(request.method, "POST")) return apiError(404, "Not found");
+    if (!strcmp(request.path, "/api/command")) {
+      const size_t length = strlen(request.body);
+      uint8_t bytes[kControlMaxBytes41];
+      if (length < 40 || length % 2 || length > sizeof(bytes) * 2)
+        return apiError(400, "Invalid packed command");
+      for (size_t i = 0; i < length; i += 2) {
+        const int a = hexDigit(request.body[i]), b = hexDigit(request.body[i + 1]);
+        if (a < 0 || b < 0) return apiError(400, "Invalid packed command");
+        bytes[i / 2] = uint8_t(a * 16 + b);
+      }
+      ControlView41 command;
+      if (!decodeControl41(bytes, length / 2, command))
+        return apiError(400, "Invalid packed command");
+      if (selfId != role.id) return apiError(409, "Select this USB gun as Main first");
+      if (cache.busy() || relayBusy()) return apiError(409, "Firmware operation in progress");
+      const auto result = executeCommand41(selfId, bytes, length / 2, millis());
+      return {result.status, String("{\"request\":") + String(command.request) + ",\"status\":" +
+                                 String(result.status) + ",\"code\":" + String(result.code) +
+                                 ",\"revision\":" + String(result.revision) + "}"};
+    }
     FormFields fields;
     if (!parseForm(request.body, fields)) return apiError(400, "Invalid request");
-    if (!strcmp(request.path, "/api/control")) return controlAction(fields.get("player"), fields.get("action"));
+    if ((pendingBlobRequest || pendingHttpWrite || httpWriteRunning) &&
+        (!strcmp(request.path, "/api/image") || !strcmp(request.path, "/api/chunk") ||
+         !strcmp(request.path, "/api/dispatch")))
+      return apiError(503, "A cache write is pending");
+    if (!strcmp(request.path, "/api/control"))
+      return controlAction(fields.get("player"), fields.get("action"));
     if (!strcmp(request.path, "/api/match")) return matchAction(fields.get("action"));
-    if (!strcmp(request.path, "/api/maintenance")) return maintenanceAction(fields.get("kind"), fields.get("id"));
+    if (!strcmp(request.path, "/api/maintenance"))
+      return maintenanceAction(fields.get("kind"), fields.get("id"));
     if (!strcmp(request.path, "/api/session")) {
-      if (relayBusy() || cache.busy()) return apiError(409,"Finish the update before changing main");
-      if (!mainReady) return apiError(409,"Main/channel discovery in progress");
-      if (strcmp(fields.get("action") ? fields.get("action") : "", "main")) return apiError(400,"Invalid session action");
-      if (!role.claim(selfId)) return apiError(409,"Main generation exhausted");
-      return {202,"{\"queued\":true}"};
+      if (relayBusy() || cache.busy())
+        return apiError(409, "Finish the update before changing main");
+      if (!mainReady) return apiError(409, "Main/channel discovery in progress");
+      if (strcmp(fields.get("action") ? fields.get("action") : "", "main"))
+        return apiError(400, "Invalid session action");
+      if (!role.claim(selfId)) return apiError(409, "Main generation exhausted");
+      return {202, "{\"queued\":true}"};
     }
-    if (!strcmp(request.path, "/api/config")) return configAction(fields.get("player"),fields.get("rule"),fields.get("value"));
+    if (!strcmp(request.path, "/api/config"))
+      return configAction(fields.get("player"), fields.get("rule"), fields.get("value"));
     if (!strcmp(request.path, "/api/image")) return imageAction(fields);
     if (!strcmp(request.path, "/api/chunk")) return chunkAction(fields);
-    if (!strcmp(request.path, "/api/dispatch")) return dispatchAction(fields.get("kind"),fields.get("id"),fields.get("recovery") && !strcmp(fields.get("recovery"),"1"));
+    if (!strcmp(request.path, "/api/dispatch"))
+      return dispatchAction(fields.get("kind"), fields.get("id"),
+                            fields.get("recovery") && !strcmp(fields.get("recovery"), "1"));
     return apiError(404, "Not found");
   }
-  void end() { server.end(); enabled = false; localEnabled = false; }
+  void end() {
+    server.end();
+    enabled = false;
+    localEnabled = false;
+  }
+  bool resume(const Mac& self) {
+    enabled = localEnabled = false;
+    if (!routesRegistered || !isGun(self) || !passwordConfigured() ||
+        WiFi.getMode() != WIFI_AP_STA || !WiFi.softAPDhcpServer().isRunning() ||
+        WiFi.softAPIP() != IPAddress(192, 168, 4, 1))
+      return false;
+    beginLocal(self);
+    server.begin();
+    enabled = true;
+    return true;
+  }
   bool begin(const Mac& self) {
     if (!isGun(self) || !passwordConfigured()) return false;
     const String ssid = "LaserGame-" + String(self.bytes[5]);
-    if (WiFi.getMode() != WIFI_AP_STA || !WiFi.softAPDhcpServer().isRunning() || WiFi.softAPIP() != IPAddress(192,168,4,1)) {
-      Serial.println("API error: AP/DHCP service not ready"); return false;
+    if (WiFi.getMode() != WIFI_AP_STA || !WiFi.softAPDhcpServer().isRunning() ||
+        WiFi.softAPIP() != IPAddress(192, 168, 4, 1)) {
+      Serial.println("API error: AP/DHCP service not ready");
+      return false;
     }
     host = self;
     server.on("/", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
-      request->send(200, "application/json", "{\"apiVersion\":1,\"protocol\":5,\"authMode\":\"wifi\",\"devices\":\"/api/devices\"}");
+      request->send(
+          200, "application/json",
+          "{\"apiVersion\":1,\"protocol\":5,\"authMode\":\"wifi\",\"devices\":\"/api/devices\"}");
     });
-    server.on("/api/devices", HTTP_GET, [this](AsyncWebServerRequest* request) {
-      httpSnapshot(request,0);
+    server.on("/api/devices", HTTP_GET,
+              [this](AsyncWebServerRequest* request) { httpSnapshot(request, 0); });
+    server.on("/api/monitor", HTTP_GET,
+              [this](AsyncWebServerRequest* request) { httpMonitor(request); });
+    server.on("/api/relay", HTTP_GET, [this](AsyncWebServerRequest* request) {
+      if (!authorize(request)) return;
+      ++httpReplies;
+      request->send(200, "application/json", relaySnapshot());
     });
-    for (uint8_t page=1;page<4;++page) server.on(("/api/devices/"+String(page)).c_str(),HTTP_GET,[this,page](AsyncWebServerRequest* request){httpSnapshot(request,page);});
-    server.on("/api/control", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 0); });
-    server.on("/api/match", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 1); });
-    server.on("/api/maintenance", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 2); });
-    server.on("/api/config", HTTP_POST, [this](AsyncWebServerRequest* request) { httpControl(request, 3); });
-    server.on("/api/image", HTTP_POST, [this](AsyncWebServerRequest* request) { httpImage(request,0); });
-    server.on("/api/chunk", HTTP_POST, [this](AsyncWebServerRequest* request) { httpImage(request,1); });
-    server.on("/api/dispatch", HTTP_POST, [this](AsyncWebServerRequest* request) { httpImage(request,2); });
-    server.on("/api/firmware",HTTP_GET,[this](AsyncWebServerRequest* request) {
+    for (uint8_t page = 1; page < 5; ++page)
+      server.on(("/api/devices/" + String(page)).c_str(), HTTP_GET,
+                [this, page](AsyncWebServerRequest* request) { httpSnapshot(request, page); });
+    server.on("/api/control", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpControl(request, 0); });
+    server.on("/api/match", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpControl(request, 1); });
+    server.on("/api/maintenance", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpControl(request, 2); });
+    server.on("/api/config", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpControl(request, 3); });
+    server.on(
+        "/api/command", HTTP_POST,
+        [this](AsyncWebServerRequest* request) { httpCommand41(request); }, nullptr,
+        [this](AsyncWebServerRequest* request, uint8_t* data, size_t length, size_t index,
+               size_t total) { commandBody41(request, data, length, index, total); });
+    server.on("/api/image", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpImage(request, 0); });
+    server.on("/api/chunk", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpImage(request, 1); });
+    server.on(
+        "/api/blob", HTTP_POST, [this](AsyncWebServerRequest* request) { httpBlob(request); },
+        nullptr,
+        [this](AsyncWebServerRequest* request, uint8_t* data, size_t length, size_t index,
+               size_t total) { httpBlobBody(request, data, length, index, total); });
+    server.on("/api/dispatch", HTTP_POST,
+              [this](AsyncWebServerRequest* request) { httpImage(request, 2); });
+    server.on("/api/firmware", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!privateAuthorize(request)) return;
-      const String kind=request->hasParam("kind")?request->getParam("kind")->value():"";
-      const String id=request->hasParam("id")?request->getParam("id")->value():"";
-      const String token=request->hasParam("token")?request->getParam("token")->value():"";
+      const String kind = request->hasParam("kind") ? request->getParam("kind")->value() : "";
+      const String id = request->hasParam("id") ? request->getParam("id")->value() : "";
+      const String token = request->hasParam("token") ? request->getParam("token")->value() : "";
       ImageMeta meta;
-      if (!relayToken || relayState!=1 || token!=String(relayToken) || id!=String(relayDevice.bytes[5]) ||
-          kind!=(isGun(relayDevice)?"gun":"target") || !cache.metadata(kind.c_str(),meta)) {
-        request->send(409,"text/plain","No matching update job"); return;
+      if (!relayToken || relayState != 1 || token != String(relayToken) ||
+          id != String(relayDevice.bytes[5]) || kind != (isGun(relayDevice) ? "gun" : "target") ||
+          !cache.metadata(kind.c_str(), meta)) {
+        request->send(409, "text/plain", "No matching update job");
+        return;
       }
-      relayState=2;
-      auto* response=new RelayImageResponse(cache.open(kind.c_str()),meta.bytes,relayTransferred);
-      response->addHeader("x-MD5",meta.md5); response->addHeader("x-LaserGame-Token",String(relayToken));
+      relayState = 2;
+      auto* response =
+          new RelayImageResponse(cache.open(kind.c_str()), meta.bytes, relayTransferred);
+      response->addHeader("x-MD5", meta.md5);
+      response->addHeader("x-LaserGame-Token", String(relayToken));
       request->send(response);
     });
     cache.begin();
     if (cache.mounted) {
-      File journal=LittleFS.open("/lg-job.bin","r");
-      uint32_t record[3]={};
-      if (journal && journal.read(reinterpret_cast<uint8_t*>(record),sizeof(record))==sizeof(record) && record[0] && record[0]<=0xffffff) {
-        relayToken=record[0]; relayDevice=gunMac(record[2]&255); if (record[2]&256) relayDevice.bytes[4]=0x50;
-        relayState=relayDevice==host && lastFlashResult()==relayToken && role.generation==record[1] ? 5 : 4;
-        relayError=relayState==4 ? "Main restarted during a previous update; inspect the receiver before retrying" : "";
+      File journal = LittleFS.open("/lg-job.bin", "r");
+      uint32_t record[3] = {};
+      if (journal &&
+          journal.read(reinterpret_cast<uint8_t*>(record), sizeof(record)) == sizeof(record) &&
+          record[0] && record[0] <= 0xffffff) {
+        relayToken = record[0];
+        relayDevice = gunMac(record[2] & 255);
+        if (record[2] & 256) relayDevice.bytes[4] = 0x50;
+        relayState =
+            relayDevice == host && lastFlashResult() == relayToken && role.generation == record[1]
+                ? 5
+                : 4;
+        relayError =
+            relayState == 4
+                ? "Main restarted during a previous update; inspect the receiver before retrying"
+                : "";
       }
     }
     server.onNotFound([this](AsyncWebServerRequest* request) {
       if (authorize(request)) request->send(404, "text/plain", "Not found");
     });
-    server.begin(); enabled = true;
+    server.begin();
+    enabled = true;
+    routesRegistered = true;
     Serial.printf("Game API: %s / http://192.168.4.1 (Wi-Fi access)\n", ssid.c_str());
     return true;
   }
   void observe(const Received& event, uint32_t now) {
     fleet.receive(event.from, event.packet, now);
-    if(event.packet.idMessage==FlashResult && event.packet.reserved[0]==kProtocolVersion &&
-        event.packet.value && event.packet.value<=0xffffff) {
-      auto* device=fleet.find(event.from);if(device)device->lastFlashToken=event.packet.value;
-      if(relayState==2 && event.packet.value==relayToken && event.from==relayDevice)relayState=3;
+    if (event.packet.idMessage == FlashFailure && event.packet.reserved[0] == kProtocolVersion &&
+        event.from == relayDevice && relayToken && event.packet.value == relayToken &&
+        relayState >= 1 && relayState <= 2) {
+      relayState = 4;
+      relayFailureCode = int32_t(event.packet.term);
+      relayError = "Receiver transfer failed; previous firmware resumed";
+    }
+    if (event.packet.idMessage == FlashResult && event.packet.reserved[0] == kProtocolVersion &&
+        event.packet.value && event.packet.value <= 0xffffff) {
+      auto* device = fleet.find(event.from);
+      if (device) device->lastFlashToken = event.packet.value;
+      if (relayState == 2 && event.packet.value == relayToken && event.from == relayDevice)
+        relayState = 3;
     }
     if (event.packet.idMessage == MaintenanceReply && event.from == updateDevice &&
-        event.packet.reserved[0] == kProtocolVersion && (event.packet.value >> 8) == updateToken) updateStatus = event.packet.value & 255;
+        event.packet.reserved[0] == kProtocolVersion && (event.packet.value >> 8) == updateToken)
+      updateStatus = event.packet.value & 255;
     const auto* reported = fleet.find(event.from);
     if (event.packet.idMessage == Telemetry && reported && isGun(event.from) &&
-        reported->protocol == kProtocolVersion && reported->match && (reported->status & (1 << 10))) lastMatch = reported->match;
+        reported->protocol == kProtocolVersion && reported->match && (reported->status & (1 << 10)))
+      lastMatch = reported->match;
     if (!enabled || event.packet.idMessage == Ping || event.packet.idMessage == Pong ||
-        event.packet.idMessage==MainClaim || event.packet.idMessage==RulesStatus ||
-        (event.packet.idMessage >= Telemetry && event.packet.idMessage <= Firmware && event.packet.idMessage != KillCredit)) return;
-    if (event.packet.idMessage == KillCredit || event.packet.idMessage==FlashResult) {
+        event.packet.idMessage == MainClaim || event.packet.idMessage == RulesStatus ||
+        (event.packet.idMessage >= Telemetry && event.packet.idMessage <= Firmware &&
+         event.packet.idMessage != KillCredit))
+      return;
+    if (event.packet.idMessage == KillCredit || event.packet.idMessage == FlashResult ||
+        event.packet.idMessage == PairCommit) {
       for (int i = 0; i < eventCount; ++i) {
         const auto& previous = events[(eventHead + 20 - 1 - i) % 20];
-        if (previous.from == event.from && previous.id == event.packet.idMessage && previous.value == event.packet.value && previous.match == event.packet.session()) return;
+        if (previous.from == event.from && previous.id == event.packet.idMessage &&
+            previous.value == event.packet.value && previous.match == event.packet.session() &&
+            (event.packet.idMessage != PairCommit || previous.term == event.packet.term))
+          return;
       }
     }
-    events[eventHead] = {event.from, now, event.packet.value, event.packet.idMessage, event.packet.session()};
+    events[eventHead] = {
+        event.from,       now, event.packet.value, event.packet.idMessage, event.packet.session(),
+        event.packet.term};
     eventHead = (eventHead + 1) % 20;
     if (eventCount < 20) ++eventCount;
   }
   bool next(uint32_t now, Outgoing& outgoing) {
-    commands.cancelStale(role.id,role.generation);
-    if (!commands.next(now,outgoing)) return false;
+    commands.cancelStale(role.id, role.generation);
+    if (!commands.next(now, outgoing)) return false;
 
-    if (selfId!=role.id && isControl(outgoing.packet.idMessage)) {
-      outgoing.packet.value=(uint32_t(outgoing.to.bytes[5])<<28)|(uint32_t(outgoing.packet.idMessage)<<20)|outgoing.packet.value;
-      outgoing.packet.idMessage=ForwardControl; outgoing.to=gunMac(role.id);
+    if (selfId != role.id && isControl(outgoing.packet.idMessage)) {
+      outgoing.packet.value = (uint32_t(outgoing.to.bytes[5]) << 28) |
+                              (uint32_t(outgoing.packet.idMessage) << 20) | outgoing.packet.value;
+      outgoing.packet.idMessage = ForwardControl;
+      outgoing.to = gunMac(role.id);
     }
     return true;
   }
-  bool queueCommand(uint8_t player,Packet packet,uint32_t now) {
-    packet.term=role.generation;return commands.add(player,packet,now,role.id);
+  bool queueCommand(uint8_t player, Packet packet, uint32_t now) {
+    packet.term = role.generation;
+    return commands.add(player, packet, now, role.id);
   }
-  bool queueDevice(const Mac& device,Packet packet,uint32_t now) {
-    packet.term=role.generation;return commands.addDevice(device,packet,now,role.id);
+  bool queueDevice(const Mac& device, Packet packet, uint32_t now) {
+    packet.term = role.generation;
+    return commands.addDevice(device, packet, now, role.id);
   }
   void forwarded(const Received& event, uint32_t now) {
-    if (selfId!=role.id || !isGun(event.from) || event.packet.term!=role.generation || event.packet.reserved[0]!=kProtocolVersion || event.packet.idMessage!=ForwardControl) return;
-    const uint8_t target=event.packet.value>>28, id=(event.packet.value>>20)&255;
-    Packet packet(id,event.packet.value&0xfffff); packet.inSession(event.packet.session());
-    if (!isControl(id) || !fleet.canControl(gunMac(target),now,id==Game && packet.value==1)) return;
-    if (id==Game && packet.value==1 && !packet.session()) packet.inSession(matchForStart(now));
-    if (id!=Game && id!=BaseReturn && fleet.anyPlaying(now)) return;
-    queueCommand(target,packet,now);
+    if (selfId != role.id || !isGun(event.from) || event.packet.term != role.generation ||
+        event.packet.reserved[0] != kProtocolVersion || event.packet.idMessage != ForwardControl)
+      return;
+    const uint8_t target = event.packet.value >> 28, id = (event.packet.value >> 20) & 255;
+    Packet packet(id, event.packet.value & 0xfffff);
+    packet.inSession(event.packet.session());
+    if (!isControl(id) || !fleet.canControl(gunMac(target), now, id == Game && packet.value == 1) ||
+        (id == Game && packet.value == 1 && !readyToStart41(target, now)))
+      return;
+    if (id == Game && packet.value == 1 && !packet.session()) packet.inSession(matchForStart(now));
+    if (id != Game && id != BaseReturn && fleet.anyPlaying(now)) return;
+    queueCommand(target, packet, now);
   }
   uint16_t matchForStart(uint32_t now) {
-    if (selfId!=role.id) return 0;
+    if (selfId != role.id) return 0;
     const uint16_t running = fleet.runningMatch(now);
-    if (running) currentMatch = running;
+    if (running)
+      currentMatch = running;
     else if (!currentMatch || elapsed(now, lastStart, 10000)) {
       uint16_t next;
       bool used;
       do {
         next = uint16_t(os_random());
         used = !next || next == currentMatch;
-        for (const auto& device : fleet.devices) used = used || (device.seen && device.match == next);
+        for (const auto& device : fleet.devices)
+          used = used || (device.seen && device.match == next);
       } while (used);
       currentMatch = next;
     }
@@ -217,27 +623,310 @@ class Console {
     return currentMatch;
   }
   void serviceRelay(uint32_t now) {
-    if (relayToken && relayState>=1 && relayState<=3 && elapsed(now,relayAt,180000)) {
-      relayState=4; relayError="No verified firmware recovery; remaining devices were not updated";
+    if (relayToken && relayState >= 1 && relayState <= 3 && elapsed(now, relayAt, 180000)) {
+      relayState = 4;
+      relayError = "No verified firmware recovery; remaining devices were not updated";
     }
-    if (relayToken && relayState==3) {
-      const auto* device=fleet.find(relayDevice);
-      if (device && device->online(now) && device->firmware==400) relayState=5;
+    if (relayToken && relayState == 3) {
+      const auto* device = fleet.find(relayDevice);
+      if (device && device->online(now) && device->firmware >= 400) relayState = 5;
     }
   }
   void metrics(const Radio& radio, uint32_t gap) {
-    rx = radio.received; queued = radio.queued; delivered = radio.delivered;
-    sendErrors = radio.sendErrors; deliveryErrors = radio.deliveryErrors;
-    invalid = radio.malformed; overflow = radio.overflow; serviceGap = gap;
+    rx = radio.received;
+    queued = radio.queued;
+    delivered = radio.delivered;
+    sendErrors = radio.sendErrors;
+    deliveryErrors = radio.deliveryErrors;
+    invalid = radio.malformed;
+    overflow = radio.overflow;
+    serviceGap = gap;
   }
   ApiResult requestMatch(const char* action) { return matchAction(action); }
-  ApiResult requestPlayer(uint8_t player,const char* action) { return controlAction(String(player).c_str(),action); }
+  ApiResult requestPlayer(uint8_t player, const char* action) {
+    return controlAction(String(player).c_str(), action);
+  }
+
  private:
+  class HexMonitorPrint41 : public Print {
+   public:
+    explicit HexMonitorPrint41(Print& target) : output(target) {}
+    bool good = true;
+    size_t write(uint8_t byte) override { return write(&byte, 1); }
+    size_t write(const uint8_t* bytes, size_t size) override {
+      if (!good || (size && !bytes)) {
+        good = false;
+        return 0;
+      }
+      const char* digits = "0123456789abcdef";
+      char hex[64];
+      size_t done = 0;
+      while (done < size) {
+        const size_t count = min(size - done, size_t(32));
+        for (size_t i = 0; i < count; ++i) {
+          hex[i * 2] = digits[bytes[done + i] >> 4];
+          hex[i * 2 + 1] = digits[bytes[done + i] & 15];
+        }
+        if (output.write(reinterpret_cast<const uint8_t*>(hex), count * 2) != count * 2) {
+          good = false;
+          return done;
+        }
+        done += count;
+      }
+      return size;
+    }
+
+   private:
+    Print& output;
+  };
+  class CommandAckContent41 : public AsyncAbstractResponse {
+   public:
+    // LGA1 contains zero bytes. String-based HTTP responses truncate at NUL;
+    // this request-owned buffer is retained unchanged through the final TCP ACK.
+    CommandAckContent41() {
+      _contentType = kAckMime41;
+      _contentLength = 20;
+      _sendContentLength = true;
+      _chunked = false;
+    }
+    bool valid() const { return _contentType.length() == strlen(kAckMime41); }
+    void prepare(uint32_t request, const CommandResult41& result) {
+      _code = result.status;
+      encodeAck41(bytes, request, result.status, result.code, result.revision);
+      sealed = true;
+    }
+    bool _sourceValid() const override { return sealed; }
+    size_t _fillBuffer(uint8_t* output, size_t capacity) override {
+      if (!sealed || !output) return 0;
+      const size_t count = min(capacity, size_t(20 - cursor));
+      if (count) memcpy(output, bytes + cursor, count);
+      cursor += count;
+      return count;
+    }
+
+   private:
+    uint8_t bytes[20] = {};
+    size_t cursor = 0;
+    bool sealed = false;
+  };
+  class CommandResponse41 : public AsyncWebServerResponse {
+   public:
+    bool valid() const { return content.valid(); }
+    void complete(uint32_t request, const CommandResult41& result) {
+      if (ready) return;
+      content.prepare(request, result);
+      ready = true;
+      if (owner) _respond(owner);
+    }
+    bool _sourceValid() const override { return true; }
+    bool _started() const override { return started; }
+    bool _finished() const override { return started && content._finished(); }
+    bool _failed() const override { return started && content._failed(); }
+    void _respond(AsyncWebServerRequest* request) override {
+      owner = request;
+      if (ready && !started) {
+        started = true;
+        content._respond(request);
+      }
+    }
+    size_t _ack(AsyncWebServerRequest* request, size_t size, uint32_t at) override {
+      if (!started) {
+        _respond(request);
+        return 0;
+      }
+      return content._ack(request, size, at);
+    }
+
+   private:
+    CommandAckContent41 content;
+    AsyncWebServerRequest* owner = nullptr;
+    bool ready = false, started = false;
+  };
+  Radio* radioForCommands41 = nullptr;
+  CommandResponse41* commandResponse41 = nullptr;
+  AsyncWebServerRequest* commandOwner41 = nullptr;
+  uint8_t commandBytes41[kControlMaxBytes41] = {};
+  size_t commandSize41 = 0, commandUsed41 = 0;
+  uint32_t commandRequest41 = 0, commandStarted41 = 0, commandTerm41 = 0, commandCrc41 = 0,
+           commandDeadline41 = 6000;
+  uint8_t commandMain41 = 0, commandDestination41 = 0, commandRequester41 = 0;
+  bool commandIssued41 = false, commandBodyValid41 = false, commandDownstream41 = false,
+       commandForwarded41 = false, commandLocal41 = false, commandExecuting41 = false;
+  bool localCommandReady41 = false;
+  uint32_t localCommandRequest41 = 0;
+  CommandResult41 localCommandResult41{503, AckUnavailable41, 0};
+  CommandSender41 commandSender41;
+  CommandReceiver41 commandReceiver41;
+  CommandHistory41 commandHistory41;
+  bool commandPending41() const {
+    return commandOwner41 || commandResponse41 || commandForwarded41 || commandLocal41;
+  }
+  bool remoteSound41(const ControlView41& command) const {
+    return (command.operation == TestSound41 || command.operation == EditSoundMap41) &&
+           command.target != selfId;
+  }
+  void cancelCommand41() {
+    commandSender41.cancel();
+    commandReceiver41.cancel();
+    commandOwner41 = nullptr;
+    commandResponse41 = nullptr;
+    commandSize41 = commandUsed41 = 0;
+    commandRequest41 = commandCrc41 = 0;
+    commandIssued41 = commandBodyValid41 = commandDownstream41 = commandForwarded41 =
+        commandLocal41 = false;
+  }
+  CommandResult41 executeCommand41(uint8_t source, const uint8_t* bytes, size_t size,
+                                   uint32_t now) {
+    ControlView41 command;
+    if (source < 1 || source > 9 || !decodeControl41(bytes, size, command))
+      return {400, AckInvalid41, 0};
+    // Compare the validated payload's checksum. CRC(frame including its CRC)
+    // has a constant residue and cannot distinguish same-ID conflicting drafts.
+    const uint32_t crc = controlRead32(bytes + size - 4);
+    const auto* previous = commandHistory41.find(source, command.request, now);
+    if (previous) {
+      if (previous->crc != crc) return {409, AckConflict41, 0};
+      return {previous->status, AckCode41(previous->code), previous->revision};
+    }
+    if (remoteSound41(command)) return {409, AckUnavailable41, 0};
+    if (commandExecuting41) return {409, AckBusy41, 0};
+    // Persistence can yield to TCP callbacks. Keep admission closed while the
+    // handler borrows commandBytes41 so another body cannot overwrite its draft.
+    commandExecuting41 = true;
+    const CommandResult41 result =
+        commandHandler41 ? commandHandler41(command) : CommandResult41{503, AckUnavailable41, 0};
+    commandExecuting41 = false;
+    commandHistory41.remember(source, command.request, crc, result.status, result.code,
+                              result.revision, now);
+    return result;
+  }
+  void sendCommandResult41(const Mac& peer, uint32_t request, const CommandResult41& result,
+                           uint32_t generation) {
+    if (!request || !isGun(peer) || !radioForCommands41 || !radioForCommands41->ready) return;
+    Packet revision(kForwardRevision41, result.revision);
+    revision.term = request;
+    revision.inSession(0);
+    radioForCommands41->send(peer, revision);
+    Packet ack(kForwardAck41, request);
+    ack.term = generation;
+    ack.inSession(result.status | (uint16_t(result.code) << 9));
+    radioForCommands41->send(peer, ack);
+  }
+  void finishCommand41(const CommandResult41& result, uint32_t now) {
+    auto* response = commandResponse41;
+    const uint32_t request = commandRequest41, crc = commandCrc41, generation = commandTerm41;
+    const uint8_t requester = commandRequester41, main = commandMain41;
+    const bool forwarded = commandForwarded41, local = commandLocal41;
+    if (forwarded && request)
+      commandHistory41.remember(requester, request, crc, result.status, result.code,
+                                result.revision, now);
+    cancelCommand41();
+    if (local) {
+      localCommandResult41 = result;
+      localCommandRequest41 = request;
+      localCommandReady41 = true;
+    }
+    if (response)
+      response->complete(request, result);
+    else if (forwarded && role.id == main && role.generation == generation && selfId == main)
+      sendCommandResult41(gunMac(requester), request, result, generation);
+    if (result.status >= 400 && commandError41) commandError41(result.code);
+  }
+  bool commandAccess41(AsyncWebServerRequest* request) const {
+    if (!request || !request->client()) return false;
+    const IPAddress peer = request->client()->remoteIP();
+    if (arenaClient(peer[0], peer[1], peer[2], peer[3])) return true;
+    return WiFi.status() == WL_CONNECTED &&
+           (uint32_t(peer) & uint32_t(WiFi.subnetMask())) ==
+               (uint32_t(WiFi.localIP()) & uint32_t(WiFi.subnetMask()));
+  }
+  void commandBody41(AsyncWebServerRequest* request, const uint8_t* bytes, size_t size,
+                     size_t index, size_t total) {
+    if (!index) {
+      const uint32_t now = millis();
+      if (commandOwner41 && !commandResponse41 && !commandExecuting41 &&
+          elapsed(now, commandStarted41, 3000))
+        cancelCommand41();
+      if (commandPending41() || commandExecuting41 || !enabled || !commandAccess41(request) ||
+          cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning ||
+          pendingBlobRequest || total < 20 || total > sizeof(commandBytes41) ||
+          total != request->contentLength() || !request->hasHeader("X-LaserGame-Control") ||
+          request->getHeader("X-LaserGame-Control")->value() != "1" ||
+          !request->hasHeader("Content-Type") ||
+          request->getHeader("Content-Type")->value() != kControlMime41)
+        return;
+      commandOwner41 = request;
+      commandSize41 = total;
+      commandUsed41 = 0;
+      commandBodyValid41 = true;
+      commandStarted41 = now;
+      commandDeadline41 = 6000;
+      commandMain41 = role.id;
+      commandTerm41 = role.generation;
+      commandRequest41 = 0;
+      commandIssued41 = false;
+      request->onDisconnect([this, request]() {
+        if (commandOwner41 == request) cancelCommand41();
+      });
+    }
+    if (commandOwner41 != request || !commandBodyValid41) return;
+    if (!bytes || total != commandSize41 || index != commandUsed41 ||
+        size > commandSize41 - commandUsed41 || commandMain41 != role.id ||
+        commandTerm41 != role.generation) {
+      commandBodyValid41 = false;
+      return;
+    }
+    memcpy(commandBytes41 + index, bytes, size);
+    commandUsed41 += size;
+  }
+  void httpCommand41(AsyncWebServerRequest* request) {
+    if (!authorize(request)) {
+      if (commandOwner41 == request) cancelCommand41();
+      return;
+    }
+    if (!request->hasHeader("X-LaserGame-Control") ||
+        request->getHeader("X-LaserGame-Control")->value() != "1") {
+      request->send(403, "text/plain", "Missing control header");
+      if (commandOwner41 == request) cancelCommand41();
+      return;
+    }
+    ControlView41 command;
+    if (commandOwner41 != request) {
+      request->send(503, "text/plain", "Command slot unavailable");
+      return;
+    }
+    if (!commandBodyValid41 || commandUsed41 != commandSize41 ||
+        elapsed(millis(), commandStarted41, 3000) || commandMain41 != role.id ||
+        commandTerm41 != role.generation ||
+        !decodeControl41(commandBytes41, commandSize41, command)) {
+      cancelCommand41();
+      request->send(400, "text/plain", "Invalid or expired packed command");
+      return;
+    }
+    auto* response = new (std::nothrow) CommandResponse41();
+    if (!response || !response->valid()) {
+      delete response;
+      cancelCommand41();
+      request->send(503, "text/plain", "No command response memory");
+      return;
+    }
+    commandRequest41 = command.request;
+    commandCrc41 = controlRead32(commandBytes41 + commandSize41 - 4);
+    commandIssued41 = false;
+    commandResponse41 = response;
+    request->send(response);
+  }
   AsyncWebServer server{80};
-  DeferredApiResponse* pendingHttpWrite=nullptr;
+  bool routesRegistered = false;
+  DeferredApiResponse* pendingHttpWrite = nullptr;
   FormFields pendingHttpFields;
-  uint8_t pendingHttpRoute=0;
-  bool httpWriteRunning=false;
+  uint8_t pendingHttpRoute = 0;
+  bool httpWriteRunning = false;
+  AsyncWebServerRequest* pendingBlobRequest = nullptr;
+  uint8_t pendingBlobBytes[ImageCache::kMaxBinaryChunk] = {};
+  uint32_t pendingBlobOffset = 0;
+  size_t pendingBlobSize = 0, pendingBlobUsed = 0;
+  bool pendingBlobValid = false;
   Mac host;
   RadioEvent events[20];
   uint8_t eventHead = 0, eventCount = 0;
@@ -246,219 +935,881 @@ class Console {
   Mac updateDevice;
   uint32_t updateToken = 0, updateAt = 0;
   uint8_t updateStatus = 0;
+  bool updateShared = false;
   bool updateTransition() const {
-    return updateToken && (updateStatus == 0 || updateStatus == UpdateAccepted) && !elapsed(millis(), updateAt, 6000);
+    return updateToken && (updateStatus == 0 || updateStatus == UpdateAccepted) &&
+           !elapsed(millis(), updateAt, 6000);
   }
   bool authorize(AsyncWebServerRequest* request) {
     ++httpRequests;
     const IPAddress peer = request->client()->remoteIP();
     if (arenaClient(peer[0], peer[1], peer[2], peer[3])) return true;
-    if (WiFi.status()==WL_CONNECTED && (uint32_t(peer)&uint32_t(WiFi.subnetMask()))==
-        (uint32_t(WiFi.localIP())&uint32_t(WiFi.subnetMask()))) return true;
+    if (WiFi.status() == WL_CONNECTED &&
+        (uint32_t(peer) & uint32_t(WiFi.subnetMask())) ==
+            (uint32_t(WiFi.localIP()) & uint32_t(WiFi.subnetMask())))
+      return true;
     request->send(403, "text/plain", "Join the host gun Wi-Fi first");
     return false;
   }
   bool privateAuthorize(AsyncWebServerRequest* request) {
     if (!authorize(request)) return false;
-    if (request->authenticate("admin",LASERGAME_PASSWORD)) return true;
-    request->requestAuthentication(AsyncAuthType::AUTH_BASIC,"LaserGame"); return false;
-  }
-  static bool snapshotPage(const char* path,uint8_t& page) {
-    if (!strcmp(path,"/api/devices")) { page=0; return true; }
-    if (strlen(path)==14 && !strncmp(path,"/api/devices/",13) && path[13]>='1' && path[13]<='3') { page=path[13]-'0'; return true; }
+    if (request->authenticate("admin", LASERGAME_PASSWORD)) return true;
+    request->requestAuthentication(AsyncAuthType::AUTH_BASIC, "LaserGame");
     return false;
   }
-  void httpSnapshot(AsyncWebServerRequest* request,uint8_t page) {
+  static bool snapshotPage(const char* path, uint8_t& page) {
+    if (!strcmp(path, "/api/devices")) {
+      page = 0;
+      return true;
+    }
+    if (strlen(path) == 14 && !strncmp(path, "/api/devices/", 13) && path[13] >= '1' &&
+        path[13] <= '4') {
+      page = path[13] - '0';
+      return true;
+    }
+    return false;
+  }
+  class SnapshotCount : public Print {
+   public:
+    explicit SnapshotCount(size_t capacity) : limit(capacity) {}
+    size_t write(const uint8_t*, size_t length) override {
+      if (!good) return 0;
+      if (length > limit - count) {
+        good = false;
+        return 0;
+      }
+      count += length;
+      return length;
+    }
+    size_t write(uint8_t data) override { return write(&data, 1); }
+    using Print::write;
+    size_t size() const { return count; }
+    bool valid() const { return good; }
+
+   private:
+    const size_t limit;
+    size_t count = 0;
+    bool good = true;
+  };
+  void httpSnapshot(AsyncWebServerRequest* request, uint8_t page) {
     if (!authorize(request)) return;
-    const uint32_t capacity=snapshotCapacity(page);
-    if (ESP.getFreeHeap()<capacity+6000) {request->send(503,"text/plain","Host memory low");return;}
-    auto* response=request->beginResponseStream("application/json",capacity);writeSnapshot(*response,page);
-    response->addHeader("Cache-Control","no-store");response->addHeader("Connection","close");++httpReplies;request->send(response);
+    if (cache.busy()) {
+      request->send(503, "application/json",
+                    "{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
+                    "/api/relay for progress\"}}");
+      return;
+    }
+    if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf) {
+      request->send(503, "application/json",
+                    "{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
+                    "progress; use /api/relay for progress\"}}");
+      return;
+    }
+    SnapshotCount count(snapshotCapacity(page));
+    writeSnapshot(count, page);
+    const size_t capacity = count.size() + 64;
+    if (!count.valid()) {
+      request->send(503, "text/plain", "Snapshot too large");
+      return;
+    }
+    if (ESP.getFreeHeap() < capacity + 6000) {
+      request->send(503, "text/plain", "Host memory low");
+      return;
+    }
+    auto* response = new (std::nothrow) SnapshotResponse(capacity);
+    if (!response || !response->valid()) {
+      delete response;
+      request->send(503, "text/plain", "Host memory low");
+      return;
+    }
+    writeSnapshot(*response, page);
+    if (!response->complete()) {
+      delete response;
+      request->send(503, "text/plain", "Snapshot write failed");
+      return;
+    }
+    response->addHeader("Cache-Control", "no-store");
+    response->addHeader("Connection", "close");
+    ++httpReplies;
+    request->send(response);
   }
   uint32_t snapshotCapacity(uint8_t page) const {
-    uint32_t capacity = 1536 + (page?0:uint32_t(eventCount) * 128);
-    uint8_t index=0;
-    for (const auto& device : fleet.devices) if (device.seen && index++/8==page) capacity += 768;
+    uint32_t capacity = 3072 + (page ? 0 : uint32_t(eventCount) * 128);
+    uint8_t index = 0;
+    for (const auto& device : fleet.devices)
+      if (device.seen && index++ / 8 == page) capacity += 1152;
     return capacity;
   }
-  uint8_t pageCount() const { uint8_t count=0;for(const auto& d:fleet.devices)if(d.seen)++count;return max(uint8_t(1),uint8_t((count+7)/8)); }
+  uint8_t pageCount() const {
+    uint8_t count = 0;
+    for (const auto& d : fleet.devices)
+      if (d.seen) ++count;
+    return max(uint8_t(1), uint8_t((count + 7) / 8));
+  }
+  size_t monitorCapacity() const {
+    if (selfId < 1 || selfId > kPlayers || role.id < 1 || role.id > kPlayers || !role.generation ||
+        wifi_get_channel() < 1 || wifi_get_channel() > 13 || relayState > 5 ||
+        relayToken > 0xffffff || updateToken > 0xffffff)
+      return 0;
+    if (updateToken && !isGun(updateDevice) && !isTarget(updateDevice)) return 0;
+    uint8_t devices = 0, relayLength = 0, cacheLength = 0;
+    for (const auto& device : fleet.devices)
+      if (device.seen) {
+        if (!isGun(device.mac) && !isTarget(device.mac)) return 0;
+        ++devices;
+      }
+    if (!monitorErrorLength(relayError, relayLength) ||
+        !monitorErrorLength(cache.error, cacheLength))
+      return 0;
+    return monitorSize41(devices, eventCount, relayLength, cacheLength);
+  }
+  void httpMonitor(AsyncWebServerRequest* request) {
+    if (!authorize(request)) return;
+    if (cache.busy()) {
+      request->send(503, "application/json",
+                    "{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
+                    "/api/relay for progress\"}}");
+      return;
+    }
+    if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf) {
+      request->send(503, "application/json",
+                    "{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
+                    "progress; use /api/relay for progress\"}}");
+      return;
+    }
+    const size_t capacity = monitorCapacity();
+    if (!capacity) {
+      request->send(503, "text/plain", "Monitor state unavailable");
+      return;
+    }
+    if (ESP.getFreeHeap() < capacity + 6000) {
+      request->send(503, "text/plain", "Host memory low");
+      return;
+    }
+    auto* response = new (std::nothrow) SnapshotResponse(capacity, kMonitorMime);
+    if (!response || !response->valid()) {
+      delete response;
+      request->send(503, "text/plain", "Host memory low");
+      return;
+    }
+    if (!writeMonitor(*response) || !response->complete()) {
+      delete response;
+      request->send(503, "text/plain", "Monitor write failed");
+      return;
+    }
+    response->addHeader("Cache-Control", "no-store");
+    response->addHeader("Connection", "close");
+    ++httpReplies;
+    request->send(response);
+  }
+  bool writeMonitor(Print& output) const {
+    const size_t capacity = monitorCapacity();
+    if (!capacity) return false;
+    const uint32_t now = millis();
+    uint8_t devices = 0, relayLength = 0, cacheLength = 0;
+    for (const auto& device : fleet.devices)
+      if (device.seen) ++devices;
+    if (!monitorErrorLength(relayError, relayLength) ||
+        !monitorErrorLength(cache.error, cacheLength))
+      return false;
+    MonitorWriter41<Print> wire(output, capacity);
+    wire.raw(kMonitorMagic41, sizeof(kMonitorMagic41));
+    wire.u16(uint16_t(capacity));
+    wire.u8(devices);
+    wire.u8(eventCount);
+    wire.u8(selfId);
+    wire.u8(role.id);
+    wire.u8(wifi_get_channel());
+    wire.u8(kProtocolVersion);
+    wire.u16((mainReady ? MonitorMainReady : 0) |
+             (WiFi.status() == WL_CONNECTED ? MonitorHomeConnected : 0) |
+             (enabled ? MonitorHttpEnabled : 0) |
+             (WiFi.softAPDhcpServer().isRunning() ? MonitorDhcp : 0));
+    wire.u16(kFirmwareCode);
+    wire.u32(role.generation);
+    wire.u16(fleet.runningMatch(now) ? fleet.runningMatch(now) : lastMatch);
+    wire.u8(WiFi.softAPgetStationNum());
+    wire.u8(esp_now_get_self_role());
+    wire.u32(lastFlashResult());
+    wire.u32(now / 1000);
+    wire.u32(ESP.getFreeHeap());
+    wire.u32(rx);
+    wire.u32(queued);
+    wire.u32(delivered);
+    wire.u32(sendErrors);
+    wire.u32(deliveryErrors);
+    wire.u32(invalid);
+    wire.u32(overflow);
+    wire.u32(serviceGap);
+    wire.u32(fleet.dropped);
+    wire.u32(httpRequests);
+    wire.u32(httpReplies);
+    const IPAddress home = WiFi.localIP(), ap = WiFi.softAPIP();
+    for (uint8_t index = 0; index < 4; ++index) wire.u8(home[index]);
+    for (uint8_t index = 0; index < 4; ++index) wire.u8(ap[index]);
+    uint8_t mac[6];
+    WiFi.softAPmacAddress(mac);
+    wire.raw(mac, sizeof(mac));
+    wire.u8(relayState);
+    wire.u8(0);
+    wire.u32(relayToken);
+    wire.u32(relayTransferred);
+    wire.u32(relayBytes);
+    wire.u32(cache.received);
+    wire.u32(cache.expected);
+    wire.u8(uint8_t(cache.receiving) | (uint8_t(cache.initializing) << 1));
+    wire.u8(updateToken ? (isGun(updateDevice) ? 1 : 2) : 0);
+    wire.u8(updateToken ? updateDevice.bytes[5] : 0);
+    wire.u8(!updateToken                     ? 0
+            : updateStatus == UpdateAccepted ? 2
+            : updateStatus == UpdateBusy     ? 3
+            : updateStatus == UpdateDisabled ? 4
+            : elapsed(now, updateAt, 6000)   ? 5
+                                             : 1);
+    wire.u32(updateToken);
+    wire.u8(relayLength);
+    wire.u8(cacheLength);
+    wire.u16(kProfileBytes41);
+    const auto* self = fleet.find(host);
+    WiFi.macAddress(mac);
+    wire.raw(mac, sizeof(mac));
+    wire.u16(self ? self->clockEpoch : 0);
+    for (const auto& device : fleet.devices)
+      if (device.seen) {
+        const bool fresh = device.statusFresh(now),
+                   clock = device.hasClock && !elapsed(now, device.clockAt, 4000);
+        const bool rules = device.hasRules && device.rulesMatch == device.match &&
+                           !elapsed(now, device.rulesAt, 4000);
+        const uint16_t flags =
+            (device.online(now) ? MonitorOnline : 0) | (fresh ? MonitorStatusFresh : 0) |
+            (device.hasDiagnostics && !elapsed(now, device.diagnosticsAt, 4000)
+                 ? MonitorDiagnosticsFresh
+                 : 0) |
+            (device.hasResources && !elapsed(now, device.resourcesAt, 4000) ? MonitorResourcesFresh
+                                                                            : 0) |
+            (device.hasUptime && !elapsed(now, device.uptimeAt, 4000) ? MonitorUptimeFresh : 0) |
+            (device.scoreKnown() ? MonitorScoreKnown : 0) |
+            (device.scoreFresh(now) ? MonitorScoreFresh : 0) | (clock ? MonitorClockFresh : 0) |
+            (device.hasRules ? MonitorRulesKnown : 0) | (rules ? MonitorRulesFresh : 0) |
+            (device.readyForMain(role.id, role.generation, now) ? MonitorControlReady : 0) |
+            ((device.capabilities & 3) == 3 && !elapsed(now, device.capabilitiesAt, 4000)
+                 ? MonitorUpdateReady
+                 : 0) |
+            ((device.capabilities & 8) && !elapsed(now, device.capabilitiesAt, 4000)
+                 ? MonitorSharedReady
+                 : 0) |
+            (device.friendlyFire ? MonitorFriendlyFire : 0) |
+            (device.hasStatus ? MonitorStatusKnown : 0);
+        wire.u8(isGun(device.mac) ? 1 : 2);
+        wire.u8(device.mac.bytes[5]);
+        wire.u8(device.protocol);
+        wire.u8(0);
+        wire.u16(flags);
+        wire.u16(device.firmware);
+        wire.u16(device.match);
+        wire.u8(device.usedBaseReturns);
+        wire.u8(0);
+        wire.u32(uint32_t(now - device.lastSeen));
+        wire.u32(device.status);
+        wire.u32(device.uptime);
+        wire.u32(device.rx);
+        wire.u32(device.drops);
+        wire.u32(device.heap);
+        wire.u32(device.gap);
+        wire.u32(clock ? (device.remaining > uint32_t(now - device.clockAt)
+                              ? device.remaining - uint32_t(now - device.clockAt)
+                              : 0)
+                       : 0);
+        wire.i32(device.score);
+        wire.u16(device.kills);
+        wire.u16(device.deaths);
+        wire.u32(device.rules);
+        const bool actionFresh = device.hasAction && !elapsed(now, device.actionAt, 4000);
+        wire.u8(device.health);
+        wire.u8(device.capacity);
+        wire.u8(uint8_t(device.actionFlags &
+                        (ActionReloading41 | ActionTeamConfirmed41 | ActionHasSavedKit41)) |
+                (actionFresh ? ActionFresh41 : 0) | (device.hasAction ? ActionKnown41 : 0));
+        wire.u8(device.clockEpoch);
+        wire.u32(actionFresh && device.actionRemaining > uint32_t(now - device.actionAt)
+                     ? device.actionRemaining - uint32_t(now - device.actionAt)
+                     : 0);
+        wire.u32(device.namesRevision);
+        wire.u32(device.teamsRevision);
+        wire.u32(device.rulesRevision);
+      }
+    for (uint8_t index = 0; index < eventCount; ++index) {
+      const auto& event = events[(eventHead + 20 - 1 - index) % 20];
+      wire.raw(event.from.bytes, sizeof(event.from.bytes));
+      wire.u8(event.id);
+      wire.u16(event.match);
+      wire.u32(event.at);
+      wire.u32(event.value);
+      wire.u32(event.term);
+    }
+    wire.raw(reinterpret_cast<const uint8_t*>(relayError), relayLength);
+    wire.raw(reinterpret_cast<const uint8_t*>(cache.error), cacheLength);
+    uint8_t profile[kProfileBytes41];
+    arena.encode(profile);
+    wire.raw(profile, sizeof(profile));
+    return wire.complete();
+  }
   static ApiResult apiError(uint16_t status, const char* message) {
     return {status, String("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"") + message + "\"}}"};
   }
   static String macString(const Mac& mac) {
     char text[18];
-    snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x",
-             mac.bytes[0],mac.bytes[1],mac.bytes[2],mac.bytes[3],mac.bytes[4],mac.bytes[5]);
+    snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x", mac.bytes[0], mac.bytes[1],
+             mac.bytes[2], mac.bytes[3], mac.bytes[4], mac.bytes[5]);
     return String(text);
   }
-  void writeSnapshot(Print& json,uint8_t page=0) const {
+  String relaySnapshot() const {
+    const auto* device = fleet.find(relayDevice);
+    String result = "{\"binaryCache\":true,\"cache\":{\"receiving\":" +
+                    String(cache.receiving ? "true" : "false") +
+                    ",\"initializing\":" + String(cache.initializing ? "true" : "false") +
+                    ",\"total\":" + String(cache.expected) +
+                    ",\"received\":" + String(cache.received) + ",\"error\":\"" +
+                    String(cache.error) + "\"},\"mainPlayer\":" + String(role.id) +
+                    ",\"mainTerm\":" + String(role.generation) +
+                    ",\"lastFlashToken\":" + String(lastFlashResult()) +
+                    ",\"relay\":{\"token\":" + String(relayToken) +
+                    ",\"state\":" + String(relayState) + ",\"sent\":" + String(relayTransferred) +
+                    ",\"bytes\":" + String(relayBytes) + ",\"error\":\"" + String(relayError) +
+                    "\",\"failureCode\":" + String(relayFailureCode) + "},\"device\":";
+    if (!device) return result + "null}";
+    result += "{\"kind\":\"" + String(isGun(relayDevice) ? "gun" : "target") +
+              "\",\"id\":" + String(relayDevice.bytes[5]) +
+              ",\"online\":" + String(device->online(millis()) ? "true" : "false") +
+              ",\"firmwareCode\":" + String(device->firmware) + ",\"lastFlashToken\":" +
+              String(relayDevice == host ? lastFlashResult() : device->lastFlashToken) + "}}";
+    return result;
+  }
+  void writeSnapshot(Print& json, uint8_t page = 0) const {
     const uint32_t now = millis();
-    json.print("{\"apiVersion\":1,\"firmware\":\"4.0\",\"radioIdentity\":{\"transportRole\":"+String(esp_now_get_self_role())+",\"station\":\""+WiFi.macAddress()+"\",\"ap\":\""+WiFi.softAPmacAddress()+"\"},\"httpEnabled\":"+String(enabled?"true":"false")+",\"httpRequests\":"+String(httpRequests)+",\"httpReplies\":"+String(httpReplies)+",\"mainReady\":"+String(mainReady?"true":"false")+",\"lastFlashToken\":"+String(lastFlashResult())+",\"mainPlayer\":"+String(role.id)+",\"mainTerm\":"+String(role.generation)+",\"channel\":"+String(wifi_get_channel())+
-      ",\"home\":{\"connected\":"+(WiFi.status()==WL_CONNECTED?String("true"):String("false"))+",\"ip\":\""+WiFi.localIP().toString()+"\"},\"authMode\":\"wifi\",\"usbApiVersion\":1,\"ap\":{\"ip\":\"" + WiFi.softAPIP().toString() +
-      "\",\"dhcp\":" + (WiFi.softAPDhcpServer().isRunning()?"true":"false") + ",\"clients\":" + String(WiFi.softAPgetStationNum()) +
-      "},\"demo\":false,\"hostPlayer\":" + String(selfId) +
-      ",\"page\":"+String(page)+",\"pages\":"+String(pageCount())+",\"protocol\":5,\"relay\":{\"token\":"+String(relayToken)+",\"state\":"+String(relayState)+",\"sent\":"+String(relayTransferred)+",\"bytes\":"+String(relayBytes)+",\"error\":\""+relayError+"\"},\"cache\":{\"receiving\":"+(cache.receiving?String("true"):String("false"))+",\"initializing\":"+String(cache.initializing?"true":"false")+",\"error\":\""+cache.error+"\",\"received\":"+String(cache.received)+",\"total\":"+String(cache.expected)+"},\"match\":" + String(fleet.runningMatch(now) ? fleet.runningMatch(now) : lastMatch) +
-      ",\"uptime\":" + String(now / 1000) + ",\"heap\":" + String(ESP.getFreeHeap()) +
-      ",\"rx\":" + String(rx) + ",\"queued\":" + String(queued) + ",\"delivered\":" + String(delivered) +
-      ",\"sendErrors\":" + String(sendErrors) + ",\"deliveryErrors\":" + String(deliveryErrors) +
-      ",\"malformed\":" + String(invalid) + ",\"overflow\":" + String(overflow) +
-      ",\"serviceGap\":" + String(serviceGap) + ",\"registryDrops\":" + String(fleet.dropped) + ",\"devices\":[");
+    json.print(
+        "{\"apiVersion\":1,\"compactMonitor\":true,\"controlVersion\":1,\"firmware\":"
+        "\"" LASERGAME_FIRMWARE_VERSION "\",\"radioIdentity\":{\"transportRole\":" +
+        String(esp_now_get_self_role()) + ",\"station\":\"" + WiFi.macAddress() + "\",\"ap\":\"" +
+        WiFi.softAPmacAddress() + "\"},\"httpEnabled\":" + String(enabled ? "true" : "false") +
+        ",\"httpRequests\":" + String(httpRequests) + ",\"httpReplies\":" + String(httpReplies) +
+        ",\"mainReady\":" + String(mainReady ? "true" : "false") +
+        ",\"lastFlashToken\":" + String(lastFlashResult()) + ",\"mainPlayer\":" + String(role.id) +
+        ",\"mainTerm\":" + String(role.generation) + ",\"channel\":" + String(wifi_get_channel()) +
+        ",\"home\":{\"connected\":" +
+        (WiFi.status() == WL_CONNECTED ? String("true") : String("false")) + ",\"ip\":\"" +
+        WiFi.localIP().toString() +
+        "\"},\"authMode\":\"wifi\",\"usbApiVersion\":1,\"ap\":{\"ip\":\"" +
+        WiFi.softAPIP().toString() +
+        "\",\"dhcp\":" + (WiFi.softAPDhcpServer().isRunning() ? "true" : "false") +
+        ",\"clients\":" + String(WiFi.softAPgetStationNum()) + "},\"demo\":false,\"hostPlayer\":" +
+        String(selfId) + ",\"page\":" + String(page) + ",\"pages\":" + String(pageCount()) +
+        ",\"protocol\":5,\"relay\":{\"token\":" + String(relayToken) +
+        ",\"state\":" + String(relayState) + ",\"sent\":" + String(relayTransferred) +
+        ",\"bytes\":" + String(relayBytes) + ",\"error\":\"" + relayError +
+        "\"},\"cache\":{\"receiving\":" + (cache.receiving ? String("true") : String("false")) +
+        ",\"initializing\":" + String(cache.initializing ? "true" : "false") + ",\"error\":\"" +
+        cache.error + "\",\"received\":" + String(cache.received) +
+        ",\"total\":" + String(cache.expected) +
+        "},\"match\":" + String(fleet.runningMatch(now) ? fleet.runningMatch(now) : lastMatch) +
+        ",\"uptime\":" + String(now / 1000) + ",\"heap\":" + String(ESP.getFreeHeap()) +
+        ",\"rx\":" + String(rx) + ",\"queued\":" + String(queued) +
+        ",\"delivered\":" + String(delivered) + ",\"sendErrors\":" + String(sendErrors) +
+        ",\"deliveryErrors\":" + String(deliveryErrors) + ",\"malformed\":" + String(invalid) +
+        ",\"overflow\":" + String(overflow) + ",\"serviceGap\":" + String(serviceGap) +
+        ",\"registryDrops\":" + String(fleet.dropped) + ",\"devices\":[");
     bool first = true;
-    uint8_t deviceIndex=0;
+    uint8_t deviceIndex = 0;
     for (const auto& device : fleet.devices) {
       if (!device.seen) continue;
-      if (deviceIndex++/8!=page) continue;
+      if (deviceIndex++ / 8 != page) continue;
       if (!first) json.print(',');
       first = false;
       const bool gun = isGun(device.mac), fresh = device.statusFresh(now);
-      const bool diagnosticsFresh = device.hasDiagnostics && !elapsed(now, device.diagnosticsAt, 4000);
+      const bool diagnosticsFresh =
+          device.hasDiagnostics && !elapsed(now, device.diagnosticsAt, 4000);
       const bool resourcesFresh = device.hasResources && !elapsed(now, device.resourcesAt, 4000);
       const bool uptimeFresh = device.hasUptime && !elapsed(now, device.uptimeAt, 4000);
       const uint32_t value = device.status;
-      json.print("{\"mac\":\"" + macString(device.mac) + "\",\"kind\":\"" + (gun ? "gun" : "target") +
-        "\",\"id\":" + String(device.mac.bytes[5]) + ",\"online\":" + (device.online(now) ? "true" : "false") +
-        ",\"age\":" + String(uint32_t(now - device.lastSeen) / 1000) + ",\"hue\":" + String(uint8_t(value)) +
-        ",\"protocol\":" + String(device.protocol) + ",\"match\":" + String(device.match) +
-        ",\"statusFresh\":" + (fresh ? "true" : "false") +
-        ",\"updateReady\":" + (((device.capabilities & 3) == 3 && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
-        ",\"sharedUpdateReady\":" + (((device.capabilities & 8) && !elapsed(now, device.capabilitiesAt, 4000)) ? "true" : "false") +
-        ",\"controlReady\":"+String(device.readyForMain(role.id,role.generation,now)?"true":"false")+
-        ",\"firmwareCode\":"+String(device.firmware)+
-        ",\"uptime\":" + (uptimeFresh ? String(device.uptime) : "null") +
-        ",\"rx\":" + (diagnosticsFresh ? String(device.rx) : "null") +
-        ",\"drops\":" + (diagnosticsFresh ? String(device.drops) : "null") +
-        ",\"heap\":" + (resourcesFresh ? String(device.heap) : "null") +
-        ",\"gap\":" + (resourcesFresh ? String(device.gap) : "null"));
+      json.print(
+          "{\"mac\":\"" + macString(device.mac) + "\",\"kind\":\"" + (gun ? "gun" : "target") +
+          "\",\"id\":" + String(device.mac.bytes[5]) +
+          ",\"online\":" + (device.online(now) ? "true" : "false") + ",\"age\":" +
+          String(uint32_t(now - device.lastSeen) / 1000) + ",\"hue\":" + String(uint8_t(value)) +
+          ",\"protocol\":" + String(device.protocol) + ",\"match\":" + String(device.match) +
+          ",\"statusFresh\":" + (fresh ? "true" : "false") + ",\"updateReady\":" +
+          (((device.capabilities & 3) == 3 && !elapsed(now, device.capabilitiesAt, 4000))
+               ? "true"
+               : "false") +
+          ",\"sharedUpdateReady\":" +
+          (((device.capabilities & 8) && !elapsed(now, device.capabilitiesAt, 4000)) ? "true"
+                                                                                     : "false") +
+          ",\"controlReady\":" +
+          String(device.readyForMain(role.id, role.generation, now) ? "true" : "false") +
+          ",\"firmwareCode\":" + String(device.firmware) +
+          ",\"uptime\":" + (uptimeFresh ? String(device.uptime) : "null") +
+          ",\"rx\":" + (diagnosticsFresh ? String(device.rx) : "null") +
+          ",\"drops\":" + (diagnosticsFresh ? String(device.drops) : "null") +
+          ",\"heap\":" + (resourcesFresh ? String(device.heap) : "null") +
+          ",\"gap\":" + (resourcesFresh ? String(device.gap) : "null"));
       if (gun) {
-        json.print(",\"team\":"+String((value>>13)&7)+",\"remainingMs\":"+(device.hasClock && !elapsed(now,device.clockAt,4000)?String(device.remaining>uint32_t(now-device.clockAt)?device.remaining-uint32_t(now-device.clockAt):0):String("null")));
-        if (device.hasRules) json.print(",\"usedBaseReturns\":"+(device.rulesMatch==device.match && !elapsed(now,device.rulesAt,4000)?String(device.usedBaseReturns):String("null"))+",\"friendlyFire\":"+String(device.friendlyFire?"true":"false")+",\"rules\":{\"respawns\":"+String(device.rules&255)+",\"returns\":"+String((device.rules>>8)&255)+",\"respawn\":"+String((device.rules>>16)&255)+",\"minutes\":"+String(device.rules>>24)+"}");
-        json.print(",\"front\":" + String(fresh && (value & (1 << 8))) + ",\"back\":" + String(fresh && (value & (1 << 9))) +
-          ",\"playing\":" + String(fresh && (value & (1 << 10))) + ",\"alive\":" + String(fresh && (value & (1 << 11))) +
-          ",\"lights\":" + String(bool(value & (1 << 12))) + ",\"ammo\":" + (fresh ? String((value >> 16) & 255) : "null") +
-          ",\"respawns\":" + (fresh ? String(value >> 24) : "null") + ",\"score\":" + (device.scoreKnown() ? String(device.score) : "null") +
-          ",\"kills\":" + (device.scoreKnown() ? String(device.kills) : "null") +
-          ",\"deaths\":" + (device.scoreKnown() ? String(device.deaths) : "null") +
-          ",\"scoreFresh\":" + (device.scoreFresh(now) ? "true" : "false"));
+        const auto* team = arena.team((value >> 13) & 7);
+        const bool actionFresh = device.hasAction && !elapsed(now, device.actionAt, 4000);
+        json.print(",\"name\":\"");
+        json.print(arena.playerName(device.mac.bytes[5]));
+        json.print("\",\"teamName\":\"");
+        json.print(team->name);
+        char color[8];
+        snprintf(color, sizeof(color), "#%06lx", static_cast<unsigned long>(team->color()));
+        json.print("\",\"color\":\"");
+        json.print(color);
+        json.print("\",\"actionKnown\":");
+        json.print(device.hasAction ? "true" : "false");
+        json.print(",\"actionFresh\":");
+        json.print(actionFresh ? "true" : "false");
+        json.print(",\"teamConfirmed\":");
+        json.print(!device.hasAction                            ? "null"
+                   : device.actionFlags & ActionTeamConfirmed41 ? "true"
+                                                                : "false");
+        json.print(",\"hasSavedKit\":");
+        json.print(!device.hasAction                          ? "null"
+                   : device.actionFlags & ActionHasSavedKit41 ? "true"
+                                                              : "false");
+        json.print(",\"health\":");
+        json.print(actionFresh ? String(device.health) : String("null"));
+        json.print(",\"ammoMax\":");
+        json.print(actionFresh ? String(device.capacity) : String("null"));
+        json.print(",\"actionMs\":");
+        json.print(actionFresh
+                       ? String(device.actionRemaining > uint32_t(now - device.actionAt)
+                                    ? device.actionRemaining - uint32_t(now - device.actionAt)
+                                    : 0)
+                       : String("null"));
+        json.print(",\"reloading\":");
+        json.print(actionFresh && (device.actionFlags & ActionReloading41) ? "true" : "false");
+        json.print(",\"clockEpoch\":");
+        json.print(device.clockEpoch);
+        json.print(",\"setupRevs\":{\"names\":");
+        json.print(device.namesRevision);
+        json.print(",\"teams\":");
+        json.print(device.teamsRevision);
+        json.print(",\"rules\":");
+        json.print(device.rulesRevision);
+        json.print('}');
+        json.print(",\"team\":" + String((value >> 13) & 7) + ",\"remainingMs\":" +
+                   (device.hasClock && !elapsed(now, device.clockAt, 4000)
+                        ? String(device.remaining > uint32_t(now - device.clockAt)
+                                     ? device.remaining - uint32_t(now - device.clockAt)
+                                     : 0)
+                        : String("null")));
+        if (device.hasRules)
+          json.print(",\"usedBaseReturns\":" +
+                     (device.rulesMatch == device.match && !elapsed(now, device.rulesAt, 4000)
+                          ? String(device.usedBaseReturns)
+                          : String("null")) +
+                     ",\"friendlyFire\":" + String(device.friendlyFire ? "true" : "false") +
+                     ",\"rules\":{\"respawns\":" + String(device.rules & 255) +
+                     ",\"returns\":" + String((device.rules >> 8) & 255) +
+                     ",\"respawn\":" + String((device.rules >> 16) & 255) +
+                     ",\"minutes\":" + String(device.rules >> 24) + "}");
+        json.print(",\"front\":" + String(fresh && (value & (1 << 8))) +
+                   ",\"back\":" + String(fresh && (value & (1 << 9))) +
+                   ",\"playing\":" + String(fresh && (value & (1 << 10))) +
+                   ",\"alive\":" + String(fresh && (value & (1 << 11))) +
+                   ",\"lights\":" + String(bool(value & (1 << 12))) +
+                   ",\"ammo\":" + (fresh ? String((value >> 16) & 255) : "null") +
+                   ",\"respawns\":" + (fresh ? String(value >> 24) : "null") +
+                   ",\"score\":" + (device.scoreKnown() ? String(device.score) : "null") +
+                   ",\"kills\":" + (device.scoreKnown() ? String(device.kills) : "null") +
+                   ",\"deaths\":" + (device.scoreKnown() ? String(device.deaths) : "null") +
+                   ",\"scoreFresh\":" + (device.scoreFresh(now) ? "true" : "false"));
       } else {
-        json.print(",\"finalized\":"+String(value&(1<<11)?"true":"false"));
+        json.print(",\"finalized\":" + String(value & (1 << 11) ? "true" : "false"));
         json.print(",\"linked\":" + String(fresh && (value & (1 << 8))) + ",\"position\":\"" +
-          (value & (1 << 9) ? "Back" : "Front") + "\",\"paired\":" + String(bool(value & (1 << 10))) +
-          ",\"gun\":" + String((value >> 16) & 255));
+                   (value & (1 << 9) ? "Back" : "Front") + "\",\"paired\":" +
+                   String(bool(value & (1 << 10))) + ",\"gun\":" + String((value >> 16) & 255));
       }
       json.print('}');
     }
     json.print("],\"events\":[");
-    for (int i = 0; i < (page?0:eventCount); ++i) {
+    for (int i = 0; i < (page ? 0 : eventCount); ++i) {
       if (i) json.print(',');
       const auto& event = events[(eventHead + 20 - 1 - i) % 20];
       json.print("{\"at\":" + String(event.at) + ",\"from\":\"" + macString(event.from) +
-              "\",\"id\":" + String(event.id) + ",\"match\":" + String(event.match) + ",\"value\":" + String(event.value) + '}');
+                 "\",\"id\":" + String(event.id) + ",\"match\":" + String(event.match) +
+                 ",\"value\":" + String(event.value) + ",\"term\":" + String(event.term) + '}');
     }
-    json.print("],\"update\":");
+    json.print("],\"arena\":");
+    writeArena41(json);
+    json.print(",\"update\":");
     if (updateToken) {
       const String kind = isGun(updateDevice) ? "gun" : "target";
-      const char* state = updateStatus == UpdateAccepted ? "accepted" : updateStatus == UpdateBusy ? "busy" :
-                          updateStatus == UpdateDisabled ? "disabled" : elapsed(now, updateAt, 6000) ? "timeout" : "queued";
-      json.print("{\"token\":" + String(updateToken) + ",\"state\":\"" + state + "\",\"kind\":\"" + kind +
-                 "\",\"id\":" + String(updateDevice.bytes[5]) + ",\"ap\":\"lasergame-" + kind + "-" + String(updateDevice.bytes[5]) + "\"}");
-    } else json.print("null");
+      const char* state = updateStatus == UpdateAccepted   ? "accepted"
+                          : updateStatus == UpdateBusy     ? "busy"
+                          : updateStatus == UpdateDisabled ? "disabled"
+                          : elapsed(now, updateAt, 6000)   ? "timeout"
+                                                           : "queued";
+      json.print("{\"token\":" + String(updateToken) + ",\"state\":\"" + state + "\",\"kind\":\"" +
+                 kind + "\",\"id\":" + String(updateDevice.bytes[5]) + ",\"ap\":\"lasergame-" +
+                 kind + "-" + String(updateDevice.bytes[5]) + "\"}");
+    } else
+      json.print("null");
     json.print('}');
+  }
+  void writeArena41(Print& json) const {
+    json.print("{\"names\":[");
+    for (uint8_t i = 1; i <= 9; ++i) {
+      if (i > 1) json.print(',');
+      json.print('"');
+      json.print(arena.playerName(i));
+      json.print('"');
+    }
+    json.print("],\"teams\":[");
+    for (uint8_t i = 0; i < 8; ++i) {
+      if (i) json.print(',');
+      const auto* team = arena.team(i);
+      char color[8];
+      snprintf(color, sizeof(color), "#%06lx", static_cast<unsigned long>(team->color()));
+      json.print("{\"id\":");
+      json.print(i);
+      json.print(",\"name\":\"");
+      json.print(team->name);
+      json.print("\",\"color\":\"");
+      json.print(color);
+      json.print("\"}");
+    }
+    const auto& r = arena.rules();
+    json.print("],\"rules\":{\"respawnMs\":");
+    json.print(r.respawnMs);
+    json.print(",\"reloadMs\":");
+    json.print(r.reloadMs);
+    json.print(",\"fireIntervalMs\":");
+    json.print(r.fireIntervalMs);
+    json.print(",\"ammoMax\":");
+    json.print(r.ammoMax);
+    json.print(",\"healthMax\":");
+    json.print(r.healthMax);
+    json.print(",\"respawns\":");
+    json.print(r.respawns);
+    json.print(",\"returns\":");
+    json.print(r.returns);
+    json.print(",\"minutes\":");
+    json.print(r.minutes);
+    json.print(",\"lights\":");
+    json.print(r.lights() ? "true" : "false");
+    json.print(",\"friendlyFire\":");
+    json.print(r.friendlyFire() ? "true" : "false");
+    json.print(",\"hitFront\":");
+    json.print(r.hitFront);
+    json.print(",\"hitBack\":");
+    json.print(r.hitBack);
+    json.print(",\"killFront\":");
+    json.print(r.killFront);
+    json.print(",\"killBack\":");
+    json.print(r.killBack);
+    json.print("},\"revisions\":{\"names\":");
+    json.print(arena.namesRevision());
+    json.print(",\"teams\":");
+    json.print(arena.teamsRevision());
+    json.print(",\"rules\":");
+    json.print(arena.rulesRevision());
+    json.print("}}");
   }
   void httpControl(AsyncWebServerRequest* request, uint8_t route) {
     if (!authorize(request)) return;
-    if (!request->hasHeader("X-LaserGame-Control") || request->getHeader("X-LaserGame-Control")->value() != "1") {
-      request->send(403, "text/plain", "Missing control header"); return;
+    if (!request->hasHeader("X-LaserGame-Control") ||
+        request->getHeader("X-LaserGame-Control")->value() != "1") {
+      request->send(403, "text/plain", "Missing control header");
+      return;
     }
-    if (request->contentLength() > 256) { request->send(400, "text/plain", "Invalid request"); return; }
+    if (request->contentLength() > 256) {
+      request->send(400, "text/plain", "Invalid request");
+      return;
+    }
     const auto param = [request](const char* key) -> String {
       return request->hasParam(key, true) ? request->getParam(key, true)->value() : String();
     };
-    const String action = param("action"), player = param("player"), kind = param("kind"), id = param("id");
-    const ApiResult result = route == 0 ? controlAction(player.c_str(), action.c_str()) :
-      route == 1 ? matchAction(action.c_str()) : route == 2 ? maintenanceAction(kind.c_str(), id.c_str()) :
-        configAction(player.c_str(),param("rule").c_str(),param("value").c_str());
+    const String action = param("action"), player = param("player"), kind = param("kind"),
+                 id = param("id");
+    const ApiResult result =
+        route == 0   ? controlAction(player.c_str(), action.c_str())
+        : route == 1 ? matchAction(action.c_str())
+        : route == 2 ? maintenanceAction(kind.c_str(), id.c_str())
+                     : configAction(player.c_str(), param("rule").c_str(), param("value").c_str());
     request->send(result.status, "application/json", result.body);
   }
-  void httpImage(AsyncWebServerRequest* request,uint8_t route) {
+  void httpImage(AsyncWebServerRequest* request, uint8_t route) {
     if (!privateAuthorize(request)) return;
-    if (!request->hasHeader("X-LaserGame-Control") || request->getHeader("X-LaserGame-Control")->value()!="1" || request->contentLength()>256) {
-      request->send(400,"text/plain","Invalid image request"); return;
+    if (!request->hasHeader("X-LaserGame-Control") ||
+        request->getHeader("X-LaserGame-Control")->value() != "1" ||
+        request->contentLength() > 256) {
+      request->send(400, "text/plain", "Invalid image request");
+      return;
     }
     FormFields fields;
-    for (size_t i=0;i<request->params();++i) {
-      auto* p=request->getParam(i); if (!p->isPost() || p->isFile()) continue;
-      if (fields.count==3 || p->name().length()>11 || p->value().length()>192) { request->send(400,"text/plain","Invalid fields"); return; }
-      strcpy(fields.keys[fields.count],p->name().c_str()); strcpy(fields.values[fields.count++],p->value().c_str());
+    for (size_t i = 0; i < request->params(); ++i) {
+      auto* p = request->getParam(i);
+      if (!p->isPost() || p->isFile()) continue;
+      if (fields.count == 3 || p->name().length() > 11 || p->value().length() > 192) {
+        request->send(400, "text/plain", "Invalid fields");
+        return;
+      }
+      strcpy(fields.keys[fields.count], p->name().c_str());
+      strcpy(fields.values[fields.count++], p->value().c_str());
     }
-    if(pendingHttpWrite || httpWriteRunning){request->send(503,"text/plain","A flash write is pending");return;}
-    auto* response=new DeferredApiResponse();
-    pendingHttpFields=fields;pendingHttpRoute=route;pendingHttpWrite=response;
-    request->onDisconnect([this,response](){if(pendingHttpWrite==response)pendingHttpWrite=nullptr;});
+    if (pendingHttpWrite || httpWriteRunning || pendingBlobRequest) {
+      request->send(503, "text/plain", "A flash write is pending");
+      return;
+    }
+    auto* response = new DeferredApiResponse();
+    pendingHttpFields = fields;
+    pendingHttpRoute = route;
+    pendingHttpWrite = response;
+    request->onDisconnect([this, response]() {
+      if (pendingHttpWrite == response) pendingHttpWrite = nullptr;
+    });
     request->send(response);
   }
-  bool relayBusy() const { return relayToken && relayState!=4 && relayState!=5; }
-  ApiResult imageAction(const FormFields& fields) {
-    if (selfId!=role.id) return apiError(409,"Connect to the main gun for firmware dispatch");
-    const char* action=fields.get("action");
-    if(action && !strcmp(action,"abort")) {
-      if(relayBusy())return apiError(409,"Programming cannot be cancelled blindly");
-      cache.cancel();return {200,"{\"cancelled\":true}"};
+  bool blobHeaders(AsyncWebServerRequest* request, uint32_t& offset) const {
+    if (!request->contentLength() || request->contentLength() > sizeof(pendingBlobBytes) ||
+        request->contentType() != "application/octet-stream" ||
+        !request->hasHeader("X-LaserGame-Control") ||
+        request->getHeader("X-LaserGame-Control")->value() != "1" ||
+        !request->hasHeader("X-LaserGame-Offset"))
+      return false;
+    const String value = request->getHeader("X-LaserGame-Offset")->value();
+    offset = 0;
+    return value.length() <= 10 && (value == "0" || requestId(value.c_str(), offset));
+  }
+  void httpBlobBody(AsyncWebServerRequest* request, uint8_t* data, size_t length, size_t index,
+                    size_t total) {
+    if (!index && pendingBlobRequest != request) {
+      uint32_t offset = 0;
+      if (pendingBlobRequest || pendingHttpWrite || httpWriteRunning ||
+          !blobHeaders(request, offset) || !request->authenticate("admin", LASERGAME_PASSWORD) ||
+          total != request->contentLength())
+        return;
+      pendingBlobRequest = request;
+      pendingBlobOffset = offset;
+      pendingBlobSize = total;
+      pendingBlobUsed = 0;
+      pendingBlobValid = true;
+      request->onDisconnect([this, request]() {
+        if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
+      });
     }
-    if (fleet.anyPlaying(millis()) || relayBusy()) return apiError(409,"Stop games and finish the current update first");
-    const bool okay=action && !strcmp(action,"finish") ? cache.finish() : cache.start(fields.get("kind"),fields.get("size"),fields.get("md5"));
-    return okay?ApiResult{200,"{\"cached\":"+String(cache.initializing?"false":"true")+",\"initializing\":"+String(cache.initializing?"true":"false")+"}"}:apiError(409,cache.error);
+    if (pendingBlobRequest != request) return;
+    if (!pendingBlobValid || total != pendingBlobSize || index != pendingBlobUsed ||
+        length > pendingBlobSize - pendingBlobUsed || (!data && length)) {
+      pendingBlobValid = false;
+      return;
+    }
+    if (length) memcpy(pendingBlobBytes + pendingBlobUsed, data, length);
+    pendingBlobUsed += length;
+  }
+  void httpBlob(AsyncWebServerRequest* request) {
+    if (!privateAuthorize(request)) {
+      if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
+      return;
+    }
+    uint32_t offset = 0;
+    if (!blobHeaders(request, offset) ||
+        (pendingBlobRequest == request &&
+         (!pendingBlobValid || pendingBlobUsed != pendingBlobSize ||
+          offset != pendingBlobOffset))) {
+      if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
+      request->send(400, "text/plain", "Invalid binary image chunk");
+      return;
+    }
+    if (pendingBlobRequest != request || pendingHttpWrite || httpWriteRunning) {
+      request->send(503, "text/plain", "A binary cache write is pending");
+      return;
+    }
+    auto* response = new DeferredApiResponse();
+    pendingHttpRoute = 3;
+    pendingHttpWrite = response;
+    request->onDisconnect([this, request, response]() {
+      if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
+      if (pendingHttpWrite == response) pendingHttpWrite = nullptr;
+    });
+    request->send(response);
+  }
+  ApiResult blobAction() {
+    if (selfId != role.id || fleet.anyPlaying(millis()) || relayBusy())
+      return apiError(409, "Image upload is unavailable");
+    if (!cache.chunkBytes(pendingBlobOffset, pendingBlobBytes, pendingBlobSize))
+      return apiError(409, cache.error);
+    return {200, "{\"received\":" + String(cache.received) + "}"};
+  }
+  bool relayBusy() const { return relayToken && relayState != 4 && relayState != 5; }
+  bool arpMaintenanceAddresses(const Mac& client, uint32_t& occupied) const {
+    if (!client.valid()) return false;
+    bool known = false;
+    for (size_t index = 0; index < ARP_TABLE_SIZE; ++index) {
+      ip4_addr_t* address = nullptr;
+      struct netif* interface = nullptr;
+      struct eth_addr* hardware = nullptr;
+      if (!etharp_get_entry(index, &address, &interface, &hardware) || !address || !interface ||
+          !hardware || netif_ip4_addr(interface)->addr != uint32_t(WiFi.softAPIP()) ||
+          memcmp(hardware->addr, client.bytes, 6))
+        continue;
+      const IPAddress ip(address->addr);
+      if (ip[0] != 192 || ip[1] != 168 || ip[2] != 4 || ip[3] < 2 || ip[3] == 255) continue;
+      known = true;
+      if (ip[3] >= 20 && ip[3] <= 51) occupied |= uint32_t(1) << (ip[3] - 20);
+    }
+    return known;
+  }
+  uint8_t availableMaintenanceAddress(uint8_t slot, bool main, const Mac& candidate = Mac()) const {
+    if (slot >= Fleet::kCapacity) return 0;
+    if (main) return maintenanceAddress(slot, true);
+    uint32_t occupied = 0;
+    const uint8_t relayAddress = uint8_t(relayToken), updateAddress = uint8_t(updateToken);
+    const bool knownRelay = relayToken && !relaySelf && relayAddress >= 20 && relayAddress <= 51;
+    const bool knownUpdate = updateShared && updateToken && updateStatus <= UpdateAccepted &&
+                             updateAddress >= 20 && updateAddress <= 51;
+    const auto* receiver = fleet.find(relayDevice);
+    if (knownRelay && relayState == 4 && (!receiver || !receiver->online(millis())))
+      occupied |= uint32_t(1) << (relayAddress - 20);
+    const auto* maintenanceDevice = fleet.find(updateDevice);
+    if (knownUpdate &&
+        (!maintenanceDevice || !maintenanceDevice->online(millis()) || updateTransition()))
+      occupied |= uint32_t(1) << (updateAddress - 20);
+    // SDK IPs are network-order words; IPAddress indexes their raw octets.
+    // Static clients may have IP=0 because only DHCP populates this SDK field.
+    // Valid AP ARP entries or a bound job supply known assignments. ARP entry
+    // ages are not exposed; this checks cached observations, not DHCP leases.
+    const uint8_t expected = wifi_softap_get_station_num();
+    auto* station = wifi_softap_get_station_info();
+    uint8_t count = 0;
+    bool verified = expected <= 4, alreadyAssociated = false;
+    while (station && count < 4) {
+      ++count;
+      const Mac client(station->bssid);
+      if (candidate.valid() && client == candidate) alreadyAssociated = true;
+      const IPAddress ip(station->ip.addr);
+      if (station->ip.addr) {
+        if (ip[0] == 192 && ip[1] == 168 && ip[2] == 4 && ip[3] >= 20 && ip[3] <= 51)
+          occupied |= uint32_t(1) << (ip[3] - 20);
+      } else {
+        bool known = arpMaintenanceAddresses(client, occupied);
+        if (knownRelay && client == relayDevice) {
+          occupied |= uint32_t(1) << (relayAddress - 20);
+          known = true;
+        }
+        if (knownUpdate && client == updateDevice) {
+          occupied |= uint32_t(1) << (updateAddress - 20);
+          known = true;
+        }
+        if (!known) verified = false;
+      }
+      station = STAILQ_NEXT(station, next);
+    }
+    if (station || count != expected || expected != wifi_softap_get_station_num()) verified = false;
+    // An existing receiver needs no additional AP slot; a new one does.
+    if (expected >= 4 && !alreadyAssociated) verified = false;
+    wifi_softap_free_station_info();
+    return verified ? maintenanceAddress(slot, false, occupied) : 0;
+  }
+  ApiResult imageAction(const FormFields& fields) {
+    if (commandPending41() || commandExecuting41)
+      return apiError(409, "Finish the pending game command first");
+    if (selfId != role.id) return apiError(409, "Connect to the main gun for firmware dispatch");
+    const char* action = fields.get("action");
+    if (action && !strcmp(action, "abort")) {
+      if (relayBusy()) return apiError(409, "Programming cannot be cancelled blindly");
+      cache.cancel();
+      return {200, "{\"cancelled\":true}"};
+    }
+    if (fleet.anyPlaying(millis()) || relayBusy())
+      return apiError(409, "Stop games and finish the current update first");
+    const bool okay = action && !strcmp(action, "finish")
+                          ? cache.finish()
+                          : cache.start(fields.get("kind"), fields.get("size"), fields.get("md5"));
+    return okay ? ApiResult{200, "{\"cached\":" + String(cache.initializing ? "false" : "true") +
+                                     ",\"initializing\":" +
+                                     String(cache.initializing ? "true" : "false") + "}"}
+                : apiError(409, cache.error);
   }
   ApiResult chunkAction(const FormFields& fields) {
-    if (selfId!=role.id || fleet.anyPlaying(millis()) || relayBusy()) return apiError(409,"Image upload is unavailable");
-    if (!cache.chunk(fields.get("offset"),fields.get("data"))) return apiError(409,cache.error);
-    return {200,"{\"received\":"+String(cache.received)+"}"};
+    if (commandPending41() || commandExecuting41)
+      return apiError(409, "Finish the pending game command first");
+    if (selfId != role.id || fleet.anyPlaying(millis()) || relayBusy())
+      return apiError(409, "Image upload is unavailable");
+    if (!cache.chunk(fields.get("offset"), fields.get("data"))) return apiError(409, cache.error);
+    return {200, "{\"received\":" + String(cache.received) + "}"};
   }
-  ApiResult dispatchAction(const char* kind,const char* idText,bool recovery=false) {
-    if (selfId!=role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy()) return apiError(409,"Firmware dispatch is unavailable");
-    uint8_t id; ImageMeta image;
-    if (!ImageCache::kindValid(kind) || !parseDeviceId(idText,id) || (!strcmp(kind,"gun") && id>kPlayers) || !cache.metadata(kind,image)) return apiError(400,"No verified role image or invalid identity");
-    Mac target=gunMac(id); if (!strcmp(kind,"target")) target.bytes[4]=0x50;
-    const auto* device=fleet.find(target);
-    if(recovery && (!isGun(target)||target==host))return apiError(400,"Recovery is only for a known other gun station ID");
-    if(!recovery && (!device || !device->online(millis()) || device->protocol!=kProtocolVersion || !(device->capabilities&8))) return apiError(409,"Install relay firmware on this device by USB first");
-    if(!recovery && !device->readyForMain(role.id,role.generation,millis()))return apiError(409,"Waiting for the device to synchronize Main");
+  ApiResult dispatchAction(const char* kind, const char* idText, bool recovery = false) {
+    if (commandPending41() || commandExecuting41)
+      return apiError(409, "Finish the pending game command first");
+    if (storageGuard().failed)
+      return apiError(503, "Identity/storage verification failed; inspect before updating");
+    if (selfId != role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy())
+      return apiError(409, "Firmware dispatch is unavailable");
+    uint8_t id;
+    ImageMeta image;
+    if (!ImageCache::kindValid(kind) || !parseDeviceId(idText, id) ||
+        (!strcmp(kind, "gun") && id > kPlayers) || !cache.metadata(kind, image))
+      return apiError(400, "No verified role image or invalid identity");
+    Mac target = gunMac(id);
+    if (!strcmp(kind, "target")) target.bytes[4] = 0x50;
+    const auto* device = fleet.find(target);
+    if (recovery && (!isGun(target) || target == host))
+      return apiError(400, "Recovery is only for a known other gun station ID");
+    if (!recovery && (!device || !device->online(millis()) ||
+                      device->protocol != kProtocolVersion || !(device->capabilities & 8)))
+      return apiError(409, "Install relay firmware on this device by USB first");
+    if (!recovery && !device->readyForMain(role.id, role.generation, millis()))
+      return apiError(409, "Waiting for the device to synchronize Main");
     // Explicit authenticated bootstrap only: old AP+STA COMBO guns report
     // from their AP MAC, so they cannot enter the station-identity registry.
     // No firmware is served until the selected ID pulls its bound job token.
-    const uint8_t address=recovery?51:maintenanceAddress(uint8_t(device-fleet.devices),target==host);
+    const uint8_t address = availableMaintenanceAddress(
+        recovery ? 31 : uint8_t(device - fleet.devices), target == host, target);
+    if (!address)
+      return apiError(409,
+                      "No verified free maintenance address; disconnect stale AP clients first");
     uint32_t token;
-    do {token=(os_random()&0xffff00)|address;}while((device&&token==device->lastFlashToken) || (target==host&&token==lastFlashResult()));
-    const uint32_t record[3]={token,role.generation,id|(uint32_t(!strcmp(kind,"target"))<<8)};
-    File journal=LittleFS.open("/lg-job.bin","w");
-    if (!journal || journal.write(reinterpret_cast<const uint8_t*>(record),sizeof(record))!=sizeof(record)) return apiError(503,"Cannot journal update job");
+    do {
+      token = (os_random() & 0xffff00) | address;
+    } while ((device && token == device->lastFlashToken) ||
+             (target == host && token == lastFlashResult()));
+    const uint32_t record[3] = {token, role.generation,
+                                id | (uint32_t(!strcmp(kind, "target")) << 8)};
+    File journal = LittleFS.open("/lg-job.bin", "w");
+    if (!journal ||
+        journal.write(reinterpret_cast<const uint8_t*>(record), sizeof(record)) != sizeof(record))
+      return apiError(503, "Cannot journal update job");
     journal.close();
-    if (!queueDevice(target,Packet(RelayUpdate,token),millis())) return apiError(409,"Command pending");
-    relayDevice=target; relayToken=token; relayAt=millis(); relayState=1; relayError=""; relaySelf=target==host;
-    relayTransferred=0;relayBytes=image.bytes;
-    return {202,"{\"token\":"+String(token)+",\"kind\":\""+kind+"\",\"id\":"+String(id)+"}"};
+    if (!queueDevice(target, Packet(RelayUpdate, token), millis()))
+      return apiError(409, "Command pending");
+    relayDevice = target;
+    relayToken = token;
+    relayAt = millis();
+    relayState = 1;
+    relayError = "";
+    relaySelf = target == host;
+    relayTransferred = 0;
+    relayBytes = image.bytes;
+    relayFailureCode = 0;
+    return {202, "{\"token\":" + String(token) + ",\"kind\":\"" + kind + "\",\"id\":" + String(id) +
+                     "}"};
   }
-  ApiResult configAction(const char* playerText,const char* rule,const char* valueText) {
-    uint8_t player; uint32_t value=0;
-    if (!parsePlayer(playerText,player) || !rule || !valueText || (strcmp(valueText,"0") && !requestId(valueText,value))) return apiError(400,"Invalid configuration");
-    if (fleet.anyPlaying(millis()) || cache.busy() || relayBusy()) return apiError(409,"Configuration changes are lobby-only");
-    uint8_t message=0;
-    if (!strcmp(rule,"respawns")) message=Respawns;
-    else if (!strcmp(rule,"returns")) message=Deaths;
-    else if (!strcmp(rule,"respawn")) message=RespawnTime;
-    else if (!strcmp(rule,"minutes")) message=Duration;
-    else if (!strcmp(rule,"team")) message=TeamConfig;
-    Packet packet(message,value); packet.term=role.generation;
-    if (!message || !validControl(gunMac(role.id),gunMac(role.id),packet) || !fleet.canControl(gunMac(player),millis(),false)) return apiError(400,"Invalid rule or gun unavailable");
-    if (!queueCommand(player,packet,millis())) return apiError(409,"Command pending");
-    return {202,"{\"queued\":true}"};
+  ApiResult configAction(const char*, const char*, const char*) {
+    return apiError(409,
+                    "Use firmware 4.1 packed settings; legacy per-gun rules would diverge from the "
+                    "arena profile");
   }
   ApiResult maintenanceAction(const char* kindText, const char* idText) {
-    if(selfId!=role.id || cache.busy() || relayBusy()) return apiError(409,"Use the current Main and finish other updates first");
+    if (commandPending41() || commandExecuting41)
+      return apiError(409, "Finish the pending game command first");
+    if (selfId != role.id || cache.busy() || relayBusy())
+      return apiError(409, "Use the current Main and finish other updates first");
     if (!kindText || !idText) return apiError(400, "Invalid device");
     uint8_t id;
     const String kind = kindText;
-    if (!parseDeviceId(idText, id) ||
-        (kind != "gun" && kind != "target") || (kind == "gun" && id > kPlayers)) {
+    if (!parseDeviceId(idText, id) || (kind != "gun" && kind != "target") ||
+        (kind == "gun" && id > kPlayers)) {
       return apiError(400, "Invalid device");
     }
     Mac mac = gunMac(id);
@@ -468,23 +1819,36 @@ class Console {
       return apiError(409, "Device offline or outdated");
     }
     if ((device->capabilities & 3) != 3 || elapsed(millis(), device->capabilitiesAt, 4000)) {
-      return apiError(409, "Remote update unavailable: install current firmware and configure its OTA password first");
+      return apiError(409,
+                      "Remote update unavailable: install current firmware and configure its OTA "
+                      "password first");
     }
     if (fleet.anyPlaying(millis())) return apiError(409, "Stop the match before updating");
     if (updateToken && !updateStatus && !elapsed(millis(), updateAt, 6000)) {
       return apiError(409, "Update request pending");
     }
     const bool shared = device->capabilities & 4;
-    const uint8_t address = maintenanceAddress(uint8_t(device - fleet.devices), mac == host);
-    const uint32_t token = shared ? ((os_random() & 0xffff00) | address) : ((os_random() & 0xffffff) | 1);
+    const uint8_t address =
+        shared ? availableMaintenanceAddress(uint8_t(device - fleet.devices), mac == host, mac) : 1;
+    if (!address)
+      return apiError(409,
+                      "No verified free maintenance address; disconnect stale AP clients first");
+    const uint32_t token =
+        shared ? ((os_random() & 0xffff00) | address) : ((os_random() & 0xffffff) | 1);
     if (!queueDevice(mac, Packet(EnterMaintenance, token), millis())) {
       return apiError(409, "Command pending");
     }
-    updateDevice = mac; updateToken = token; updateAt = millis(); updateStatus = 0;
-    return {202, "{\"token\":" + String(token) + ",\"kind\":\"" + kind +
-      "\",\"id\":" + String(id) + ",\"shared\":" + (shared ? "true" : "false") +
-      ",\"ip\":\"192.168.4." + String(shared ? address : 1) + "\",\"ap\":\"" +
-      (shared ? "LaserGame-" + String(selfId) : "lasergame-" + kind + "-" + String(id)) + "\"}"};
+    updateDevice = mac;
+    updateToken = token;
+    updateAt = millis();
+    updateStatus = 0;
+    updateShared = shared;
+    return {202,
+            "{\"token\":" + String(token) + ",\"kind\":\"" + kind + "\",\"id\":" + String(id) +
+                ",\"shared\":" + (shared ? "true" : "false") + ",\"ip\":\"192.168.4." +
+                String(shared ? address : 1) + "\",\"ap\":\"" +
+                (shared ? "LaserGame-" + String(selfId) : "lasergame-" + kind + "-" + String(id)) +
+                "\"}"};
   }
   ApiResult controlAction(const char* playerText, const char* actionText) {
     if (!playerText || !actionText) return apiError(400, "Invalid request");
@@ -492,43 +1856,61 @@ class Console {
     if (!parsePlayer(playerText, player)) return apiError(400, "Invalid player");
     const String action = actionText;
     const bool start = action == "start";
-    uint8_t previousReturns=0;
-    if (start && (updateTransition() || relayBusy() || cache.busy())) return apiError(409, "Firmware update in progress");
-    if (start && networkBusy) return apiError(409,"Channel discovery in progress");
+    uint8_t previousReturns = 0;
+    if (start && (updateTransition() || relayBusy() || cache.busy()))
+      return apiError(409, "Firmware update in progress");
+    if (start && (networkBusy || !mainReady)) return apiError(409, "Channel discovery in progress");
     Packet packet;
-    if (start) packet = Packet(Game, 1).inSession(matchForStart(millis()));
+    if (start)
+      packet = Packet(Game, 1).inSession(matchForStart(millis()));
     else if (action == "stop") {
       const auto* device = fleet.find(gunMac(player));
       packet = Packet(Game, 2).inSession(device ? device->match : 0);
-    } else if (action == "lights-on") packet = Packet(LightsRule, 1);
-    else if (action == "lights-off") packet = Packet(LightsRule, 0);
-    else if(action=="base-return") {
-      const auto* device=fleet.find(gunMac(player));
-      if(!device || !device->hasRules || device->rulesMatch!=device->match || elapsed(millis(),device->rulesAt,4000) || !baseReturnAllowed(bool(device->status&(1<<10)),bool(device->status&(1<<11)),
-          (device->status&0x300)==0x300,device->hasClock && !elapsed(millis(),device->clockAt,4000),device->status>>24,
-          device->usedBaseReturns,(device->rules>>8)&255)) return apiError(409,"No base return available; finish clock/link recovery first");
-      previousReturns=device->usedBaseReturns;packet=Packet(BaseReturn,uint32_t(previousReturns)+1).inSession(device->match);
-    }
-    else return apiError(400, "Unknown action");
-    if (action.startsWith("lights-") && fleet.anyPlaying(millis())) return apiError(409,"Light-rule changes are lobby-only");
-    if (!fleet.canControl(gunMac(player), millis(), start)) return apiError(409, "Gun not ready");
+    } else if (action == "lights-on")
+      packet = Packet(LightsRule, 1);
+    else if (action == "lights-off")
+      packet = Packet(LightsRule, 0);
+    else if (action == "base-return") {
+      const auto* device = fleet.find(gunMac(player));
+      if (!device || !device->hasRules || device->rulesMatch != device->match ||
+          elapsed(millis(), device->rulesAt, 4000) ||
+          !baseReturnAllowed(bool(device->status & (1 << 10)), bool(device->status & (1 << 11)),
+                             (device->status & 0x300) == 0x300,
+                             device->hasClock && !elapsed(millis(), device->clockAt, 4000),
+                             device->status >> 24, device->usedBaseReturns,
+                             (device->rules >> 8) & 255))
+        return apiError(409, "No base return available; finish clock/link recovery first");
+      previousReturns = device->usedBaseReturns;
+      packet = Packet(BaseReturn, uint32_t(previousReturns) + 1).inSession(device->match);
+    } else
+      return apiError(400, "Unknown action");
+    if (action.startsWith("lights-") && fleet.anyPlaying(millis()))
+      return apiError(409, "Light-rule changes are lobby-only");
+    if (!fleet.canControl(gunMac(player), millis(), start) ||
+        (start && !readyToStart41(player, millis())))
+      return apiError(409, "Gun/kit/settings not ready for 4.1");
     if (!queueCommand(player, packet, millis())) return apiError(409, "Command pending");
-    return {202, "{\"queued\":true,\"player\":" + String(player) +
-      ",\"action\":\"" + action + "\",\"match\":" + String(packet.session()) +
-      (action=="base-return"?",\"previousReturns\":"+String(previousReturns):String())+"}"};
+    return {202, "{\"queued\":true,\"player\":" + String(player) + ",\"action\":\"" + action +
+                     "\",\"match\":" + String(packet.session()) +
+                     (action == "base-return" ? ",\"previousReturns\":" + String(previousReturns)
+                                              : String()) +
+                     "}"};
   }
   ApiResult matchAction(const char* actionText) {
     if (!actionText) return apiError(400, "Invalid request");
     const String action = actionText;
     const bool start = action == "start";
-    if (start && (updateTransition() || relayBusy() || cache.busy())) return apiError(409, "Firmware update in progress");
-    if (start && networkBusy) return apiError(409,"Channel discovery in progress");
+    if (start && (updateTransition() || relayBusy() || cache.busy()))
+      return apiError(409, "Firmware update in progress");
+    if (start && (networkBusy || !mainReady)) return apiError(409, "Channel discovery in progress");
     if (!start && action != "stop") return apiError(400, "Unknown action");
     if (start && fleet.runningMatch(millis())) return apiError(409, "Stop the current match first");
     uint8_t selected[kPlayers], count = 0;
     for (uint8_t player = 1; player <= kPlayers; ++player) {
       const auto* device = fleet.find(gunMac(player));
-      if (!device || !fleet.canControl(gunMac(player), millis(), start) || (!start && !(device->status & (1 << 10)))) continue;
+      if (!device || !fleet.canControl(gunMac(player), millis(), start) ||
+          (start && !readyToStart41(player, millis())) || (!start && !(device->status & (1 << 10))))
+        continue;
       if (commands.items[player - 1].remaining) return apiError(409, "Command pending");
       selected[count++] = player;
     }
@@ -539,14 +1921,15 @@ class Console {
     for (uint8_t i = 0; i < count; ++i) {
       const uint8_t player = selected[i];
       const auto* device = fleet.find(gunMac(player));
-      queueCommand(player, Packet(Game, start ? 1 : 2).inSession(start ? session : device->match), millis());
+      queueCommand(player, Packet(Game, start ? 1 : 2).inSession(start ? session : device->match),
+                   millis());
       if (i) ids += ',';
       ids += String(player);
     }
     ids += ']';
     if (!start) currentMatch = 0;
-    return {202, "{\"queued\":true,\"action\":\"" + action +
-                  "\",\"match\":" + String(session) + ",\"players\":" + ids + "}"};
+    return {202, "{\"queued\":true,\"action\":\"" + action + "\",\"match\":" + String(session) +
+                     ",\"players\":" + ids + "}"};
   }
 };
-} // namespace lasergame
+}  // namespace lasergame

@@ -1,9 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer as httpServer} from 'node:http';
 import {createPreviewServer,waitForUsbMain} from '../scripts/preview.mjs';
 import {validateHost} from '../scripts/real-source.mjs';
 import {createDemoSource} from '../web/demo.mjs';
+const createServer=handler=>httpServer((request,response)=>{if(request.url==='/api/monitor'){response.writeHead(404);response.end('Not found');return;}return handler(request,response);});
 async function listen(t,s){await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>s.close(r)));return 'http://127.0.0.1:'+s.address().port;}
 const post=(url,data,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1',...headers},body:JSON.stringify(data)});
 test('USB waits for discovery on the same handle and promotes exactly once',async t=>{

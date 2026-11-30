@@ -6,8 +6,10 @@ import {validateHost,requestHost,validateSnapshot,ConnectionError} from './real-
 import {listUsbPorts,UsbSource} from './usb-source.mjs';
 import {OtaUploads} from './ota-source.mjs';
 import {FleetUpdater} from './fleet-updater.mjs';
+import {UsbRecords} from './usb-records.mjs';
 import {discoverGuns} from './discover.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
+import {CONTROL_MIME,decodeCommand} from '../web/control-wire.mjs';
 export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=15000,wait=pause,now=()=>performance.now()}={}) {
   let data=initial;
   const deadline=now()+timeoutMs;
@@ -29,39 +31,67 @@ export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=1500
   }
   check();return data;
 }
-export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options)}={}) {
+export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts})}={}) {
   let real=null;
   let updateSource=null;
-  const updater=makeUpdater({request:async(config,path,options={})=>{
+  const updater=makeUpdater({binary:()=>updateSource?.transport==='wifi',request:async(config,path,options={})=>{
     if(!updateSource||real!==updateSource)throw new ConnectionError('SOURCE_CHANGED','The update source changed; remaining devices were not updated');
     return updateSource.usb?updateSource.usb.request(path,options):requestHost({...updateSource,password:config.password??updateSource.password},path,options);
   }});
   let connectionGeneration=0;
-  let pollCache=null,pollInFlight=null,pollGeneration=0;
-  const clearPoll=()=>{pollCache=null;pollInFlight=null;pollGeneration++;};
+  let pollCache=null,pollFailure=null,pollInFlight=null,pollGeneration=0;
+  const clearPoll=()=>{pollCache=null;pollFailure=null;pollGeneration++;};
   const disconnect=()=>{real?.usb?.close();real=null;connectionGeneration++;clearPoll();};
   const monitorPause=()=>{
     if(!updater.active())return null;
+    if(updater.starting)return new ConnectionError('UPDATE_PREPARING','Checking firmware eligibility; monitoring resumes after the update');
     const job=updater.status(),device=job.devices?.[job.index];
     if(job.state==='caching')return new ConnectionError('CACHE_RECEIVING','Main is receiving firmware images; monitoring resumes after the cache is verified');
-    if(device?.kind==='gun'&&device.id===job.hostPlayer&&['uploading','restarting'].includes(device.state))return new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring will resume after its verified reboot');
+    if(job.state==='preparing')return new ConnectionError('UPDATE_PREPARING','Preparing firmware dispatch; monitoring resumes after the update');
+    if(device?.kind==='gun'&&device.id===job.hostPlayer&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring will resume after its verified reboot');
+    if(device&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('RECEIVER_UPDATING','Main is streaming receiver firmware; monitoring resumes after the receiver is verified');
     return null;
   };
-  const readPoll=()=>{
-    const source=real,epoch=connectionGeneration;
-    if(source.usb?.closed){clearPoll();throw new ConnectionError('USB_DISCONNECTED','USB connection closed; reconnect the gun');}
-    if(pollCache?.source===source&&pollCache.epoch===epoch&&performance.now()<pollCache.until)return Promise.resolve(pollCache.result);
-    if(pollInFlight?.source===source&&pollInFlight.epoch===epoch)return pollInFlight.promise;
-    const job={source,epoch,revision:pollGeneration,promise:null};
-    job.promise=(source.usb?source.usb.request('/api/devices'):requestHost(source,'/api/devices')).then(result=>{
-      if(real!==source||connectionGeneration!==epoch)throw new ConnectionError('SOURCE_CHANGED','Connection changed while reading reports');
-      if(source.usb?.closed)throw new ConnectionError('USB_DISCONNECTED','USB connection closed; reconnect the gun');
-      if(job.revision===pollGeneration&&!monitorPause())pollCache={source,epoch,result,until:performance.now()+250};
-      return result;
-    }).finally(()=>{if(pollInFlight===job)pollInFlight=null;});
-    pollInFlight=job;return job.promise;
+  const cachedPoll=()=>{
+    const elapsed=Math.max(0,now()-pollCache.at)/1000;
+    const data=JSON.parse(pollCache.result.text);
+    data.devices=data.devices.map(d=>{
+      if(!Number.isFinite(d.age)||d.age<0)return d;
+      const age=Math.round((d.age+elapsed)*1000)/1000;
+      return {...d,age,...(age>=4?{online:false,statusFresh:false,scoreFresh:false}:{})};
+    });
+    return {...pollCache.result,text:JSON.stringify(data)};
   };
-  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript']};
+  const readPoll=async()=>{
+    const source=real,epoch=connectionGeneration;
+    for(;;){
+      if(real!==source||connectionGeneration!==epoch)throw new ConnectionError('SOURCE_CHANGED','Connection changed while reading reports');
+      if(source.usb?.closed){clearPoll();throw new ConnectionError('USB_DISCONNECTED','USB connection closed; reconnect the gun');}
+      if(pollCache?.source===source&&pollCache.epoch===epoch&&now()<pollCache.until)return cachedPoll();
+      if(pollFailure?.source===source&&pollFailure.epoch===epoch&&now()<pollFailure.until)throw pollFailure.error;
+      if(pollInFlight?.source===source&&pollInFlight.epoch===epoch){
+        if(pollInFlight.revision===pollGeneration)return pollInFlight.promise;
+        // Invalidating a read does not release its ESP response buffer. Drain
+        // the old body before starting a fresh post-control snapshot.
+        await pollInFlight.promise.catch(()=>{});continue;
+      }
+      const job={source,epoch,revision:pollGeneration,promise:null};
+      job.promise=(source.usb?source.usb.request('/api/devices'):requestHost(source,'/api/devices')).then(result=>{
+        if(real!==source||connectionGeneration!==epoch)throw new ConnectionError('SOURCE_CHANGED','Connection changed while reading reports');
+        if(source.usb?.closed)throw new ConnectionError('USB_DISCONNECTED','USB connection closed; reconnect the gun');
+        source.controlVersion=JSON.parse(result.text).controlVersion===1?1:0;
+        const paused=monitorPause();
+        if(job.revision!==pollGeneration&&!paused)throw new ConnectionError('SOURCE_CHANGED','Game state changed while reading reports; wait for a fresh snapshot');
+        if(job.revision===pollGeneration&&!paused){const at=now();pollCache={source,epoch,result,at,until:at+750};}
+        return result;
+      }).catch(error=>{
+        if(real===source&&connectionGeneration===epoch&&job.revision===pollGeneration&&!monitorPause())pollFailure={source,epoch,error,until:now()+750};
+        throw error;
+      }).finally(()=>{if(pollInFlight===job)pollInFlight=null;});
+      pollInFlight=job;return job.promise;
+    }
+  };
+  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript'],'/control-wire.mjs':['control-wire.mjs','text/javascript'],'/arena.mjs':['arena.mjs','text/javascript']};
   const server=createServer(async(request,response)=>{
     response.setHeader('Cache-Control','no-store');
     const path=new URL(request.url,'http://localhost').pathname;
@@ -70,7 +100,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(request.method==='GET'&&assets[path]){const [name,type]=assets[path];reply(200,readFileSync(new URL('../web/'+name,import.meta.url)),type);return;}
     if(path==='/api/source'&&request.method==='GET'){const player=real?.player??hostPlayer;reply(200,JSON.stringify({preview:true,connected:!!real&&!real.usb?.closed,transport:real?.transport??null,origin:real?.origin??null,port:real?.usb?.port??null,hostPlayer:player,ssid:'LaserGame-'+player}),'application/json');return;}
     if(path==='/api/ports'&&request.method==='GET'){
-      try{reply(200,JSON.stringify({ports:await listPorts()}),'application/json');}catch(error){failure(503,error);}return;
+      try{reply(200,JSON.stringify({ports:await usbRecords.ports()}),'application/json');}catch(error){failure(503,error);}return;
     }
     if(path==='/api/discover'&&request.method==='GET') {
       try{reply(200,JSON.stringify({guns:await discoverGuns()}),'application/json');}catch(error){failure(503,new ConnectionError('DISCOVERY_FAILED','LAN discovery failed; use the main gun private address'));}return;
@@ -78,8 +108,27 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(path==='/api/ota/status'&&request.method==='GET'){reply(200,JSON.stringify(updater.status()),'application/json');return;}
     const modifying=request.method==='POST';
     if(modifying&&request.headers['x-lasergame-control']!=='1'){reply(403,'Missing control header');return;}
+    if(path==='/api/command'&&modifying){
+      try{
+        if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to a gun first');
+        if(updater.active())throw new ConnectionError('UPDATE_IN_PROGRESS','Finish firmware updates before sending controls');
+        if(real.controlVersion!==1)throw new ConnectionError('UPGRADE_REQUIRED','Install firmware 4.1 for packed game controls');
+        if((request.headers['content-type']??'').split(';')[0].trim().toLowerCase()!==CONTROL_MIME)throw new ConnectionError('INVALID_REQUEST','Packed control content type required');
+        const chunks=[];let length=0;for await(const chunk of request){length+=chunk.length;if(length>148){reply(413,'Control frame too large');return;}chunks.push(chunk);}
+        const bytes=Buffer.concat(chunks,length);try{decodeCommand(bytes);}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
+        const source=real,epoch=connectionGeneration;clearPoll();
+        const result=source.usb?await source.usb.request(path,{method:'POST',body:bytes}):await requestHost(source,path,{method:'POST',body:bytes});
+        if(real!==source||connectionGeneration!==epoch)throw new ConnectionError('SOURCE_CHANGED','Source changed while sending the command; it was not repeated');
+        clearPoll();reply(result.status,result.text,'application/json');
+      }catch(error){failure(['INVALID_REQUEST','UPGRADE_REQUIRED'].includes(error.code)?400:502,error);}
+      return;
+    }
     let body='';
     if(modifying){for await(const chunk of request){body+=chunk;if(body.length>(path==='/api/ota/fleet'?2048:512)){reply(413,'Request too large');return;}}}
+    if(path==='/api/usb/record'&&modifying){
+      try{reply(200,JSON.stringify(await usbRecords.record(JSON.parse(body))),'application/json');}
+      catch(error){failure(['USB_PORT_MISSING','USB_CHANGED'].includes(error.code)?409:400,error);}return;
+    }
     if(path==='/api/ota/fleet'&&modifying){try{if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to the main gun first');if(!updater.active()){updateSource=real;clearPoll();}reply(202,JSON.stringify(await updater.start(JSON.parse(body))),'application/json');}catch(error){failure(502,error);}return;}
     if(modifying&&updater.active()){failure(409,new ConnectionError('UPDATE_IN_PROGRESS','Finish the firmware update before changing connections or sending controls'));return;}
     if(path==='/api/connect'&&modifying){
@@ -106,6 +155,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
           if(claimed.status!==202)throw new ConnectionError('MAIN_CLAIM_FAILED','USB monitoring could not select this gun as main.');
         }
         candidate.player=discovered.hostPlayer??hostPlayer;
+        candidate.controlVersion=discovered.controlVersion===1?1:0;
         if(epoch!==connectionGeneration)throw new ConnectionError('CONNECTION_CANCELLED','Connection replaced or cancelled.');
         real=candidate;reply(200,JSON.stringify({connected:true,transport,origin:real.origin??null,port:real.usb?.port??null}),'application/json');
       }catch(error){candidate?.usb?.close();failure(502,error);}

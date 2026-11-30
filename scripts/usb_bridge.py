@@ -25,13 +25,13 @@ def frame(request):
     request_id = request.get("id")
     password = request.get("password", "")
     method, path, body = request.get("method"), request.get("path"), request.get("body", "")
-    allowed = (method == "GET" and path in ("/api/devices", "/api/devices/1", "/api/devices/2", "/api/devices/3") and not body) or (
-        method == "POST" and path in ("/api/control", "/api/match", "/api/maintenance",
+    allowed = (method == "GET" and path in ("/api/monitor", "/api/devices", "/api/devices/1", "/api/devices/2", "/api/devices/3", "/api/devices/4", "/api/relay") and not body) or (
+        method == "POST" and path in ("/api/command", "/api/control", "/api/match", "/api/maintenance",
                                       "/api/session", "/api/config", "/api/image", "/api/chunk", "/api/dispatch"))
     if (type(request_id) is not int or not 0 < request_id <= 0xffffffff or not allowed
             or not isinstance(password, str) or not 1 <= len(password.encode()) <= 63
             or "\x00" in password or not isinstance(body, str) or len(body) > 256
-            or (request.get("connect") and (method != "GET" or path != "/api/devices"))
+            or (request.get("connect") and (method != "GET" or path not in ("/api/devices", "/api/monitor")))
             or any(ord(c) <= 32 or ord(c) >= 127 for c in body)):
         raise BridgeError("INVALID_REQUEST", "Invalid USB API request")
     return f"LG1 request {request_id} {password.encode().hex()} {method} {path} {body or '-'}\n".encode()
@@ -58,7 +58,7 @@ class Bridge:
         deadline = time.monotonic() + timeout
         retry_at = time.monotonic() + 0.5
         retry_discovery = (request.get("connect") is True and request.get("method") == "GET"
-                           and request.get("path") == "/api/devices")
+                           and request.get("path") in ("/api/devices", "/api/monitor"))
         response_prefix = f"LG1 response {request['id']} ".encode()
         response_started = False
         while time.monotonic() < deadline:

@@ -17,6 +17,11 @@ export function apiFetch(path,options={}){
     const timer=setTimeout(()=>{pending.delete(id);options.signal?.removeEventListener('abort',abort);reject(new Error('Android connection timed out'));},75000);
     pending.set(id,{resolve,reject,timer,signal:options.signal,abort});
     options.signal?.addEventListener('abort',abort,{once:true});
-    try{globalThis.LaserGameNative.request(id,path,options.method??'GET',String(options.body??''));}catch(error){abort();reject(error);}
+    try{
+      if(options.body instanceof Uint8Array){
+        if(typeof globalThis.LaserGameNative.requestBinary!=='function')throw new Error('Install the 4.1 APK to use game controls');
+        globalThis.LaserGameNative.requestBinary(id,path,options.method??'POST',btoa(String.fromCharCode(...options.body)));
+      }else globalThis.LaserGameNative.request(id,path,options.method??'GET',String(options.body??''));
+    }catch(error){abort();reject(error);}
   });
 }

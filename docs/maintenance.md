@@ -12,43 +12,67 @@ Idle devices discover the channel. Active games do not scan/retune to chase
 a changed home channel. Home loss leaves gameplay intact.
 A home subnet overlapping 192.168.4.0/24 is rejected to avoid ambiguous routing.
 
-## First USB install
+## Initial USB install on assembled equipment
 
-Stop games; connect one board's NodeMCU **data USB**, not just its charger.
-Close USB debug and serial monitors before flashing.
+Stop games; connect exactly one board's NodeMCU **data USB**, not just its
+charger. Close USB debug and serial monitors. Keep power stable; avoid shooting
+or changing settings while equipment is being flashed.
 
 ```sh
 uv sync --locked
 make test
 uv run pio run
 uv run pio device list
-uv run python ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT flash_id
-```
-
-For a verified 4 MB board, save a private recovery copy:
-```sh
-mkdir -p backups
-uv run python ~/.platformio/packages/tool-esptoolpy/esptool.py --port YOUR_PORT \
-  --baud 115200 read_flash 0x0 0x400000 backups/BOARD-before.bin
-```
-
-Then upload **one matching normal role**:
-```sh
-uv run pio run -e gun -t upload --upload-port YOUR_PORT
+uv run python scripts/flash_checked.py --port YOUR_PORT --role gun
 # Target instead:
-uv run pio run -e plastron -t upload --upload-port YOUR_PORT
+uv run python scripts/flash_checked.py --port YOUR_PORT --role target
 ```
+
+Build/test once after source changes, not for every board. Both front and back
+use the target image. This works with Main off and needs no Wi-Fi connection.
+Guns and targets have separate ID spaces; target siblings need not be consecutive.
+
+The uploader uses one serial handle throughout:
+
+1. Enter the bootloader; verify the role, stored ID/sibling and real 4-MB flash.
+2. Save the full 4-KB configuration sector at 0x3fb000 to an ignored,
+   factory-MAC/timestamp-named `.build/usb-…-before.bin` checkpoint.
+3. Upload the normal image at 460800 baud and verify its hash.
+4. Return to 115200 baud and compare the full configuration sector **before**
+   starting the application.
+5. Reset once, then passively observe startup on the same handle. Require exit
+   code 0 and `stage: complete`; startup logs are saved beside the checkpoint.
+
+Do not run a separate post-flash `read_flash`, reopen a serial monitor, or
+reset the application as a check. EEPROM saving erases a sector before rewriting
+it; an external reset can interrupt that window. `--before no_reset` does not
+prevent every serial-open pin change. These checkpoints are configuration
+backups, not full firmware backups; keep them private and do not commit binaries.
+
+On any identity/record/hash/boot error, stop and inspect the reported stage.
+Do not retry a write blindly, assign guessed IDs or run an initializer. Recover
+only with a validated checkpoint for the same physical factory MAC, keeping
+verification in the bootloader until the configuration is sound. Unplug only
+after completion; keep the device on its battery if it must remain online.
+
+Journal-enabled firmware also retains board-bound A/B configuration records.
+Do not repair only the EEPROM mirror: the newer journal can restore its previous
+contents on boot. Recovery must inspect those records as well; never blindly
+erase their sectors or the preserved legacy sector at 0x3f9000.
 
 Never upload gun_init/plastron_init to configured equipment. Normal migration
 preserves self/sibling/kit MACs, rules, score schema and sound tracks.
 It initializes pairing transition records once, using the gun's unused
 secondary-MAC storage at 18..23 and target bytes 32..55. Retain the backup;
 subsequent record corruption is an error, not permission to reinitialize.
-Firmware 4.0 / radio v5 must be installed on all participants before playing;
-v4 equipment cannot participate in a v5 round. Existing 3.x equipment needs
+Firmware 4.1 / radio v5 must be installed on Main, the gun and both targets
+before starting a new game. Old IR is rejected; existing 3.x equipment needs
 this one USB migration. The old ArduinoOTA tools remain available for recovery
 on their original maintenance networks; the new relay does not pretend old
 firmware understands receiver pull.
+A first gun migration ends an incompatible legacy round; ordinary updates of
+current firmware do not erase its running-round flag. A truly blank/replacement
+board requires separate, explicitly authorized identity provisioning.
 
 ## Subsequent fleet updates
 
@@ -57,21 +81,39 @@ firmware understands receiver pull.
 3. Stop games. Open Device debug → Wi-Fi updates; select devices and confirm power.
 4. The laptop sends each role image once to Main's flash cache.
 5. Each receiver joins Main's AP, pulls its authenticated job image into OTA
-   staging, verifies its digest and reboots. Main goes last.
+   staging, verifies its digest and reboots. Main goes last after bootstrap.
 6. Fresh firmware/job reports confirm success. A failure stops remaining jobs;
    click the failed row for details. Do not retry an ambiguous upload blindly.
 
 No buttons, exposed GPIO or per-target laptop Wi-Fi switching are needed.
+For a 4.0 Main, update Main alone to 4.1 first, reconnect, then run the receiver
+batch. Its old recovery verifier expects code 400, so do not dispatch 401 images
+through it before that bootstrap. Future batches keep Main last.
 The phone app handles games; builds/image uploads run on the laptop.
+During a Wi-Fi transfer, the receiver's blue connection LED blinks. Main shows
+`Receive`, `Send T<ID>` or `Reboot T<ID>` with progress on its LCD. USB bootloader
+uploads show progress on the laptop, not through application-controlled LEDs.
 Keep batteries charged and USB recovery available. Never remove power during
 flash programming. ESP8266 OTA is staging plus bootloader copy, not A/B rollback.
 
 Flash layout: application/staging below 0x200000; cache 0x200000..0x3f8000;
-EEPROM remains 0x3fb000; SDK/RF sectors above. Cache mounts without autoformat.
+EEPROM mirror remains 0x3fb000; SDK/RF sectors above. Configuration banks A/B
+use 0x3f8000 and 0x3fa000; cache ends exclusively before A. Cache mounts without autoformat.
 The legacy 0x3f9000 sector is preserved, not included in the cache.
 Only verified completely erased storage may be initialized. Unknown non-empty
 storage is rejected. Images are limited to 900,000 bytes per role, with cache
 and SDK staging checks. Job phase boundaries are journaled, not byte ticks.
+
+Configuration commits validate factory binding, immutable identity, generation
+and CRCs, write/verify the inactive bank with a final commit marker, then replace
+the mirror. The active copy is never erased. Boot restores an interrupted mirror
+before reading identity. Guns store 768 bytes; targets remain 256, and old
+256-byte gun records migrate without moving legacy audio/identity/score bytes.
+Unknown non-empty banks are not formatted. If the very first ownership write
+is interrupted, the original mirror remains intact but writes are blocked until
+inspection. A valid owned bank permits recovery of an interrupted inactive bank.
+This protects configuration, not firmware rollback. Host fault-injection tests
+do not substitute for power/RF acceptance on the actual equipment.
 
 ## Diagnostics
 

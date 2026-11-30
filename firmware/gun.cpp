@@ -14,8 +14,6 @@ bool checkButtonPress(int);
 bool checkButtonPressed(int);
 void perdreUneVie(uint8_t,uint8_t,bool);
 void mourir(uint8_t,uint8_t,bool,uint8_t);
-void menuAdmin();
 void menuCode();
 void chooseCheats();
-void doom();
 #include "../gun/gun.ino"

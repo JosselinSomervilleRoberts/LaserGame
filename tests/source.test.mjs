@@ -1,10 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer as httpServer} from 'node:http';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {requestHost,validateSnapshot,snapshotPages,mergeSnapshotPage} from '../scripts/real-source.mjs';
+import {UsbSource} from '../scripts/usb-source.mjs';
+const createServer=handler=>httpServer((request,response)=>{if(request.url==='/api/monitor'){response.writeHead(404);response.end('Not found');return;}return handler(request,response);});
 const device=(kind,id)=>({kind,id,mac:'32:32:32:32:'+(kind==='gun'?'32':'50')+':'+id.toString(16).padStart(2,'0')});
 const page=(index,devices,pages=2)=>({demo:false,protocol:5,hostPlayer:5,mainPlayer:5,mainTerm:11,page:index,pages,devices});
 async function source(t,reply){const server=createServer((request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify(reply(request.url)));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));return {origin:'http://127.0.0.1:'+server.address().port};}
@@ -18,7 +20,7 @@ test('wrong/repeated pages and changed Main fail closed',()=>{
 });
 test('malformed identities and page sizes are rejected',()=>{
   for(const d of [device('gun',10),device('target',255),{...device('gun',5),mac:'32:32:32:32:50:05'},device('other',1),{...device('gun',5),id:5.5}])assert.throws(()=>validateSnapshot(200,JSON.stringify(page(0,[d]))));
-  for(const bad of [{...page(0,[]),pages:5},{...page(0,[]),page:1},{...page(0,[]),mainTerm:0}])assert.throws(()=>snapshotPages(bad));
+  for(const bad of [{...page(0,[]),pages:6},{...page(0,[]),page:1},{...page(0,[]),mainTerm:0}])assert.throws(()=>snapshotPages(bad));
   assert.throws(()=>mergeSnapshotPage(page(0,[]),page(1,Array.from({length:9},(_,i)=>device('target',i+1))),1),{code:'RESPONSE_TOO_LARGE'});
 });
 test('a valid identity cannot mask an oversized combined snapshot',async t=>{
@@ -29,4 +31,18 @@ test('a valid identity cannot mask an oversized combined snapshot',async t=>{
 test('dashboard launcher has valid shell syntax and opens Real without credentials',()=>{
   const path=fileURLToPath(new URL('../scripts/launch-console.sh',import.meta.url));execFileSync('sh',['-n',path]);
   const source=readFileSync(path,'utf8');assert.ok(source.includes('?source=real'));assert.ok(source.includes('console_ready'));assert.ok(source.includes('nohup node'));assert.ok(!source.includes('secrets.h'));
+});
+test('bounded five-page JSON inventory accepts forty devices but rejects forty-one',async t=>{
+  const devices=[...Array.from({length:9},(_,i)=>device('gun',i+1)),...Array.from({length:31},(_,i)=>device('target',i+1))],calls=[];
+  const config=await source(t,path=>{calls.push(path);const index=path==='/api/devices'?0:Number(path.split('/').at(-1));return page(index,devices.slice(index*8,index*8+8),5);});
+  assert.deepEqual(JSON.parse((await requestHost(config,'/api/devices')).text).devices,devices);
+  assert.deepEqual(calls,['/api/devices','/api/devices/1','/api/devices/2','/api/devices/3','/api/devices/4']);
+  assert.throws(()=>validateSnapshot(200,JSON.stringify(page(0,[...devices,device('target',32)],5))),{code:'RESPONSE_TOO_LARGE'});
+  assert.throws(()=>mergeSnapshotPage(page(0,devices,5),page(4,[device('target',32)],5),4),{code:'RESPONSE_TOO_LARGE'});
+});
+test('USB assembles all five pages on the same mocked handle without opening serial',async()=>{
+  const devices=[...Array.from({length:9},(_,i)=>device('gun',i+1)),...Array.from({length:31},(_,i)=>device('target',i+1))],calls=[];
+  const usb=Object.create(UsbSource.prototype);Object.assign(usb,{closed:false,nextId:0,password:'test-password',pending:new Map()});
+  usb.process={kill(){},stdin:{write(line){const request=JSON.parse(line);calls.push(request.path);const index=request.path==='/api/devices'?0:Number(request.path.split('/').at(-1));queueMicrotask(()=>{const job=usb.pending.get(request.id);clearTimeout(job.timer);usb.pending.delete(request.id);job.resolve({id:request.id,status:request.path==='/api/monitor'?404:200,text:request.path==='/api/monitor'?'{}':JSON.stringify(page(index,devices.slice(index*8,index*8+8),5))});});}}};
+  assert.deepEqual(JSON.parse((await usb.request('/api/devices')).text).devices,devices);assert.deepEqual(calls,['/api/monitor','/api/devices','/api/devices/1','/api/devices/2','/api/devices/3','/api/devices/4']);
 });

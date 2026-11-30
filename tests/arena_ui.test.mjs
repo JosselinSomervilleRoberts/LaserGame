@@ -1,0 +1,29 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,validArena,colorSynced,gameRowStyle,kitReady41,rankGamePlayers,teamStandings,matchClock,settingsConfirmed} from '../web/arena.mjs';
+const arena={names:DEFAULT_NAMES,teams:DEFAULT_TEAMS,rules:DEFAULT_RULES,revisions:{names:1,teams:1,rules:1}};
+const gun={kind:'gun',id:1,protocol:5,firmwareCode:401,online:true,statusFresh:true,playing:1,alive:1,team:1,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1},front:1,back:1,match:10,score:100,kills:1,deaths:0,scoreFresh:true,remainingMs:60000,clockEpoch:1};
+test('4.1 readiness requires every participant component and actual confirmed configuration',()=>{
+  const targets=['Front','Back'].map((position,index)=>({kind:'target',id:17+index,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:401}));const meta={mainPlayer:1,controlVersion:1,arena};
+  assert.equal(validArena(arena),true);assert.equal(kitReady41(gun,[gun,...targets],meta),true);
+  for(const change of [{firmwareCode:400},{teamConfirmed:null},{setupRevs:{names:1,teams:2,rules:1}},{online:false}])assert.equal(kitReady41({...gun,...change},[gun,...targets],meta),false);
+  assert.equal(kitReady41(gun,[gun,{...targets[0],firmwareCode:400},targets[1]],meta),false);assert.equal(kitReady41(gun,[gun,...targets],{...meta,controlVersion:0}),false);
+});
+test('alive rows use actual RGB, dead/offline or unsynced colors remain gray',()=>{
+  assert.match(gameRowStyle(gun,arena),/--row-color:#df665d/);
+  for(const changes of [{alive:0},{online:false},{statusFresh:false},{setupRevs:{names:1,teams:2,rules:1}}])assert.equal(gameRowStyle({...gun,...changes},arena),'');
+  assert.equal(colorSynced({...gun,setupRevs:{teams:2}},arena),false);
+});
+test('team totals use current-match reported scores, never stale values or solo aggregation',()=>{
+  const ds=[gun,{...gun,id:2,score:500,online:false},{...gun,id:3,team:2,score:80},{...gun,id:4,team:0,score:900},{...gun,id:5,team:3,match:9,score:1000}];
+  const ranked=teamStandings(ds,arena,10);assert.deepEqual(ranked.map(d=>[d.id,d.score]),[[2,80],[1,null]]);assert.ok(!ranked.some(d=>d.id===0||d.id===3));
+  assert.deepEqual(rankGamePlayers(ds,10).map(d=>d.id),[4,1,3,2]);
+});
+test('clock display prefers the newest epoch so stale Main cannot undo an extension',()=>{
+  const clock=matchClock([gun,{...gun,id:2,clockEpoch:2,remainingMs:360000}],{mainPlayer:1,match:10});assert.equal(clock.epoch,2);assert.equal(clock.remainingMs,360000);
+});
+test('revision confirmation requires matching values and every affected gun',()=>{
+  const pending={kind:'rules',mainPlayer:1,mainTerm:7,revision:2,players:[1,2],rules:{...DEFAULT_RULES,reloadMs:5000}},meta={mainPlayer:1,mainTerm:7,arena:{...arena,rules:pending.rules,revisions:{...arena.revisions,rules:2}}};
+  assert.equal(settingsConfirmed(pending,[{...gun,setupRevs:{rules:2}},{...gun,id:2,setupRevs:{rules:1}}],meta),false);
+  assert.equal(settingsConfirmed(pending,[{...gun,setupRevs:{rules:2}},{...gun,id:2,setupRevs:{rules:2}}],meta),true);assert.equal(settingsConfirmed(pending,[gun],{...meta,mainTerm:8}),false);
+});

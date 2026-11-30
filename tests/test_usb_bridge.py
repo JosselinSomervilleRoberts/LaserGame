@@ -49,6 +49,12 @@ class UsbTest(unittest.TestCase):
         self.assertTrue(frame.startswith(b"LG1 request 1 "))
         self.assertNotIn(b"test-password", frame)
         self.assertTrue(frame.endswith(b"GET /api/devices -\n"))
+    def test_fifth_inventory_page_is_read_only_and_bounded(self):
+        frame = usb.frame({**self.request(), "path": "/api/devices/4"})
+        self.assertTrue(frame.endswith(b"GET /api/devices/4 -\n"))
+        for change in ({"path": "/api/devices/5"}, {"path": "/api/devices/04"},
+                       {"path": "/api/devices/4", "connect": True}):
+            with self.assertRaises(usb.BridgeError): usb.frame({**self.request(), **change})
     def test_reject_injection_and_unsafe_discovery_retry(self):
         for update in ({"id": 0}, {"password": "bad\0value"}, {"path": "/restart"},
                        {"body": "action=stop\n"}, {"method": "POST", "path": "/api/match", "body": "action=start", "connect": True}):
