@@ -37,7 +37,7 @@ export class UsbSource {
       const result=await this.request('/api/monitor',{method,body,connect});
       if(result.status===404){this.compactMonitor=false;return this.request(path,{method,body,connect});}
       if(result.status!==200)validateSnapshot(result.status,result.text);
-      let data;try{const value=JSON.parse(result.text).monitor;if(typeof value!=='string'||value.length%2||value.length>8124||!/^[0-9a-f]+$/i.test(value))throw new Error('Invalid USB monitor hex');data=decodeMonitor(Buffer.from(value,'hex'));}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
+      let data;try{const value=JSON.parse(result.text).monitor;if(typeof value!=='string'||value.length%2||value.length>9988||!/^[0-9a-f]+$/i.test(value))throw new Error('Invalid USB monitor hex');data=decodeMonitor(Buffer.from(value,'hex'));}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
       if(this.player!==undefined&&this.player!==data.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','USB monitor identity changed');
       this.player=data.hostPlayer;this.compactMonitor=true;this.controlVersion=data.controlVersion??0;result.text=JSON.stringify(data);return result;
     }
@@ -51,10 +51,16 @@ export class UsbSource {
       this.pending.set(id,{resolve,reject,timer});
       this.process.stdin.write(JSON.stringify({id,password:this.password,path,method,body:String(body),connect})+'\n');
     });
+    if(path==='/api/result'&&method==='GET'&&result.status===200){
+      let data;try{const hex=JSON.parse(result.text).monitor;if(typeof hex!=='string'||hex.length%2||hex.length>9988||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid result frame');data=decodeMonitor(Buffer.from(hex,'hex'));}
+      catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
+      if(data.controlVersion!==2||!data.meta?.gameEnded||!data.meta?.gameId)throw new ConnectionError('INVALID_RESPONSE','Stored result is not a terminal 4.2 game');
+      result.text=JSON.stringify(data);return result;
+    }
     if(command){
       let ack;try{ack=JSON.parse(result.text);}catch{throw new ConnectionError('INVALID_RESPONSE','Malformed USB command acknowledgement');}
       if(ack.request!==command.requestId||ack.status!==result.status||!Number.isInteger(ack.code)||ack.code<0||ack.code>8||!Number.isInteger(ack.revision)||ack.revision<0||ack.revision>0xffffffff)throw new ConnectionError('INVALID_RESPONSE','USB command acknowledgement did not match');
-      result.text=JSON.stringify({queued:ack.status===202&&ack.code===0,requestId:ack.request,status:ack.status,code:ack.code,revision:ack.revision,...(ack.code?{error:{code:'ACK_'+ack.code,message:ACK_MESSAGES[ack.code]}}:{})});
+      result.text=JSON.stringify({version:command.version,queued:ack.status===202&&ack.code===0,requestId:ack.request,status:ack.status,code:ack.code,revision:ack.revision,...(ack.code?{error:{code:'ACK_'+ack.code,message:ACK_MESSAGES[ack.code]}}:{})});
     }
     if(path==='/api/devices') {
       const data=validateSnapshot(result.status,result.text),pages=snapshotPages(data);

@@ -47,8 +47,8 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     Keep gameplay/scoring independent of the laptop. Use `uv sync --locked`
     and `uv run pio ...` for Python/firmware tooling.
 11. Scores are match-scoped signed earned-credit ledgers with independent
-    revisions. Hot rules never reprice old events; kills replace hit points.
-    Old counters remain K/D statistics, never audio triggers or 4.1 money.
+    revisions. Hot rules never reprice old events; every accepted IR hit is lethal.
+    Old counters remain K/D statistics, never audio triggers or earned points.
     Missing score/diagnostic reports are unknown, not zero.
 12. USB must reuse the same API validation/control queues, require the private
     API password, and never auto-repeat an ambiguous command. Serial open can
@@ -71,25 +71,31 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 17. Persist pairing phase changes before their application echoes leave.
     The gun saves kit/token after both commit-ready echoes; gameplay requires
     both finalized echoes. Heartbeats never substitute for this transaction.
-18. Base returns are explicit Main-authorized actions, never reboot side effects.
-    Consume one permitted return only for a fully linked, out participant with
-    a known current-round clock; preserve its match, clock and cumulative scores.
+18. No HP or base-return gameplay exists in 4.2. Admin kill/revive must not award
+    competitive K/D or points. Individual pause/disable freezes actions, not the
+    arena clock; global pause freezes the clock. Never revive on ordinary reboot.
 19. AP+STA guns must use ESP-NOW CONTROLLER self-role so frames originate from
     their configured station MAC. COMBO uses the AP MAC on the pinned ESP8266 SDK;
     radio delivery can succeed while the target rejects the application sender.
 20. HTTP cache/journal writes run in the serviced loop. Attach a request-owned
     deferred response before leaving the TCP handler; send status only after
     commit. Never retry an ambiguous chunk or dispatch automatically.
-21. Read `docs/software-4.1.md` and `docs/core-4.1-wire.md` before changing shared
+21. Read `docs/software-4.2.md` and `docs/core-4.2-wire.md` before changing shared
     names, teams, rules, clocks or points. Dataset transactions are bounded to
     three seconds and apply only complete validated revisions after persistence.
-22. IR 4.1 uses CRC-8 and four-bit shot sequences, with 600-ms cross-target dedup.
+22. IR uses CRC-8 and four-bit shot sequences, with 600-ms cross-target dedup.
     Hit delivery has its separate eight-bit sequence in `term`; ACK both value
-    and sequence. Legacy `...866` shots are rejected. New games require 4.1.
+    and sequence. Legacy `...866` shots are rejected. New games require 4.2.
 23. Never use direct `EEPROM.commit()` in production configuration paths.
     Preserve a verified inactive journal before replacing the EEPROM mirror;
     unknown non-empty banks require inspection, not formatting. First typed
     identity, pairing metadata and profile extension must commit together.
+24. Preserve the stable game ID and explicit terminal flag across Main/source
+    changes. Offline/disabled players do not imply game end. Shots count completed
+    IR transmissions; a match reboot makes exact accuracy unknown, not zero.
+25. Hot team assignments are current-match scoped and never reset scores, lives,
+    ammo or timers. Mode switches are lobby-only; UI drafts do not send controls
+    until Apply. Auto must not reopen a failing USB plug on every retry.
 
 ## Initial USB flash on assembled equipment
 

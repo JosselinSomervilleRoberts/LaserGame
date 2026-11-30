@@ -1,5 +1,37 @@
 # Deployment checks
 
+## Software 4.2 · prepared, not deployed
+
+Verified on 2026-11-30: all eight C++ suites (2,638 protocol checks), 18 Python
+tests, 283 JavaScript regressions and all five ESP8266 environments. Android
+1.7/code 8 passes 70 tests, lint and build. Eight actual firmware snapshots
+match Node/Java field-for-field, including both sound flags. All ten packaged
+dashboard assets match the checked source.
+
+Prepared artifacts:
+
+- Gun 402: 533,600 bytes; SHA256
+  `443994439510bb761ee2972fe6b4d779b45cd159e58dd6f3da190f3f6b9b3436`.
+- Target 402: 437,504 bytes; SHA256
+  `b64ac282653cec514ce717320ffe52837503b0964b2bb6bb9b0b6d1afdd01964`.
+- APK 1.7/code 8: 214,210 bytes; SHA256
+  `1e40ec85486ba0fd6cc9dbfd4702c2c515f5a33f6a6911364f5f6b87b34131b2`.
+
+Desktop 1440×900, tablet 1024×768 and phone 390×844 layouts were inspected in
+the browser. Demo checks cover results after Stop, Lives reporting, independent
+sound toggles, disabled reload/capacity with retained values, and local preset
+creation. The signed local macOS app was built, installed and opened with the
+shared loopback backend. These checks do not prove a physical phone/game/SD card.
+
+The release adds lethal Score/Lives modes, admin pause/disable/kill/revive,
+remaining-life LCD, local presets/history, effective-unlimited reload no-op,
+independent audio opt-outs and compact Equipment/Game controls. Radio v5 stays
+available for OTA bootstrap; 4.2 gameplay requires LGC2 and matching equipment.
+No boards were flashed or reset during this implementation. When authorized
+and powered, bootstrap an older Main alone first, reconnect, then update the
+receivers; future batches keep Main last. Complete the current bench checklist
+before claiming RF/IR/audio/phone or fleet OTA acceptance.
+
 ## Software 4.1 · prepared, not deployed
 
 4.1 names/teams/rules, signed earned credits, CRC/sequence IR, epoch clocks,

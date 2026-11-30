@@ -24,7 +24,7 @@ public class ControlWireTest {
     bytes[0] = 'L';
     bytes[1] = 'G';
     bytes[2] = 'C';
-    bytes[3] = 1;
+    bytes[3] = 2;
     u32(bytes, 4, 0xffffffffL);
     bytes[8] = (byte) operation;
     bytes[9] = (byte) target;
@@ -39,7 +39,7 @@ public class ControlWireTest {
     bytes[0] = 'L';
     bytes[1] = 'G';
     bytes[2] = 'A';
-    bytes[3] = 1;
+    bytes[3] = 2;
     u32(bytes, 4, 0xffffffffL);
     u16(bytes, 8, status);
     u16(bytes, 10, code);
@@ -47,7 +47,7 @@ public class ControlWireTest {
     crc(bytes);
     return bytes;
   }
-  static byte[] rules() {
+  static byte[] rules41() {
     byte[] bytes = new byte[32];
     u32(bytes, 0, 8000);
     u32(bytes, 4, 2000);
@@ -60,6 +60,22 @@ public class ControlWireTest {
     bytes[15] = 3;
     u16(bytes, 20, 100);
     u16(bytes, 22, 100);
+    return bytes;
+  }
+  static byte[] rules() {
+    byte[] bytes = new byte[32];
+    u32(bytes, 0, 8000);
+    u32(bytes, 4, 2000);
+    u16(bytes, 8, 120);
+    bytes[10] = 40;
+    bytes[11] = 0;
+    bytes[12] = (byte) 255;
+    bytes[13] = 3;
+    bytes[14] = 20;
+    u16(bytes, 16, 100);
+    u16(bytes, 18, 100);
+    u16(bytes, 20, -50);
+    u16(bytes, 22, -50);
     return bytes;
   }
   private static void invalid(byte[] bytes) {
@@ -90,9 +106,9 @@ public class ControlWireTest {
     byte[] mapping = new byte[29];
     for (int i = 1; i <= 28; i++) mapping[i] = (byte) i;
     byte[][] payloads = {name, new byte[] {7}, team, rules(), new byte[4], new byte[] {1, 0, 0},
-        new byte[] {7}, new byte[] {2, 0, 0}, new byte[] {28}, mapping};
-    int[] targets = {9, 9, 7, 0, 0, 9, 9, 0, 9, 9};
-    for (int operation = 1; operation <= 10; operation++) {
+        new byte[] {7}, new byte[] {2, 0, 0}, new byte[] {28}, mapping, rules(), new byte[0]};
+    int[] targets = {9, 9, 7, 0, 0, 9, 9, 0, 9, 9, 0, 0};
+    for (int operation = 1; operation <= 12; operation++) {
       assertEquals(operation,
           ControlWire.decode(command(operation, targets[operation - 1], payloads[operation - 1]))
               .operation);
@@ -140,10 +156,10 @@ public class ControlWireTest {
     invalid(command(1, 1, name));
     byte[] team = new byte[12];
     team[0] = 'A';
-    team[11] = 1;
+    team[11] = 2;
     invalid(command(3, 0, team));
     for (int[] change :
-        new int[][] {{10, 0}, {10, 100}, {11, 0}, {11, 10}, {15, 4}, {24, 1}, {31, 1}}) {
+        new int[][] {{10, 0}, {10, 100}, {11, 2}, {13, 64}, {14, 0}, {15, 4}, {24, 1}, {31, 1}}) {
       byte[] rules = rules();
       rules[change[0]] = (byte) change[1];
       invalid(command(4, 0, rules));
@@ -155,22 +171,38 @@ public class ControlWireTest {
     u32(rules, 4, 99);
     invalid(command(4, 0, rules));
     rules = rules();
-    u16(rules, 8, 79);
+    u16(rules, 8, 119);
     invalid(command(4, 0, rules));
     rules = rules();
     u16(rules, 16, -32768);
     u16(rules, 18, 32767);
     Map<String, Object> decoded = ControlWire.rules(rules, 0);
-    assertEquals(-32768, decoded.get("hitFront"));
-    assertEquals(32767, decoded.get("hitBack"));
+    assertEquals(-32768, decoded.get("killFront"));
+    assertEquals(32767, decoded.get("killBack"));
+  }
+  @Test
+  public void soundOptOutBitsAreIndependentAndLegacyRulesDoNotGainFields() {
+    for (int flags = 0; flags < 64; flags++) {
+      byte[] bytes = rules();
+      bytes[13] = (byte) flags;
+      Map<String, Object> decoded = ControlWire.rules(bytes, 0);
+      assertEquals((flags & 8) != 0, decoded.get("holdToFire"));
+      assertEquals((flags & 16) != 0, decoded.get("disableShootingSound"));
+      assertEquals((flags & 32) != 0, decoded.get("disableKillConfirmationSound"));
+      assertEquals(4, ControlWire.decode(command(4, 0, bytes)).operation);
+    }
+    Map<String, Object> old = ControlWire.rules41(rules41(), 0);
+    assertFalse(old.containsKey("holdToFire"));
+    assertFalse(old.containsKey("disableShootingSound"));
+    assertFalse(old.containsKey("disableKillConfirmationSound"));
   }
   @Test
   public void actionsCheatsSoundsAndMappingsRejectUnknownValues() {
     invalid(command(2, 1, new byte[] {8}));
     invalid(command(6, 1, new byte[] {0, 0, 0}));
-    invalid(command(6, 1, new byte[] {7, 0, 0}));
+    invalid(command(6, 1, new byte[] {12, 0, 0}));
     invalid(command(7, 1, new byte[] {8}));
-    invalid(command(8, 0, new byte[] {3, 0, 0}));
+    invalid(command(8, 0, new byte[] {7, 0, 0}));
     invalid(command(9, 1, new byte[] {0}));
     invalid(command(9, 1, new byte[] {29}));
     byte[] mapping = new byte[29];
@@ -225,5 +257,13 @@ public class ControlWireTest {
     GameLink.Ticket<String> second = link.select("wifi", "http://192.168.1.98", 9);
     assertFalse(route.allows(second.generation));
     assertFalse(link.current(first));
+  }
+  @Test
+  public void legacyBaseReturnCanNeverBeInterpretedAs42AdminKill() {
+    byte[] legacy = command(6, 1, new byte[] {4, 0, 0});
+    legacy[3] = 1;
+    crc(legacy);
+    invalid(legacy);
+    assertEquals(6, ControlWire.decode(command(6, 1, new byte[] {4, 0, 0})).operation);
   }
 }

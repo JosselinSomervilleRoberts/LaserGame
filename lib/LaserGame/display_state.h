@@ -27,7 +27,8 @@ enum class MenuAction41 : uint8_t {
   Stop,
   Rules,
   Cheats,
-  ReturnToBase,
+  Pause,
+  Resume,
   Exit
 };
 struct RuleField41 {
@@ -42,15 +43,15 @@ inline RuleField41 ruleField41(uint8_t field) {
     case 1:
       return {"Reload", 100, 60000, 100, "ms"};
     case 2:
-      return {"Shot interval", 80, 5000, 20, "ms"};
+      return {"Shot interval", 120, 5000, 20, "ms"};
     case 3:
       return {"Magazine", 1, 99, 1, ""};
     case 4:
-      return {"Health", 1, 9, 1, ""};
+      return {"Mode", 0, 1, 1, ""};
     case 5:
-      return {"Respawns", 0, 255, 1, ""};
+      return {"Lives / respawns", 0, 255, 1, ""};
     case 6:
-      return {"Base returns", 0, 255, 1, ""};
+      return {"Unlimited ammo", 0, 1, 1, ""};
     case 7:
       return {"Round duration", 0, 255, 1, "min"};
     case 8:
@@ -58,26 +59,34 @@ inline RuleField41 ruleField41(uint8_t field) {
     case 9:
       return {"Friendly fire", 0, 1, 1, ""};
     case 10:
-      return {"Hit front", -32768, 32767, 10, "pts"};
+      return {"Death front", -32768, 32767, 10, "pts"};
     case 11:
-      return {"Hit back", -32768, 32767, 10, "pts"};
+      return {"Death back", -32768, 32767, 10, "pts"};
     case 12:
       return {"Kill front", -32768, 32767, 10, "pts"};
     case 13:
       return {"Kill back", -32768, 32767, 10, "pts"};
+    case 14:
+      return {"Hold to fire", 0, 1, 1, ""};
+    case 15:
+      return {"Shot sound off", 0, 1, 1, ""};
+    case 16:
+      return {"Confirm off", 0, 1, 1, ""};
     default:
       return {"", 0, 0, 0, ""};
   }
 }
 struct DisplayView41 {
-  uint8_t gun = 1, main = 1, team = 0, frontId = 0, backId = 0, ammo = 0, capacity = 40, health = 1;
+  uint8_t gun = 1, main = 1, team = 0, frontId = 0, backId = 0, ammo = 0, capacity = 40;
   uint16_t respawns = 0;
   const char* name = "PLAYER";
   const char* teamName = "SOLO";
   const char* otherName = "UNKNOWN";
   bool front = false, back = false;
-  bool playing = false, alive = true, clockKnown = false, untimed = false, reloading = false;
-  bool home = false, ap = false, mainLink = false, transfer = false;
+  bool playing = false, alive = true, clockKnown = false, untimed = false, reloading = false,
+       livesMode = false;
+  bool home = false, ap = false, mainLink = false, transfer = false, paused = false,
+       disabled = false;
   uint32_t remainingMs = 0, actionMs = 0, actionTotalMs = 0, transferDone = 0, transferTotal = 0;
   const char* transferTitle = "Updating";
   int32_t score = 0;
@@ -85,7 +94,7 @@ struct DisplayView41 {
 // Main-loop presentation state. Rule/team drafts never change persisted game settings.
 class DisplayState41 {
  public:
-  static const uint8_t ruleCount = 14;
+  static const uint8_t ruleCount = 17;
   Menu41 menu = Menu41::Closed;
   uint8_t selection = 0, teamDraft = 0, codeLength = 0;
   uint8_t teamSaved = 0;
@@ -232,7 +241,7 @@ class DisplayState41 {
     return expected && length == codeLength && length <= sizeof(code) &&
            !memcmp(code, expected, length);
   }
-  static uint8_t menuCount(bool main) { return main ? 7 : 3; }
+  static uint8_t menuCount(bool main) { return main ? 8 : 3; }
   static MenuAction41 action(uint8_t item, bool main) {
     if (!main)
       return item == 0   ? MenuAction41::Disconnect
@@ -250,7 +259,9 @@ class DisplayState41 {
       case 4:
         return MenuAction41::Cheats;
       case 5:
-        return MenuAction41::ReturnToBase;
+        return MenuAction41::Pause;
+      case 6:
+        return MenuAction41::Resume;
       default:
         return MenuAction41::Exit;
     }

@@ -6,8 +6,8 @@ android {
         applicationId 'com.lasergame.console'
         minSdk 29
         targetSdk 35
-        versionCode 7
-        versionName '1.6'
+        versionCode 8
+        versionName '1.7'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('dashboard')
@@ -19,4 +19,8 @@ tasks.register('dashboardAssets', Sync) {
     into layout.buildDirectory.dir('dashboard')
 }
 tasks.named('preBuild').configure { dependsOn 'dashboardAssets' }
-dependencies { testImplementation 'junit:junit:4.13.2' }
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    // Unit tests use the same JSONObject API as Android without mock-platform stubs.
+    testImplementation 'org.json:json:20240303'
+}

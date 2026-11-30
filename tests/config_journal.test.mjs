@@ -143,8 +143,8 @@ test('actual legacy migration commits kind and valid pairing metadata together w
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
   const config=readFileSync(new URL('../lib/LaserGame/device_config.h',import.meta.url),'utf8');
-  const gunStart=gun.indexOf('  uint8_t commitRecord[6]'),gunEnd=gun.indexOf('  if(!lasergame::decodeGunCommit',gunStart);
-  const targetStart=target.indexOf('  for(uint8_t i=0;i<24;++i)savedPairRecord[i]'),targetEnd=target.indexOf('  if(!migrating&&!connection.restorePairRecord',targetStart);
+  const gunStart=gun.indexOf('  uint8_t commitRecord[6]'),gunEnd=gun.indexOf('  if (!lasergame::decodeGunCommit',gunStart);
+  const targetStart=target.indexOf('  for (uint8_t i = 0; i < 24; ++i) savedPairRecord[i]'),targetEnd=target.indexOf('  if (!migrating && !connection.restorePairRecord',targetStart);
   assert.ok(gunStart>0&&gunEnd>gunStart&&targetStart>0&&targetEnd>targetStart);
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});
   const binary=fileURLToPath(new URL('../.build/test_atomic_config_migration',import.meta.url));

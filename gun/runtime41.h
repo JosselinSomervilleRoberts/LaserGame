@@ -28,32 +28,29 @@ void applyArenaRuntime41() {
   const auto& rules = fieldConsole.arena.rules();
   r_timeRespawn = rules.respawnMs;
   r_timeGameDuration = uint32_t(rules.minutes) * 60000;
-  r_nbRespawns = rules.respawns;
-  r_nbMortsDefinitives = rules.returns;
-  r_viesMax = rules.healthMax;
+  r_nbRespawns = rules.livesMode() ? rules.lives - 1 : rules.lives;
   const uint8_t lightOverride = EEPROM.read(231);
-  light_on = lightOverride <= 1 ? bool(lightOverride) : rules.lights();
+  light_on = lightOverride <= 1 ? bool(lightOverride)
+                                : rules.lights() && !fieldConsole.arena.team(teamId)->lightsOff();
   r_friendlyFire = rules.friendlyFire();
   timeReload[0] = rules.reloadMs;
   timeBetweenShots[0] = rules.fireIntervalMs;
   munitionsMax[0] = rules.ammoMax;
-  // Hot capacity/HP changes clamp current values; they never heal or refill.
+  // Capacity changes clamp ammunition; they never refill it.
   munitions = min(munitions, int(rules.ammoMax));
-  vie = min(vie, int(rules.healthMax));
   hue = teamId * 32;
   sendParametersCibles();
   needRefreshAll = true;
   lastTargetColor41 = millis() - 1000;
 }
 bool saveArena41(const lasergame::ArenaSettings& next) {
-  // Preserve per-player light choices during name/palette edits. Only a new
-  // global lights rule deliberately restores inheritance across the arena.
-  if (next.rules().lights() != fieldConsole.arena.rules().lights()) EEPROM.write(231, 2);
+  const bool firingChanged = next.rules().holdToFire() != fieldConsole.arena.rules().holdToFire();
   if (!next.encodePersistent(EEPROM.getDataPtr(), EEPROM.length()) || !lasergame::commitStorage()) {
     error41("Storage error", "Settings blocked", true);
     return false;
   }
   fieldConsole.arena = next;
+  if (firingChanged) triggerGate42.block();
   applyArenaRuntime41();
   if (radio.ready && fieldConsole.selfId == player) {
     publish(Packet(lasergame::NamesRevision, next.namesRevision()));
@@ -66,7 +63,7 @@ bool saveArena41(const lasergame::ArenaSettings& next) {
   return true;
 }
 bool setLocalTeam41(uint8_t team, bool confirmed) {
-  if (team > 7 || started) return false;
+  if (team > 7) return false;
   if (teamId == team && equipeChosen == confirmed) return true;
   EEPROM.write(249, team | (uint8_t(r_friendlyFire) << 3));
   EEPROM.write(624, confirmed);
@@ -78,6 +75,10 @@ bool setLocalTeam41(uint8_t team, bool confirmed) {
   teamId = team;
   hue = team * 32;
   equipeChosen = confirmed;
+  const uint8_t lightOverride = EEPROM.read(231);
+  light_on = lightOverride <= 1 ? bool(lightOverride)
+                                : fieldConsole.arena.rules().lights() &&
+                                      !fieldConsole.arena.team(team)->lightsOff();
   sendParametersCibles();
   needRefreshAll = true;
   lastTargetColor41 = millis() - 1000;
@@ -98,15 +99,28 @@ bool confirmTeam41(uint8_t team) {
 }
 void getRules41(int32_t* v) {
   const auto& r = fieldConsole.arena.rules();
-  const int32_t values[] = {int32_t(r.respawnMs), int32_t(r.reloadMs), r.fireIntervalMs, r.ammoMax,
-                            r.healthMax,          r.respawns,          r.returns,        r.minutes,
-                            r.lights(),           r.friendlyFire(),    r.hitFront,       r.hitBack,
-                            r.killFront,          r.killBack};
+  const int32_t values[] = {int32_t(r.respawnMs),
+                            int32_t(r.reloadMs),
+                            r.fireIntervalMs,
+                            r.ammoMax,
+                            r.mode,
+                            r.lives,
+                            r.unlimitedAmmo(),
+                            r.minutes,
+                            r.lights(),
+                            r.friendlyFire(),
+                            r.deathFront,
+                            r.deathBack,
+                            r.killFront,
+                            r.killBack,
+                            r.holdToFire(),
+                            r.disableShootingSound(),
+                            r.disableKillConfirmationSound()};
   memcpy(v, values, sizeof(values));
 }
 bool applyRules41(const int32_t* v) {
   if (!admin || !settingsReady41 || !v) return false;
-  for (uint8_t i = 0; i < 14; ++i)
+  for (uint8_t i = 0; i < lasergame::DisplayState41::ruleCount; ++i)
     if (v[i] < lasergame::ruleField41(i).minimum || v[i] > lasergame::ruleField41(i).maximum)
       return false;
   lasergame::GameRules r;
@@ -114,17 +128,19 @@ bool applyRules41(const int32_t* v) {
   r.reloadMs = v[1];
   r.fireIntervalMs = v[2];
   r.ammoMax = v[3];
-  r.healthMax = v[4];
-  r.respawns = v[5];
-  r.returns = v[6];
+  r.mode = v[4];
+  r.lives = v[5];
   r.minutes = v[7];
-  r.flags = (v[8] ? 1 : 0) | (v[9] ? 2 : 0);
-  r.hitFront = v[10];
-  r.hitBack = v[11];
+  r.flags = (v[8] ? 1 : 0) | (v[9] ? 2 : 0) | (v[6] ? 4 : 0) | (v[14] ? 8 : 0) | (v[15] ? 16 : 0) |
+            (v[16] ? 32 : 0);
+  r.deathFront = v[10];
+  r.deathBack = v[11];
   r.killFront = v[12];
   r.killBack = v[13];
   auto next = fieldConsole.arena;
-  return next.setRules(r) && saveArena41(next);
+  return (!(started || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended)) ||
+          r.mode == fieldConsole.arena.rules().mode) &&
+         next.setRules(r) && saveArena41(next);
 }
 bool applyCheats41(bool immune, bool unlimited, bool rapid) {
   if (!admin) return false;
@@ -154,8 +170,8 @@ bool loadExtension41() {
   const bool absent =
       lasergame::ArenaSettings::persistentAbsent(EEPROM.getConstDataPtr(), EEPROM.length());
   if (absent) {
-    fieldConsole.arena.importLegacyRules(r_nbRespawns, r_nbMortsDefinitives, r_timeRespawn,
-                                         r_timeGameDuration / 60000, light_on, r_friendlyFire);
+    fieldConsole.arena.importLegacyRules(r_nbRespawns, 0, r_timeRespawn, r_timeGameDuration / 60000,
+                                         light_on, r_friendlyFire);
     if (scores.match) {
       if (!scoreLedger41.importLegacy(scores)) return false;
     } else
@@ -170,13 +186,25 @@ bool loadExtension41() {
     persistScores();
     // Stage the extension with kind/pairing migration; setup commits once.
   } else {
-    if (!fieldConsole.arena.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length()) ||
+    const bool legacy = !memcmp(EEPROM.getConstDataPtr() + 256, "AP41", 4);
+    if (!(legacy
+              ? fieldConsole.arena.migrateLegacy41(EEPROM.getConstDataPtr(), EEPROM.length())
+              : fieldConsole.arena.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length())) ||
         !scoreLedger41.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length()) ||
         scoreLedger41.match() != scores.match ||
         !roundClock.decodePersistent(EEPROM.getConstDataPtr(), EEPROM.length(), scores.match) ||
         EEPROM.read(624) > 1)
       return false;
     equipeChosen = EEPROM.read(624) == 1;
+    if (legacy) {
+      started = false;
+      EEPROM.write(100, 0);
+      for (size_t i = 640; i < 704; ++i) EEPROM.write(i, 0);
+      for (size_t i = 740; i < 748; ++i) EEPROM.write(i, 0);
+      if (!fieldConsole.arena.encodePersistent(EEPROM.getDataPtr(), EEPROM.length()) ||
+          !lasergame::commitStorage())
+        return false;
+    }
   }
   for (uint8_t i = 0; i < 9; ++i) noticeRevision41[i] = scoreLedger41.receivedRevision(i + 1);
   applyArenaRuntime41();
@@ -192,7 +220,7 @@ void observeSettings41(const lasergame::Received& event, uint32_t now) {
   }
   if (event.packet.idMessage == lasergame::DatasetRequest && !event.packet.session() &&
       fieldConsole.role.controls(event.from, event.packet) && event.packet.value >= 1 &&
-      event.packet.value <= 3 && !settingsSending41) {
+      event.packet.value <= 4 && !settingsSending41) {
     settingsPeer41 = fieldConsole.role.id;
     settingsSending41 =
         settingsSender41.begin(lasergame::SettingsDataset(event.packet.value), fieldConsole.arena,
@@ -200,11 +228,12 @@ void observeSettings41(const lasergame::Received& event, uint32_t now) {
     return;
   }
   // A new Main explicitly requests a higher peer snapshot rather than erasing it.
-  const bool requested = admin && settingsPullPeer41 &&
-                         event.from == lasergame::gunMac(settingsPullPeer41) &&
-                         !lasergame::elapsed(now, settingsPullAt41, 3000) &&
-                         event.packet.idMessage >= 90 && event.packet.idMessage <= 101 &&
-                         uint8_t(1 + (event.packet.idMessage - 90) / 4) == settingsPullKind41;
+  const bool requested =
+      admin && settingsPullPeer41 && event.from == lasergame::gunMac(settingsPullPeer41) &&
+      !lasergame::elapsed(now, settingsPullAt41, 3000) &&
+      ((event.packet.idMessage >= 90 && event.packet.idMessage <= 101 &&
+        uint8_t(1 + (event.packet.idMessage - 90) / 4) == settingsPullKind41) ||
+       (event.packet.idMessage >= 129 && event.packet.idMessage <= 132 && settingsPullKind41 == 4));
   const uint8_t peer = requested ? settingsPullPeer41 : 0;
   const auto result =
       settingsReceiver41.receive(event.from, event.packet, now, fieldConsole.arena, peer);
@@ -250,16 +279,17 @@ void serviceSettings41(uint32_t now) {
   // Recover higher peer revisions before Main pushes its own snapshots. A
   // failed three-second pull cools down for five seconds without dropping the
   // saved profile or stopping an existing game; starting/editing stays blocked.
-  for (uint8_t dataset = 1; dataset <= 3; ++dataset) {
+  for (uint8_t dataset = 1; dataset <= 4; ++dataset) {
     const auto kind = lasergame::SettingsDataset(dataset);
     const lasergame::Device* highest = nullptr;
     uint32_t revision = fieldConsole.arena.revision(kind);
     for (const auto& d : fieldConsole.fleet.devices)
       if (lasergame::isGun(d.mac) && d.mac.bytes[5] != player && d.online(now) &&
-          d.firmware >= 401) {
+          d.firmware >= 402) {
         const uint32_t r = dataset == 1   ? d.namesRevision
                            : dataset == 2 ? d.teamsRevision
-                                          : d.rulesRevision;
+                           : dataset == 3 ? d.rulesRevision
+                                          : d.defaultsRevision;
         if (r > revision) {
           revision = r;
           highest = &d;
@@ -298,11 +328,12 @@ void serviceSettings41(uint32_t now) {
   if (!settingsReady41) return;
   settingsPullPeer41 = settingsPullKind41 = 0;
   for (const auto& d : fieldConsole.fleet.devices)
-    if (lasergame::isGun(d.mac) && d.mac.bytes[5] != player && d.online(now) && d.firmware >= 401) {
-      for (uint8_t dataset = 1; dataset <= 3; ++dataset) {
+    if (lasergame::isGun(d.mac) && d.mac.bytes[5] != player && d.online(now) && d.firmware >= 402) {
+      for (uint8_t dataset = 1; dataset <= 4; ++dataset) {
         const uint32_t r = dataset == 1   ? d.namesRevision
                            : dataset == 2 ? d.teamsRevision
-                                          : d.rulesRevision;
+                           : dataset == 3 ? d.rulesRevision
+                                          : d.defaultsRevision;
         const auto kind = lasergame::SettingsDataset(dataset);
         if (r < fieldConsole.arena.revision(kind)) {
           settingsPeer41 = d.mac.bytes[5];
@@ -353,10 +384,22 @@ lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
   if (player != fieldConsole.role.id) return {409, AckNotMain41, 0};
   if (!settingsReady41) return {409, AckBusy41, 0};
   ArenaSettings next = fieldConsole.arena;
-  if (c.operation == RenamePlayer41 || c.operation == EditTeam41 || c.operation == EditRules41) {
-    const auto kind = c.operation == RenamePlayer41 ? NamesDataset
-                      : c.operation == EditTeam41   ? TeamsDataset
-                                                    : RulesDataset;
+  if (c.operation == ResetRules42) {
+    if (c.expectedRevision != next.rulesRevision())
+      return {409, AckConflict41, next.rulesRevision()};
+    if ((fieldConsole.fleet.anyPlaying(now) ||
+         (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended)) &&
+        next.defaults().mode != next.rules().mode)
+      return {409, AckBusy41, 0};
+    if (!next.restoreDefaults() || !saveArena41(next)) return {500, AckStorage41, 0};
+    return {200, AckOk41, next.rulesRevision()};
+  }
+  if (c.operation == RenamePlayer41 || c.operation == EditTeam41 || c.operation == EditRules41 ||
+      c.operation == SaveDefaults42) {
+    const auto kind = c.operation == RenamePlayer41   ? NamesDataset
+                      : c.operation == EditTeam41     ? TeamsDataset
+                      : c.operation == SaveDefaults42 ? DefaultsDataset
+                                                      : RulesDataset;
     if (c.expectedRevision != next.revision(kind)) return {409, AckConflict41, next.revision(kind)};
     bool valid = false;
     if (c.operation == RenamePlayer41)
@@ -368,26 +411,33 @@ lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
       valid = next.setTeam(c.target, team);
     } else {
       GameRules rules;
-      valid = decodeRules41(c.payload, c.size, rules) && next.setRules(rules);
+      valid = decodeRules41(c.payload, c.size, rules);
+      if (valid && c.operation == EditRules41 &&
+          (fieldConsole.fleet.anyPlaying(now) ||
+           (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended)) &&
+          rules.mode != next.rules().mode)
+        return {409, AckBusy41, 0};
+      valid =
+          valid && (c.operation == SaveDefaults42 ? next.setDefaults(rules) : next.setRules(rules));
     }
     if (!valid) return {400, AckInvalid41, 0};
     if (!saveArena41(next)) return {500, AckStorage41, 0};
     return {200, AckOk41, next.revision(kind)};
   }
   if (c.operation == AssignTeam41) {
-    if (c.payload[0] > 7 || fieldConsole.fleet.anyPlaying(now)) return {409, AckInvalid41, 0};
+    if (c.payload[0] > 7) return {409, AckInvalid41, 0};
     if (c.expectedRevision != next.teamsRevision())
       return {409, AckConflict41, next.teamsRevision()};
     uint32_t word = 0;
     if (!encodeTeamConfig41(c.payload[0], c.payload[0] * 32, r_friendlyFire, true, word))
       return {400, AckInvalid41, 0};
-    if (c.target == player)
-      return setLocalTeam41(c.payload[0], true)
-                 ? CommandResult41{200, AckOk41, next.teamsRevision()}
-                 : CommandResult41{500, AckStorage41, 0};
     if (!fieldConsole.fleet.canControl(gunMac(c.target), now, false))
       return {409, AckUnavailable41, 0};
-    return fieldConsole.queueCommand(c.target, Packet(TeamConfig, word), now)
+    const auto* participant = fieldConsole.fleet.find(gunMac(c.target));
+    const bool playing = participant->status & (1u << 10);
+    if (playing && !participant->match) return {409, AckConflict41, 0};
+    return fieldConsole.queueCommand(
+               c.target, Packet(TeamConfig, word).inSession(playing ? participant->match : 0), now)
                ? CommandResult41{202, AckOk41, next.teamsRevision()}
                : CommandResult41{409, AckBusy41, 0};
   }
@@ -415,6 +465,7 @@ lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
     if (!recipients || !clock.known) return {409, AckUnavailable41, 0};
     if (c.expectedRevision != clock.epoch) return {409, AckConflict41, clock.epoch};
     if (!clock.adjust(int32_t(minutes) * 60000, now)) return {409, AckInvalid41, 0};
+    minimumClockEpoch42 = clock.epoch;
     if (started && scores.match == match) {
       if (!clock.encodePersistent(EEPROM.getDataPtr(), EEPROM.length(), match) || !commitStorage())
         return {500, AckStorage41, 0};
@@ -446,8 +497,26 @@ lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
   if (c.operation == MatchAction41 || c.operation == PlayerAction41) {
     const uint8_t action = c.payload[0];
     const uint16_t match = controlRead16(c.payload + 1);
-    if (action < 1 || action > 6) return {400, AckInvalid41, 0};
+    if (action < 1 || action > 11) return {400, AckInvalid41, 0};
     if (c.operation == MatchAction41) {
+      if (action >= 3 && action <= 5) {
+        if (match != fieldConsole.fleet.runningMatch(now)) return {409, AckConflict41, 0};
+        if (c.expectedRevision && c.expectedRevision != game42.globalRevision)
+          return {409, AckConflict41, game42.globalRevision};
+        return setGlobalAdmin42(action == 3   ? true
+                                : action == 4 ? false
+                                              : game42.globalPaused,
+                                action == 5)
+                   ? CommandResult41{202, AckOk41, game42.globalRevision}
+                   : CommandResult41{409, AckUnavailable41, 0};
+      }
+      if (action == 6) {
+        settingsBootAt41 = now;
+        settingsReady41 = fieldConsole.profileReady41 = false;
+        descriptorRequestAt42 = now - 1500;
+        publishAdmin42();
+        return {202, AckOk41, game42.globalRevision};
+      }
       if (action > 2) return {400, AckInvalid41, 0};
       if (action == 2 && match != fieldConsole.fleet.runningMatch(now))
         return {409, AckConflict41, 0};
@@ -468,16 +537,18 @@ lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
                  ? CommandResult41{202, AckOk41, 0}
                  : CommandResult41{409, AckBusy41, 0};
     }
+    if (action == 4 || action >= 7) {
+      return setPlayerAdmin42(c.target, action, c.expectedRevision)
+                 ? CommandResult41{202, AckOk41, (d->adminRevision ? d->adminRevision : 1) + 1}
+                 : CommandResult41{409, AckConflict41, d->adminRevision};
+    }
     const char* name = action == 1   ? "start"
                        : action == 2 ? "stop"
-                       : action == 4 ? "base-return"
                        : action == 5 ? "lights-on"
                                      : "lights-off";
     const auto result = fieldConsole.requestPlayer(c.target, name);
     return {result.status, result.status < 400 ? AckOk41 : AckUnavailable41,
-            action == 4   ? uint32_t(d->usedBaseReturns) + 1
-            : action == 1 ? fieldConsole.lastMatch
-                          : d->match};
+            action == 1 ? fieldConsole.lastMatch : d->match};
   }
   return {400, AckInvalid41, 0};
 }

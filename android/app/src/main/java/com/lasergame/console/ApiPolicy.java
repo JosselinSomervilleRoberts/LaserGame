@@ -4,9 +4,15 @@ package com.lasergame.console;
 final class ApiPolicy {
   static final String ORIGIN = "http://192.168.4.1";
   static boolean allowed(String path, String method) {
-    return ("GET".equals(method) && ("/api/source".equals(path) || "/api/devices".equals(path)))
+    return ("GET".equals(method)
+               && ("/api/source".equals(path) || "/api/devices".equals(path)
+                   || "/api/history".equals(path) || "/api/result".equals(path)
+                   || "/api/presets".equals(path) || "/api/debug/inventory".equals(path)
+                   || "/api/debug/log".equals(path) || "/api/debug/bundle".equals(path)))
         || ("POST".equals(method)
-            && ("/api/connect".equals(path) || "/api/disconnect".equals(path)));
+            && ("/api/connect".equals(path) || "/api/disconnect".equals(path)
+                || "/api/refresh".equals(path) || "/api/history".equals(path)
+                || "/api/presets".equals(path)));
   }
   static boolean allowedBinary(String path, String method) {
     return "POST".equals(method) && "/api/command".equals(path);
@@ -19,8 +25,8 @@ final class ApiPolicy {
     return code <= 65535 ? code : 0;
   }
   static boolean controlCapability(Object marker, String firmware) {
-    return marker instanceof Number && ((Number) marker).doubleValue() == 1
-        && firmwareCode(firmware) >= 401;
+    return marker instanceof Number && ((Number) marker).doubleValue() == 2
+        && firmwareCode(firmware) >= 402;
   }
   static boolean hostId(int value) {
     return value >= 1 && value <= 9;

@@ -24,6 +24,8 @@ test('actual runtime settings/team/extension and packed commands persist before 
 #include "sound_events.h"
 #include "control_wire.h"
 #include "report_schedule.h"
+#include "runtime_state42.h"
+#include "game_descriptor42.h"
 using namespace lasergame;
 using std::min;
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard guard;return guard;}struct Received{Mac from;Packet packet;};struct CommandResult41{uint16_t status;AckCode41 code;uint32_t revision;};}
@@ -33,7 +35,7 @@ namespace lasergame{bool commitStorage(){++commits;if(!commitOkay)storageGuard()
 struct {alignas(4) uint8_t data[768];void write(size_t index,uint8_t value){data[index]=value;}uint8_t read(size_t index){return data[index];}size_t length(){return 768;}uint8_t* getDataPtr(){return data;}const uint8_t* getConstDataPtr(){return data;}template<class T>void put(size_t index,const T& value){memcpy(data+index,&value,sizeof(value));}}EEPROM;
 struct Result{uint16_t status=202;};
 struct Console {
-  ArenaSettings arena;MainRole role;Fleet fleet;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady41=false;
+  ArenaSettings arena;GameDescriptor42 descriptor42;MainRole role;Fleet fleet;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady41=false;
   struct{bool busy()const{return false;}}cache;uint32_t relayToken=0;uint8_t relayState=0;
   struct{struct{uint8_t remaining=0;}items[9];}commands;
   int queued=0;Packet lastPacket;
@@ -45,6 +47,10 @@ struct Radio{bool ready=true;std::vector<Packet> sent;void send(const Mac&,const
 uint8_t player=1,teamId=0,hue=0;bool admin=true,started=false,equipeChosen=false,needRefreshAll=false;
 uint8_t r_nbRespawns=3,r_nbMortsDefinitives=2;uint32_t r_timeRespawn=8000,r_timeGameDuration=20*60000;bool light_on=true,r_friendlyFire=true;
 Scores scores;ScoreLedger scoreLedger41;EpochClock roundClock;uint16_t noticeRevision41[9]={};
+RuntimeState42 game42;TriggerGate42 triggerGate42;bool vivant=true,invincible=false,munitions_illim=false,rapidFire=false;int munitions=40,respawnsRestants=3;
+uint32_t descriptorRequestAt42=0;
+uint8_t minimumClockEpoch42=0;
+bool setGlobalAdmin42(bool,bool){return true;}bool setPlayerAdmin42(uint8_t,uint8_t,uint32_t){return true;}void publishAdmin42(){}
 SoundTracks41 soundTracks41;SoundEvents41 soundQueue41;
 ReportSchedule<16> reports41;
 void publish(const Packet& packet){assert(packet.idMessage>=NamesRevision&&packet.idMessage<=RuleRevision);++publishCalls;}
@@ -55,7 +61,7 @@ bool applyCheats41(bool,bool,bool){return commitStorage();}void deconnecter(){}
 ${globals}
 ${block(gun,'void persistScores(')}
 ${methods}
-void promote(bool extensionAbsent){${block(gun,'if(extensionAbsent&&admin)')}}
+void promote(bool extensionAbsent){${block(gun,'if (extensionAbsent && admin)')}}
 void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger41=ScoreLedger();roundClock=EpochClock();fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady41=true;settingsSending41=false;settingsPeer41=0;settingsReceiver41=SettingsReceiver();}
 ControlView41 control(uint8_t operation,uint8_t target,uint32_t revision,const uint8_t* payload,size_t size){static uint8_t bytes[148];const size_t count=encodeControl41(bytes,sizeof(bytes),55,operation,target,revision,payload,size);ControlView41 view;assert(count&&decodeControl41(bytes,count,view));return view;}
 int main(){
@@ -63,15 +69,24 @@ int main(){
   assert(!saveArena41(changed)&&!strcmp(fieldConsole.arena.playerName(2),"PAM")&&applies==0&&lastUnsafe&&commits==1&&publishCalls==0);
   reset();commitOkay=false;assert(!setLocalTeam41(3,true)&&teamId==0&&!equipeChosen&&lastUnsafe);commitOkay=true;assert(setLocalTeam41(3,true)&&teamId==3&&equipeChosen&&EEPROM.data[624]==1);
   const int stable=commits;assert(setLocalTeam41(3,true)&&commits==stable);
-  reset();assert(loadExtension41()&&scoreLedger41.match()==0&&commits==0);assert(fieldConsole.arena.rules().respawns==3&&fieldConsole.arena.namesRevision()==1);for(uint8_t i=0;i<28;++i)assert(EEPROM.data[201+i]==i+1);
+  reset();scores.reset(5);scoreLedger41.reset(5);scores.died(2,false);assert(scoreLedger41.death(1,fieldConsole.arena.rules()));
+  started=true;munitions=13;respawnsRestants=2;roundClock.start(60000,millis());
+  const auto beforeClock=roundClock.left(millis());const auto beforePoints=scoreLedger41.points();const auto beforeDeaths=scores.deaths;
+  assert(setLocalTeam41(4,true)&&teamId==4&&started&&munitions==13&&respawnsRestants==2);
+  assert(roundClock.left(millis())==beforeClock&&roundClock.epoch==1&&scoreLedger41.points()==beforePoints&&scores.deaths==beforeDeaths&&scores.match==5);
+  reset();started=true;scores.reset(5);fieldConsole.fleet.receive(gunMac(1),Packet(Telemetry,0x300|(1u<<10)|(1u<<11)).inSession(5),millis());
+  const uint8_t newTeam=3;auto teamResult=handleCommand41(control(AssignTeam41,1,1,&newTeam,1));
+  assert(teamResult.status==202&&fieldConsole.lastPacket.idMessage==TeamConfig&&fieldConsole.lastPacket.session()==5&&commits==0&&teamId==0);
+  teamResult=handleCommand41(control(AssignTeam41,1,2,&newTeam,1));assert(teamResult.status==409&&teamResult.code==AckConflict41);
+  reset();assert(loadExtension41()&&scoreLedger41.match()==0&&commits==0);assert(fieldConsole.arena.rules().lives==3&&fieldConsole.arena.namesRevision()==1);for(uint8_t i=0;i<28;++i)assert(EEPROM.data[201+i]==i+1);
   promote(true);assert(commits==1&&fieldConsole.arena.namesRevision()==2&&fieldConsole.arena.teamsRevision()==2&&fieldConsole.arena.rulesRevision()==2);
   reset();const uint8_t name[8]={'O','S','C','A','R',0,0,0};commitOkay=false;auto result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.status==500&&result.code==AckStorage41&&!strcmp(fieldConsole.arena.playerName(2),"PAM"));
   reset();result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.status==200&&result.revision==2&&!strcmp(fieldConsole.arena.playerName(2),"OSCAR"));int before=commits;result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.status==409&&result.code==AckConflict41&&commits==before);
   reset();uint8_t bad[8];memset(bad,'A',8);result=handleCommand41(control(RenamePlayer41,2,1,bad,8));assert(result.status==400&&commits==0);
   reset();player=2;result=handleCommand41(control(RenamePlayer41,2,1,name,8));assert(result.code==AckNotMain41&&commits==0);
-  reset();GameRules next;next.ammoMax=99;next.healthMax=9;next.killBack=400;uint8_t rules[32];encodeRules41(rules,next);result=handleCommand41(control(EditRules41,0,1,rules,32));assert(result.status==200&&fieldConsole.arena.rules().healthMax==9&&fieldConsole.arena.rulesRevision()==2);
+  reset();GameRules next;next.ammoMax=99;next.lives=9;next.killBack=400;uint8_t rules[32];encodeRules41(rules,next);result=handleCommand41(control(EditRules41,0,1,rules,32));assert(result.status==200&&fieldConsole.arena.rules().lives==9&&fieldConsole.arena.rulesRevision()==2);
   reset();EEPROM.data[231]=0;auto nameOnly=fieldConsole.arena;assert(nameOnly.setPlayerName(2,"OSCAR")&&saveArena41(nameOnly)&&EEPROM.data[231]==0);
-  auto lights=fieldConsole.arena;GameRules dark=lights.rules();dark.flags&=~RuleLights41;assert(lights.setRules(dark)&&saveArena41(lights)&&EEPROM.data[231]==2); // Only global lights changes reset local override.
+  auto lights=fieldConsole.arena;GameRules dark=lights.rules();dark.flags&=~RuleLights41;assert(lights.setRules(dark)&&saveArena41(lights)&&EEPROM.data[231]==0); // Profile edits preserve explicit local override.
   for(bool success:{false,true}){
     reset();commitOkay=success;ArenaSettings update;assert(update.setPlayerName(2,"OSCAR"));SettingsSender sender;assert(sender.begin(NamesDataset,update,7,10000));
     for(uint32_t tick=10000;tick<10500;++tick){Packet packet;if(sender.next(tick,packet))observeSettings41({gunMac(1),packet},tick);}

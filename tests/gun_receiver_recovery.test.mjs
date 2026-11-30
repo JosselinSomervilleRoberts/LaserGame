@@ -98,7 +98,10 @@ int main(){
 }
 `);
   assert.doesNotMatch(recovery,/EEPROM\.(write|put|commit|begin)|ESP\.restart|Update\.|recordFlashResult|\.unpair\(|\.beginLocal\(|fieldConsole\.begin\(/);
-  assert.match(gun,/if\(serviceReceiverUpdate\(\)\)return/);
+  const receiverGuard=block(block(gun,'void loop('),'if (serviceReceiverUpdate())');
+  assert.match(receiverGuard,/triggerGate42\.block\(\)/);
+  assert.match(receiverGuard,/return;/);
+  assert.doesNotMatch(receiverGuard,/verifierConnexion|\bshoot\(|startReload/);
 });
 
 test('actual Console resume validates the AP and reuses registered routes without resetting configuration',()=>{
@@ -115,15 +118,25 @@ struct Dhcp{bool running=true;bool isRunning()const{return running;}};
 struct {int mode=WIFI_AP_STA;Dhcp dhcp;IPAddress ip{192,168,4,1};int getMode()const{return mode;}const Dhcp& softAPDhcpServer()const{return dhcp;}IPAddress softAPIP()const{return ip;}}WiFi;
 struct Context{
   bool enabled=false,localEnabled=false,routesRegistered=true;uint8_t selfId=0;Mac host;
-  struct{int begins=0,ends=0,registered=12;void begin(){++begins;}void end(){++ends;}}server;
+  int resultReleases=0;bool resultPending=true;uint32_t committedResult=0x123456;
+  void releaseResult42(){++resultReleases;resultPending=false;}
+  struct{int begins=0,ends=0,registered=12;int* releases=nullptr;bool* pending=nullptr;
+    void begin(){++begins;}
+    void end(){assert(releases&&pending&&!*pending&&*releases==ends+1);++ends;}
+  }server;
+  Context(){server.releases=&resultReleases;server.pending=&resultPending;}
   ${block(consoleSource,'void beginLocal(')}
   ${block(consoleSource,'void end(')}
   ${block(consoleSource,'bool resume(')}
 };
 int main(){
   Context context;assert(context.resume(gunMac(7)));assert(context.enabled&&context.localEnabled&&context.selfId==7&&context.host==gunMac(7)&&context.server.begins==1&&context.server.registered==12);
+  assert(context.resultReleases==0&&context.resultPending);
   context.end();assert(!context.enabled&&!context.localEnabled&&context.routesRegistered&&context.server.registered==12);
+  assert(context.resultReleases==1&&!context.resultPending&&context.committedResult==0x123456);
   assert(context.resume(gunMac(7))&&context.server.begins==2&&context.server.registered==12);
+  assert(context.resultReleases==1&&context.committedResult==0x123456);
+  context.end();assert(context.resultReleases==2&&context.server.ends==2&&context.committedResult==0x123456);
   for(int failure=0;failure<5;++failure){
     Context invalid;WiFi.mode=WIFI_AP_STA;WiFi.dhcp.running=true;WiFi.ip=IPAddress(192,168,4,1);Mac self=gunMac(7);
     if(failure==0)invalid.routesRegistered=false;
@@ -132,11 +145,15 @@ int main(){
     if(failure==3)WiFi.ip=IPAddress(192,168,1,1);
     if(failure==4)self.bytes[4]=0x50;
     assert(!invalid.resume(self)&&!invalid.enabled&&!invalid.localEnabled&&invalid.server.begins==0&&invalid.selfId==0);
+    assert(invalid.resultReleases==0&&invalid.resultPending&&invalid.committedResult==0x123456);
   }
 }
 `);
   const resume=block(consoleSource,'bool resume(');
   assert.doesNotMatch(resume,/server\.on|cache\.begin|EEPROM|\.claim\(/);
+  const end=block(consoleSource,'void end(');
+  assert.ok(end.indexOf('releaseResult42()')<end.indexOf('server.end()'));
+  assert.doesNotMatch(end,/EEPROM|LittleFS|\.format\(|\.claim\(|\.unpair\(/);
 });
 
 test('actual receiver failure reports keep the exact job token and stop after three paced reports',()=>{
@@ -159,5 +176,5 @@ int main(){
   const verifier=block(gun,'void verifierConnexion(');
   assert.ok(verifier.indexOf('if (!radio.ready) return')<verifier.indexOf('nextFailureReport'));
   assert.equal((verifier.match(/nextFailureReport\(/g)??[]).length,1);
-  assert.match(verifier,/radio\.send\(lasergame::gunMac\(fieldConsole\.role\.id\),failureReport\)/);
+  assert.match(verifier,/radio\.send\(lasergame::gunMac\(fieldConsole\.role\.id\),\s*failureReport\)/);
 });

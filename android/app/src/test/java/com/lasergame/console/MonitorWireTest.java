@@ -86,7 +86,7 @@ public class MonitorWireTest {
       bytes[team + 9] = (byte) (colors[i] >>> 8);
       bytes[team + 10] = (byte) colors[i];
     }
-    System.arraycopy(ControlWireTest.rules(), 0, bytes, at + 168, 32);
+    System.arraycopy(ControlWireTest.rules41(), 0, bytes, at + 168, 32);
     u32(bytes, at + 200, 0xffffffffL);
     u32(bytes, at + 204, 0x80000001L);
     u32(bytes, at + 208, 7);
@@ -106,6 +106,32 @@ public class MonitorWireTest {
   @SuppressWarnings("unchecked")
   private static Map<String, Object> object(Map<String, Object> result, String key) {
     return (Map<String, Object>) result.get(key);
+  }
+  private static void assertJsonFields(Object expected, Object actual) throws Exception {
+    if (expected instanceof org.json.JSONObject) {
+      assertTrue(actual instanceof Map);
+      org.json.JSONObject json = (org.json.JSONObject) expected;
+      Map<?, ?> map = (Map<?, ?>) actual;
+      assertEquals(json.length(), map.size());
+      java.util.Iterator<String> keys = json.keys();
+      while (keys.hasNext()) {
+        String key = keys.next();
+        assertTrue("Missing field " + key, map.containsKey(key));
+        assertJsonFields(json.get(key), map.get(key));
+      }
+    } else if (expected instanceof org.json.JSONArray) {
+      assertTrue(actual instanceof List);
+      org.json.JSONArray json = (org.json.JSONArray) expected;
+      List<?> list = (List<?>) actual;
+      assertEquals(json.length(), list.size());
+      for (int i = 0; i < json.length(); i++) assertJsonFields(json.get(i), list.get(i));
+    } else if (expected == org.json.JSONObject.NULL)
+      assertNull(actual);
+    else if (expected instanceof Number) {
+      assertTrue(actual instanceof Number);
+      assertEquals(((Number) expected).doubleValue(), ((Number) actual).doubleValue(), 0);
+    } else
+      assertEquals(expected, actual);
   }
   private static void invalid(byte[] bytes) {
     assertThrows(IllegalArgumentException.class, () -> MonitorWire.decode(bytes));
@@ -574,5 +600,115 @@ public class MonitorWireTest {
       assertNull(target.get("hasSavedKit"));
       assertEquals(1L, object(object(result, "arena"), "revisions").get("rules"));
     }
+  }
+  private byte[] fixture3(String stage) throws Exception {
+    try (java.io.InputStream input =
+             getClass().getResourceAsStream("/monitor-v3-synthetic-" + stage + ".hex")) {
+      assertNotNull(input);
+      return HexFormat.of().parseHex(
+          new String(input.readAllBytes(), StandardCharsets.UTF_8).trim());
+    }
+  }
+  @Test
+  public void actualCpp42FramesPreserveAllScoreLivesAndTerminalDescriptorCases() throws Exception {
+    for (String mode : new String[] {"score", "lives"})
+      for (String state : new String[] {"fresh", "stale"})
+        for (String suffix : new String[] {"", "-ended"}) {
+          byte[] bytes;
+          try (java.io.InputStream input = getClass().getResourceAsStream(
+                   "/monitor-v3-40-" + mode + "-" + state + suffix + ".hex")) {
+            assertNotNull(input);
+            bytes = HexFormat.of().parseHex(
+                new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("\\s", ""));
+          }
+          Map<String, Object> data = MonitorWire.decode(bytes), meta = object(data, "meta"),
+                              gun = report(data, 0);
+          try (java.io.InputStream input = getClass().getResourceAsStream(
+                   "/monitor-v3-40-" + mode + "-" + state + suffix + ".json")) {
+            assertNotNull(input);
+            org.json.JSONObject readable =
+                new org.json.JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+            assertJsonFields(readable, data);
+          }
+          assertEquals(4994, bytes.length);
+          assertEquals(40, ((List<?>) data.get("devices")).size());
+          assertEquals("09ffffffffffffff", meta.get("gameId"));
+          assertEquals(!suffix.isEmpty(), meta.get("gameEnded"));
+          assertEquals(mode, meta.get("mode"));
+          assertEquals(true, object(object(data, "arena"), "rules").get("holdToFire"));
+          assertEquals(true, object(object(data, "arena"), "rules").get("disableShootingSound"));
+          assertEquals(
+              true, object(object(data, "arena"), "rules").get("disableKillConfirmationSound"));
+          assertEquals(
+              false, object(object(data, "arena"), "defaults").get("disableShootingSound"));
+          assertEquals(
+              false, object(object(data, "arena"), "defaults").get("disableKillConfirmationSound"));
+          assertEquals("F4:CF:32:01:02:01", gun.get("factoryMac"));
+          assertEquals("fresh".equals(state) ? 0xffffffffL : null, gun.get("shots"));
+          assertFalse(gun.containsKey("health"));
+          if ("fresh".equals(state) && "lives".equals(mode))
+            assertEquals(255, gun.get("lives"));
+        }
+  }
+  private static void seal3(byte[] bytes) {
+    u32(bytes, bytes.length - 4, ControlWire.crc(bytes, bytes.length - 4));
+  }
+  @Test
+  public void v3MaxFrameHasStableIdentityActualSsidsDefaultRulesAndNoHp() throws Exception {
+    byte[] bytes = fixture3("fresh");
+    Map<String, Object> data = MonitorWire.decode(bytes), gun = report(data, 0);
+    assertEquals(4994, bytes.length);
+    assertEquals(2, data.get("controlVersion"));
+    assertEquals("0900000001000001", object(data, "meta").get("gameId"));
+    assertEquals(false, object(data, "meta").get("gameEnded"));
+    assertEquals("H".repeat(32), object(data, "home").get("ssid"));
+    assertEquals("score", object(object(data, "arena"), "rules").get("mode"));
+    assertEquals("lives", object(object(data, "arena"), "defaults").get("mode"));
+    assertEquals(0xffffffffL, gun.get("shots"));
+    assertEquals(true, gun.get("disabled"));
+    assertEquals(false, gun.get("enabled"));
+    assertEquals(7, gun.get("cheats"));
+    assertFalse(gun.containsKey("health"));
+    assertFalse(gun.containsKey("usedBaseReturns"));
+    assertFalse(gun.containsKey("rules"));
+    assertEquals("F4:CF:32:01:02:01", gun.get("factoryMac"));
+    assertEquals(2, report(data, 9).get("sibling"));
+    assertEquals("Front", report(data, 9).get("position"));
+  }
+  @Test
+  public void v3StaleInexactAndUnknownDescriptorNeverInventAliveOrAccuracy() throws Exception {
+    Map<String, Object> stale = MonitorWire.decode(fixture3("stale"));
+    Map<String, Object> gun = report(stale, 0);
+    assertNull(gun.get("alive"));
+    assertNull(gun.get("playing"));
+    assertNull(gun.get("shots"));
+    assertNull(gun.get("respawns"));
+    assertEquals("Front", report(stale, 9).get("position"));
+    byte[] bytes = fixture3("fresh");
+    bytes[143] = 0;
+    u32(bytes, 152, 0);
+    u32(bytes, 156, 0);
+    u16(bytes, 160, 0);
+    seal3(bytes);
+    Map<String, Object> data = MonitorWire.decode(bytes);
+    assertNull(object(data, "meta").get("gameEnded"));
+    assertNull(object(data, "meta").get("gameId"));
+    assertNull(report(data, 0).get("respawns"));
+  }
+  @Test
+  public void v3CorruptionMetadataAndImpossibleLivesFailClosed() throws Exception {
+    byte[] original = fixture3("fresh");
+    byte[] bad = original.clone();
+    bad[200] ^= 1;
+    invalid(bad);
+    for (int[] change : new int[][] {{143, 4}, {148, 1}, {151, 1}, {164 + 56, 1}, {164 + 10, 8},
+             {164 + 88, 255}, {164 + 9 * 96 + 94, 1}, {164 + 10 * 96 + 94, 3}, {142, 1}}) {
+      bad = original.clone();
+      bad[change[0]] = (byte) change[1];
+      seal3(bad);
+      invalid(bad);
+    }
+    invalid(Arrays.copyOf(original, 4993));
+    invalid(Arrays.copyOf(original, 4995));
   }
 }

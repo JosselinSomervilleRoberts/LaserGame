@@ -3,9 +3,11 @@
 #include <initializer_list>
 #include "main_role.h"
 #include "identity.h"
-#include "round_clock.h"
+#include "settings_wire.h"
+#include "runtime_state42.h"
 #include "connection.h"
-#include "lcd_status.h"
+#include "lcd41.h"
+#include <string>
 #include "change_report.h"
 using namespace lasergame;
 int main() {
@@ -27,25 +29,38 @@ int main() {
   encodeIdentity(gunMac(5),GunKind,record); assert(identityValid(record,gunMac(5),GunKind));
   assert(!identityValid(record,gunMac(5),BackKind)); assert(!identityValid(record,gunMac(6),GunKind));
   record[7]^=1; assert(!identityValid(record,gunMac(5),GunKind));
-  RoundClockState clock; assert(!clock.known);
+  EpochClock clock; assert(!clock.known);
   auto snapshot=Packet(RoundClock,60000).inSession(20);
-  assert(!clock.resync(19,snapshot,100)); assert(clock.resync(20,snapshot,100));
+  snapshot.term=(1u<<8)|1;
+  assert(!clock.resync(19,snapshot,100,true,1)); assert(clock.resync(20,snapshot,100,true,1));
   assert(clock.left(1100)==59000);
-  assert(!clock.resync(20,Packet(RoundClock,90000).inSession(20),1100));
-  assert(clock.resync(20,Packet(RoundClock,30000).inSession(20),1100));
+  auto peerClock=[](uint32_t remaining,uint8_t epoch,uint32_t revision){Packet packet(RoundClock,remaining);packet.inSession(20);packet.term=(revision<<8)|epoch;return packet;};
+  assert(!clock.resync(20,peerClock(90000,1,1),1100,true,1));
+  assert(clock.resync(20,peerClock(30000,1,1),1100,true,1));
   assert(clock.left(31100)==0);
   clock.start(1000,UINT32_MAX-500); assert(clock.left(499)==0);
   clock.start(1000,100);
-  assert(clock.resync(20,Packet(RoundClock,0).inSession(20),200));
-  assert(clock.remaining && clock.left(200)==0);
-  assert(!clock.resync(20,Packet(RoundClock,900).inSession(20),201));
-  RoundClockState unknownExpired;
-  assert(unknownExpired.resync(20,Packet(RoundClock,0).inSession(20),UINT32_MAX));
-  assert(unknownExpired.remaining && unknownExpired.left(UINT32_MAX)==0);
-  RoundClockState untimed;
-  assert(untimed.resync(20,Packet(RoundClock,0).inSession(20),100,false));
-  assert(untimed.known && !untimed.remaining && !untimed.left(100000));
-  assert(!untimed.resync(20,Packet(RoundClock,1000).inSession(20),200,false));
+  assert(clock.resync(20,peerClock(0,1,1),200,true,1));
+  assert(clock.known&&clock.timed&&clock.expired(200));
+  assert(!clock.resync(20,peerClock(900,1,1),201,true,1));
+  EpochClock unknownExpired;
+  assert(unknownExpired.resync(20,peerClock(0,1,1),UINT32_MAX,true,1));
+  assert(unknownExpired.timed&&unknownExpired.expired(UINT32_MAX));
+  EpochClock untimed;
+  assert(untimed.resync(20,peerClock(0,1,1),100,false,1));
+  assert(untimed.known&&!untimed.timed&&!untimed.left(100000)&&!untimed.expired(100000));
+  assert(!untimed.resync(20,peerClock(1000,1,1),200,false,1));
+  clock.start(60000,0);clock.pause(true,1000);assert(clock.left(60000)==59000);
+  assert(!clock.resync(20,peerClock(1,2,1),2000,true,2));
+  clock.pause(false,60000);assert(!clock.resync(20,peerClock(1,2,1),60001,true,2));
+  assert(clock.resync(20,peerClock(120000,2,2),60001,true,2));
+  assert(clock.epoch==2&&clock.left(60001)==120000);
+  RuntimeState42 playerState;GameRules gameRules;playerState.begin(20,gameRules,0);
+  playerState.reload(gameRules,100);assert(playerState.playerState((2u<<8)|2,gameRules,500));
+  assert(playerState.timer.left(10000)==1600&&playerState.clock.left(10000)==1190000);
+  assert(!playerState.canFire(gameRules,10000)&&!playerState.tick(gameRules,10000));
+  assert(playerState.playerState(3u<<8,gameRules,10000));
+  assert(!playerState.tick(gameRules,11599)&&playerState.tick(gameRules,11600));
   TargetConnection target; const uint8_t b[6]={0x32,0x32,0x32,0x32,0x50,2}; target.sibling=Mac(b);
   target.restore(gunMac(5)); target.lastSeen=100;
   assert(!target.readyToPair(5099)); assert(target.readyToPair(5100));
@@ -75,22 +90,28 @@ int main() {
   identityTarget.receive(gunMac(5),Packet(Accept,1),6003);
   identityTarget.receive(gunMac(5),Packet(Ping,123),6004);
   assert(identityTarget.online && identityTarget.out.count==1 && identityTarget.out.items[0].packet.idMessage==Pong);
-  LcdStatus lcd; lcd.gun=5;lcd.main=5;
-  char lines[2][17];formatLcd(lcd,lines);
-  assert(!strcmp(lines[0],"G5 M* F-B- 4.0  "));assert(!strcmp(lines[1],"Aim + trigger   "));
+  DisplayView41 lcd;DisplayState41 display;lcd.gun=5;lcd.main=5;lcd.name="TOBY";
+  auto frame=formatLcd41(display,lcd,5000);
+  auto line=[](const LcdFrame41& value,uint8_t row){return std::string(value.rows[row],14);};
+  assert(line(frame,0).find("DECO FRONT --")==0&&line(frame,1).find("DECO BACK --")==0);
   lcd.playing=true;lcd.team=2;lcd.front=lcd.back=true;lcd.clockKnown=true;
-  lcd.remainingMs=754000;lcd.ammo=40;lcd.respawns=3;lcd.health=1;lcd.score=100;
-  formatLcd(lcd,lines);assert(!strcmp(lines[0],"G5 T2 12:34 F+B+"));
-  assert(!strcmp(lines[1],"A40 H1 R3 +100  "));
-  lcd.clockKnown=false;formatLcd(lcd,lines);assert(strstr(lines[0],"Sync?"));
-  lcd.clockKnown=true;lcd.untimed=true;formatLcd(lcd,lines);assert(strstr(lines[0],"Free"));
-  lcd.untimed=false;lcd.alive=false;lcd.actionMs=8000;lcd.health=0;formatLcd(lcd,lines);assert(strstr(lines[1],"D08 H0 R3"));
-  lcd.respawns=0;formatLcd(lcd,lines);assert(strstr(lines[1],"OUT"));
-  lcd.alive=true;lcd.reloading=true;lcd.actionMs=1500;formatLcd(lcd,lines);assert(strstr(lines[1],"L02"));
+  lcd.remainingMs=754000;lcd.ammo=40;lcd.respawns=3;lcd.score=100;
+  frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("12:34 TOBY")==0);
+  assert(line(frame,1).find("40/40 +100")==0&&line(frame,1).find(" H")==std::string::npos);
+  lcd.clockKnown=false;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("--:--")==0);
+  lcd.clockKnown=true;lcd.untimed=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("FREE")==0);
+  lcd.untimed=false;lcd.alive=false;lcd.actionMs=8000;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("RESPAWN 8s")==0);
+  lcd.respawns=0;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("OUT TOBY")==0);
+  lcd.alive=true;lcd.reloading=true;lcd.actionMs=1500;lcd.actionTotalMs=2000;
+  frame=formatLcd41(display,lcd,5000);assert(frame.bank==LcdBank41::Progress&&std::string(frame.rows[0],16)=="   RELOADING    ");
+  lcd.reloading=false;lcd.paused=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("PAUSED BY ADMI")==0);
+  lcd.disabled=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("DISABLED")==0);
+  lcd.disabled=lcd.paused=false;
   for(uint16_t respawns : {uint16_t(0),uint16_t(9),uint16_t(99),uint16_t(255)}) {
     lcd.respawns=respawns;
     for(int32_t score : {int32_t(0),int32_t(9999),int32_t(-50000),INT32_MIN,INT32_MAX}) {
-      lcd.score=score;formatLcd(lcd,lines);assert(strlen(lines[0])==16&&strlen(lines[1])==16);
+      lcd.score=score;frame=formatLcd41(display,lcd,5000);assert(frame.rows[0][16]==0&&frame.rows[1][16]==0);
+      assert(std::string(frame.rows[0],16).size()==16&&std::string(frame.rows[1],16).size()==16);
     }
   }
   puts("Role, identity integrity, round recovery and five-second availability checks passed");

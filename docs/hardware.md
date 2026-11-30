@@ -31,7 +31,7 @@ ESP8266; bench-test reception with LEDs on and off. All pin numbers are GPIOs.
 
 ## Gun screen
 
-The 4.1 boot screen centers Player ID / V4.1 and Main Gun or Follow Gun for two
+The 4.2 boot screen centers Player ID / V4.2 and Main Gun or Follow Gun for two
 seconds while networking continues. Normal HUD example (right-side icons omitted):
 
 ```text
@@ -63,9 +63,9 @@ Blue+black or red+blue held for three seconds shows a custom-character bar,
 then opens the menu. Release early to
 cancel either hold. Blue/black browse the menu; trigger confirms. Important
 status is restored when the menu/hold closes. The passcode is in the README.
-Main's menu contains Disconnect, Start, Stop, Rules, Cheats, Return to base
-and Exit. A follower has Disconnect, Become Main and Exit. The menu's base return applies to Main itself; the monitor can request
-it for the selected eligible player.
+Main's menu contains Disconnect, Start, Stop, Rules, Cheats, Pause, Resume
+and Exit. A follower has Disconnect, Become Main and Exit. Pause/disable has an
+explicit screen state; transfer screens and five-second errors remain serviced.
 
 ## EEPROM · 768-byte gun / 256-byte target
 
@@ -78,13 +78,17 @@ it for the selected eligible player.
 | 30 / 31 | player / legacy controller ID |
 | 99 / 100 | visual hue / game running |
 | 189..192 | admin / invincible / unlimited ammo / rapid fire |
-| 193..197 | respawn count / base returns / respawn seconds / game minutes / lights |
-| 198..200 | health / remaining respawns / used base returns |
+| 193..197 | legacy rule mirror; byte 194 retired, never reused |
+| 198..200 | alive compatibility byte / remaining respawns / retired byte 200 |
 | 201..228 | DFPlayer track mapping |
 | 229 / 230 / 231 | audio mode / legacy score schema 4 / local lights override (off/on/inherit) |
-| 256..475 | AP41 tag, names, RGB teams, 32-byte rules, revisions and CRC |
+| 256..475 | AP42 tag, names, RGB teams, current 32-byte rules, revisions and profile CRC |
 | 480..607 | signed earned-point ledger with per-peer revisions and CRC |
 | 608..623 / 624 | match clock minimum epoch / confirmed team flag |
+| 640..679 | ST42 pause-safe runtime checkpoint: admin state, shots, clock/action and CRC |
+| 680..703 | GM42 stable game descriptor and terminal flag |
+| 704..739 | saved default rules and default revision |
+| 740..747 | no-wrap game start serial and CRC |
 
 The first v5 migration replaces the unused secondary-gun MAC at 18..23 with
 the pairing token record. Back up first; self/target MACs and tracks do not move.
@@ -93,15 +97,15 @@ EEPROM 101..178 holds the 78-byte score record (match ID, deaths and cumulative
 given/received credits). Byte 230
 marks score schema v4. An erased/old score record is ignored. EEPROM 195 stores **seconds**;
 zero game minutes means no automatic time limit. Old erased rule bytes get
-defaults where appropriate. A restored game preserves health/respawns;
+defaults where appropriate. A restored game preserves alive/respawn state;
 its duration is recovered from a live same-match gun, not restarted at boot.
 With no live clock the remaining duration is unknown. There is no real-time clock.
-A reboot no longer consumes a base return or restores health. A resumed gun
+A reboot never revives a player or resets earned scores. A resumed gun
 starts with empty ammo unless unlimited ammo is enabled. Explicit unpair ends
 its local game.
-Return to base is an explicit Main-authorized action for an out participant,
-not a power-cycle effect. It increments byte 200 once, within the configured
-limit, and restores health/ammo/respawns while keeping the round clock and score.
+4.2 has no HP or base-return mechanic. Legacy bytes 194/200 remain reserved.
+AP41→AP42 migration retains valid identity, names, teams, audio and earned scores
+while replacing retired gameplay rules. See [the exact 4.2 layout](core-4.2-wire.md).
 
 | Target bytes | Meaning |
 | --- | --- |

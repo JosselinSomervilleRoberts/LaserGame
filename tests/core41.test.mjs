@@ -3,7 +3,7 @@ import {mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
-test('actual 4.1 profiles, staged datasets, signed credits, IR and revisioned clocks validate and recover',()=>{
+test('actual 4.2 profiles, staged datasets, signed lethal credits, IR and revisioned clocks validate and recover',()=>{
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});
   const binary=fileURLToPath(new URL('../.build/test_core41',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
@@ -23,14 +23,15 @@ int main(){
   for(const char* bad:{"","TOOLONG8","lower","A\n","é"})assert(!validName41(bad));
   for(const char* good:{"A","ANGELA","A B-0_","1234567"})assert(validName41(good));
   assert(profile.setPlayerName(1,"ALICE")&&profile.namesRevision()==2);assert(profile.setPlayerName(1,"ALICE")&&profile.namesRevision()==2);
-  GameRules rules;assert(rules.valid()&&rules.respawnMs==8000&&rules.reloadMs==2000&&rules.fireIntervalMs==100&&rules.ammoMax==40&&rules.healthMax==1);
-  rules.hitFront=-321;rules.killBack=32767;uint8_t ruleBytes[32];encodeRules41(ruleBytes,rules);GameRules decoded;assert(decodeRules41(ruleBytes,32,decoded)&&decoded.hitFront==-321&&decoded.killBack==32767);
-  for(int field=0;field<8;++field){GameRules bad=rules;if(field==0)bad.respawnMs=600001;if(field==1)bad.reloadMs=99;if(field==2)bad.reloadMs=60001;if(field==3)bad.fireIntervalMs=79;if(field==4)bad.ammoMax=0;if(field==5)bad.healthMax=10;if(field==6)bad.flags=4;if(field==7)bad.reserved[0]=1;assert(!profile.setRules(bad));}
-  uint8_t packed[212];profile.encode(packed);ArenaSettings copy;assert(copy.decode(packed,212)&&!strcmp(copy.playerName(1),"ALICE"));packed[7]=1;assert(!copy.decode(packed,212)&&!strcmp(copy.playerName(1),"ALICE"));
-  profile.encode(packed);profileWrite32(packed+200,UINT32_MAX);assert(copy.decode(packed,212));assert(!copy.setPlayerName(1,"NEW")&&copy.namesRevision()==UINT32_MAX);
+  GameRules rules;assert(rules.valid()&&rules.respawnMs==8000&&rules.reloadMs==2000&&rules.fireIntervalMs==120&&rules.ammoMax==40&&rules.lives==255);
+  rules.deathFront=-321;rules.killBack=32767;uint8_t ruleBytes[32];encodeRules41(ruleBytes,rules);GameRules decoded;assert(decodeRules41(ruleBytes,32,decoded)&&decoded.deathFront==-321&&decoded.killBack==32767);
+  for(int field=0;field<8;++field){GameRules bad=rules;if(field==0)bad.respawnMs=600001;if(field==1)bad.reloadMs=99;if(field==2)bad.reloadMs=60001;if(field==3)bad.fireIntervalMs=119;if(field==4)bad.ammoMax=0;if(field==5)bad.mode=2;if(field==6)bad.flags=64;if(field==7)bad.reserved[0]=1;assert(!profile.setRules(bad));}
+  rules.flags|=RuleHoldToFire42;encodeRules41(ruleBytes,rules);assert(ruleBytes[13]&8);assert(decodeRules41(ruleBytes,32,decoded)&&decoded.holdToFire());
+  uint8_t packed[248];profile.encode(packed);ArenaSettings copy;assert(copy.decode(packed,248)&&!strcmp(copy.playerName(1),"ALICE"));packed[7]=1;assert(!copy.decode(packed,248)&&!strcmp(copy.playerName(1),"ALICE"));
+  profile.encode(packed);profileWrite32(packed+232,UINT32_MAX);assert(copy.decode(packed,248));assert(!copy.setPlayerName(1,"NEW")&&copy.namesRevision()==UINT32_MAX);
   uint8_t eeprom[768];memset(eeprom,0xa9,sizeof(eeprom));assert(!ArenaSettings::persistentAbsent(eeprom,768));assert(profile.encodePersistent(eeprom,768));for(int i=0;i<256;++i)assert(eeprom[i]==0xa9);ArenaSettings restored;assert(restored.decodePersistent(eeprom,768)&&!strcmp(restored.playerName(1),"ALICE"));
-  for(SettingsDataset kind:{NamesDataset,TeamsDataset,RulesDataset}){
-    ArenaSettings source;if(kind==NamesDataset)assert(source.setPlayerName(2,"OSCAR"));else if(kind==TeamsDataset){TeamRecord team=*source.team(3);strcpy(team.name,"TEAL");memset(team.name+5,0,3);team.rgb[0]=17;assert(source.setTeam(3,team));}else{GameRules next=source.rules();next.killFront=250;assert(source.setRules(next));}
+  for(SettingsDataset kind:{NamesDataset,TeamsDataset,RulesDataset,DefaultsDataset}){
+    ArenaSettings source;if(kind==NamesDataset)assert(source.setPlayerName(2,"OSCAR"));else if(kind==TeamsDataset){TeamRecord team=*source.team(3);strcpy(team.name,"TEAL");memset(team.name+5,0,3);team.rgb[0]=17;assert(source.setTeam(3,team));}else{GameRules next=source.rules();next.killFront=250;next.flags|=RuleDisableShootingSound42|RuleDisableKillConfirmationSound42;assert(kind==RulesDataset?source.setRules(next):source.setDefaults(next));}
     auto packets=transfer(kind,source);ArenaSettings current;SettingsReceiver receiver;receiver.authority(1,7);
     assert(receiver.receive(gunMac(1),packets.front(),0,current)==SettingsPending41);
     const size_t missing=3;for(size_t i=packets.size()-2;i>0;--i)if(i!=missing)receiver.receive(gunMac(1),packets[i],100,current);
@@ -44,12 +45,12 @@ int main(){
     receiver.authority(1,7);assert(receiver.receive(gunMac(3),packets[0],5000,current)==SettingsIgnored41);for(const auto& packet:packets)receiver.receive(gunMac(3),packet,5001,current,3);assert(receiver.candidate(current,candidate));
     receiver.cancel();receiver.receive(gunMac(1),packets[0],6000,current);receiver.receive(gunMac(1),packets[1],6001,current);Packet conflict=packets[1];conflict.value^=1;assert(receiver.receive(gunMac(1),conflict,6002,current)==SettingsRejected41);
   }
-  ScoreLedger victim,shooter;victim.reset(5);shooter.reset(5);GameRules scoring;scoring.hitFront=10;
+  ScoreLedger victim,shooter;victim.reset(5);shooter.reset(5);GameRules scoring;
   assert(victim.award(1,1,true,false,scoring));Packet credit;assert(victim.credit(1,credit)&&shooter.receive(2,1,credit)&&shooter.points()==100);assert(!shooter.receive(2,1,credit));
   scoring.killFront=333;assert(victim.award(1,1,true,false,scoring)&&victim.credit(1,credit)&&shooter.receive(2,1,credit)&&shooter.points()==433);
   assert(victim.award(1,2,true,true,scoring)&&victim.credit(1,credit)&&shooter.receive(2,1,credit)&&shooter.points()==383);
-  assert(shooter.death(false)&&shooter.points()==333&&shooter.death(true)&&shooter.points()==333);
-  uint8_t ledgerBytes[128];shooter.encode(ledgerBytes);ScoreLedger ledgerCopy;assert(ledgerCopy.decode(ledgerBytes,128)&&ledgerCopy.points()==333);ledgerBytes[50]^=1;assert(!ledgerCopy.decode(ledgerBytes,128));
+  assert(shooter.death(1,scoring)&&shooter.points()==333&&shooter.death(2,scoring)&&shooter.points()==283);
+  uint8_t ledgerBytes[128];shooter.encode(ledgerBytes);ScoreLedger ledgerCopy;assert(ledgerCopy.decode(ledgerBytes,128)&&ledgerCopy.points()==283);ledgerBytes[50]^=1;assert(!ledgerCopy.decode(ledgerBytes,128));
   ScoreLedger large;large.reset(5);large.encode(ledgerBytes);profileWrite32(ledgerBytes+48,INT32_MAX);profileWrite16(ledgerBytes+102,1);profileWrite32(ledgerBytes+120,profileCrc41(ledgerBytes,120));assert(large.decode(ledgerBytes,128));Packet extra(EarnedCredit,1);extra.term=(1u<<16)|1;extra.inSession(5);assert(!large.receive(2,1,extra)&&large.overflowed()&&large.points()==INT32_MAX);
   victim.encode(ledgerBytes);profileWrite16(ledgerBytes+84,UINT16_MAX);profileWrite32(ledgerBytes+120,profileCrc41(ledgerBytes,120));assert(victim.decode(ledgerBytes,128));assert(!victim.award(1,1,false,false,scoring)&&victim.given(1).revision==UINT16_MAX);
   Shot shot;for(uint8_t sequence=0;sequence<16;++sequence){const uint32_t word=encodeShot(9,1,2,7,0,sequence);assert(decodeShot(word,shot)&&shot.sequence==sequence&&shot.role==2);for(uint8_t bit=0;bit<32;++bit)assert(!decodeShot(word^(1u<<bit),shot));for(uint8_t side=1;side<=2;++side){uint8_t decodedSide;assert(decodeHit(encodeHit(word,side,0),shot,decodedSide)&&decodedSide==side&&shot.sequence==sequence);}}

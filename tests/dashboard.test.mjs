@@ -2,14 +2,15 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {rankPlayers,deviceState,confirmed,uptime,scoreKnown,playerRoster,playerSignals,canReturnToBase,equipmentLamp,targetAssociated,playerKit,unpairedTargets,withUpdateStatus,firmwareVersion,firmwareLabel,playerCardStyle,ready} from '../web/model.mjs';
-import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES} from '../web/arena.mjs';
+import {rankPlayers,deviceState,confirmed,uptime,scoreKnown,playerRoster,playerSignals,equipmentLamp,targetAssociated,playerKit,unpairedTargets,withUpdateStatus,firmwareVersion,firmwareLabel,playerCardStyle,ready} from '../web/model.mjs';
+import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS} from '../web/arena.mjs';
 import {decodeCommand,rulesFromBytes} from '../web/control-wire.mjs';
-const arena41=()=>({names:[...DEFAULT_NAMES],teams:structuredClone(DEFAULT_TEAMS),rules:{...DEFAULT_RULES},revisions:{names:1,teams:1,rules:1}});
-const snapshot41=(devices=[],extra={})=>({demo:false,controlVersion:1,firmware:'4.1',hostPlayer:1,mainPlayer:1,mainTerm:1,mainReady:true,channel:1,match:12,arena:arena41(),devices,...extra});
+const arena41=()=>({names:[...DEFAULT_NAMES],teams:structuredClone(DEFAULT_TEAMS),rules:{...DEFAULT_RULES},defaults:{...DEFAULT_RULES},revisions:{names:1,teams:1,rules:1,defaults:1}});
+const snapshot41=(devices=[],extra={})=>({demo:false,controlVersion:2,firmware:'4.2',hostPlayer:1,mainPlayer:1,mainTerm:1,mainReady:true,channel:1,match:12,arena:arena41(),devices,...extra});
 
 const asScript=path=>readFileSync(new URL(path,import.meta.url),'utf8').replace(/^import .*?;\n/gm,'').replace(/^export /gm,'');
 const controlScript=asScript('../web/control-wire.mjs'),arenaScript=asScript('../web/arena.mjs');
+const historyScript=asScript('../web/history.mjs');
 const model=asScript('../web/model.mjs');
 const demoScript=asScript('../web/demo.mjs');
 const updatesScript=readFileSync(new URL('../web/updates.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
@@ -18,43 +19,124 @@ function page(fetch=async()=>{throw new Error('offline');},android=false,clock=D
   const elements=new Map();
   const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',dataset:{},style:{},className:'',hidden:false,disabled:false,handlers:{},showModal(){this.open=true;},close(){this.open=false;},addEventListener(event,handler){this.handlers[event]=handler;},focus(){this.focused=true;},classList:{toggle(){}},setAttribute(){}});return elements.get(id);};
   const timers=[];
-  const context=vm.createContext({fetch,isAndroid:android,Uint8Array,Uint32Array,ArrayBuffer,DataView,URLSearchParams,AbortSignal,AbortController,Date:clock,Blob,URL,structuredClone,clearTimeout(){},location:{hash:'',hostname,search},confirm(){return true;},setTimeout(handler,delay){timers.push({handler:handler.name,delay});if(runShortTimers&&delay<=750)queueMicrotask(handler);},document:{getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
-  vm.runInContext(controlScript+'\n'+arenaScript+'\n'+model+'\n'+demoScript+'\n'+updatesScript+'\n'+script,context);
+  const context=vm.createContext({fetch,isAndroid:android,Uint8Array,Uint32Array,ArrayBuffer,DataView,URLSearchParams,AbortSignal,AbortController,Date:clock,Blob,URL,structuredClone,clearTimeout(){},location:{hash:'',hostname,search},confirm(){return true;},setTimeout(handler,delay){timers.push({handler:handler.name,delay,callback:handler});if(runShortTimers&&delay<=750)queueMicrotask(handler);},navigator:{clipboard:{async writeText(){}}},document:{addEventListener(){},getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
+  vm.runInContext(controlScript+'\n'+arenaScript+'\n'+model+'\n'+historyScript+'\n'+demoScript+'\n'+updatesScript+'\n'+script,context);
   vm.runInContext('meta='+JSON.stringify(snapshot41()),context);
   return {elements,timers,run(code){return vm.runInContext(code,context);}};
 }
-const gun={kind:'gun',protocol:5,firmwareCode:401,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1},actionFresh:true,actionKnown:true,hasSavedKit:true,health:1,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
-const outGun={...gun,playing:1,alive:0,respawns:0,remainingMs:60000,usedBaseReturns:0,rules:{respawns:3,returns:2}};
-test('base return requires a ready eliminated player with a known allowance and clock',()=>{
-  assert.equal(canReturnToBase(outGun),true);
-  for(const change of [{online:false},{statusFresh:false},{front:0},{back:0},{protocol:4},{playing:0},{alive:1},{respawns:1},{usedBaseReturns:null},{usedBaseReturns:2},{usedBaseReturns:-1},{rules:null},{rules:{returns:256}},{remainingMs:null},{match:0}])assert.equal(canReturnToBase({...outGun,...change}),false);
-});
-test('base-return confirmation requires exact counter advancement in the same round',()=>{
-  const request={players:[1],action:'base-return',match:12,previousReturns:0};
-  assert.equal(confirmed(request,[{...outGun,alive:1,usedBaseReturns:1}]),true);
-  for(const change of [{alive:0},{match:13},{usedBaseReturns:0},{usedBaseReturns:2},{statusFresh:false}])assert.equal(confirmed(request,[{...outGun,alive:1,usedBaseReturns:1,...change}]),false);
-  assert.equal(confirmed({...request,previousReturns:undefined},[{...outGun,alive:1,usedBaseReturns:1}]),false);
-});
-test('only eliminated players get the game return button; unknown counts disable it',()=>{
-  const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([outGun])+';render()');
-  let button=p.elements.get('players').innerHTML.match(/data-action="base-return"([^>]*)>/);assert.ok(button);assert.ok(!button[1].includes('disabled'));
-  p.run('devices='+JSON.stringify([{...outGun,usedBaseReturns:null}])+';render()');button=p.elements.get('players').innerHTML.match(/data-action="base-return"([^>]*)>/);assert.ok(button[1].includes('disabled'));
-  p.run('devices='+JSON.stringify([gun])+';render()');assert.ok(!p.elements.get('players').innerHTML.includes('data-action="base-return"'));
-});
-test('demo base return is local and preserves the round clock and score',async()=>{
-  let calls=0;const p=page(async()=>{calls++;assert.fail('must not access hardware');});
-  p.run('dataMode="demo";devices=demo.snapshot().devices;meta=demo.snapshot();feedHealthy=true;selected=3');
-  const before=p.run('demo.snapshot().devices.find(d=>d.kind==="gun"&&d.id===3)');
-  await p.run('control("base-return",3)');
-  const after=p.run('demo.snapshot().devices.find(d=>d.kind==="gun"&&d.id===3)');
-  assert.equal(after.alive,1);assert.equal(after.respawns,3);assert.equal(after.usedBaseReturns,before.usedBaseReturns+1);
-  assert.equal(after.score,before.score);assert.equal(after.match,before.match);assert.equal(after.remainingMs,before.remainingMs);assert.equal(calls,0);
-  await p.run('poll()');assert.equal(p.elements.get('notice').textContent,'Demo state updated');
-});
+const gun={kind:'gun',protocol:5,firmwareCode:402,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},actionFresh:true,actionKnown:true,hasSavedKit:true,shots:10,shotsKnown:true,adminRevision:1,disabled:false,paused:false,enabled:true,cheats:0,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
 test('every static dashboard hook exists in its HTML',()=>{
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   const hooks=[...readFileSync(new URL('../web/app.js',import.meta.url),'utf8').matchAll(/byId\(['"]([^'"]+)['"]\)/g)].map(match=>match[1]);
   for(const hook of new Set(hooks))assert.ok(html.includes('id="'+hook+'"'),hook+' must exist');
+});
+test('compact connection modes expose actual route facts and source consent, not configured guesses',async()=>{
+  const source={mode:'home',status:'connected',needsConsent:false,route:{transport:'wifi',kind:'home',hostPlayer:8,ssid:'Actual joined LAN',origin:'http://192.168.2.40',port:null}};
+  const p=page(async path=>({ok:true,json:async()=>path==='/api/source'?source:{demo:false,devices:[]}}));await p.run('loadSourceHint()');
+  assert.match(p.elements.get('connectionStatus').textContent,/Home Wi-Fi · G08 · Actual joined LAN · 192\.168\.2\.40/);assert.doesNotMatch(p.elements.get('connectionStatus').textContent,/Somerville|Gun 05/);
+  p.run('sourceInfo={mode:"auto",status:"idle",needsConsent:true,route:null};renderConnection()');assert.equal(p.elements.get('usbConsent').hidden,false);
+});
+test('Real bootstrap attempts Auto once only for an idle source, never for Demo or an already connected route',async()=>{
+  let writes=0;const p=page(async(path,options)=>{if(options?.method==='POST')writes++;return {ok:true,json:async()=>path==='/api/source'?{mode:'auto',status:'idle',route:null}:snapshot41()};});
+  await p.run('bootstrapConnection()');assert.equal(writes,1);
+  p.run('dataMode="demo"');await p.run('bootstrapConnection()');assert.equal(writes,1);
+});
+test('hot team assignment is applied explicitly and preserves current match, clock, lives and scores',async()=>{
+  const p=page();p.run('dataMode="demo";meta=demo.snapshot();devices=meta.devices;feedHealthy=true;openSettings(1);byId("teamChoice").value=3');const before=p.run('structuredClone(devices[0])');assert.equal(p.elements.get('saveSettings').disabled,false);await p.run('saveSettings({preventDefault(){}})');await p.run('poll()');const after=p.run('devices[0]');assert.equal(after.team,3);for(const key of ['match','remainingMs','respawns','score','kills','deaths'])assert.equal(after[key],before[key]);
+});
+test('mode pills choose explicit drafts, unlimited ammo disables only capacity, and Score/Lives fields stay distinct',()=>{
+  const p=page();p.run('fillRules(presetRules("lives"))');assert.equal(p.elements.get('livesRuleField').hidden,false);assert.equal(p.elements.get('durationRuleField').hidden,true);assert.equal(p.elements.get('ruleMinutes').value,0);
+  p.run('fillRules(presetRules("score"));byId("ammoUnlimited").checked=true;updateRuleMode()');assert.equal(p.elements.get('ruleAmmo').disabled,true);assert.equal(p.elements.get('ruleReload').disabled,true);assert.equal(p.elements.get('ruleAmmo').value,40);assert.equal(p.elements.get('ruleReload').value,2000);assert.equal(p.elements.get('livesRuleField').hidden,true);assert.equal(p.elements.get('durationRuleField').hidden,false);
+  p.run('byId("ammoUnlimited").checked=false;updateRuleMode()');assert.equal(p.elements.get('ruleReload').disabled,false);assert.equal(p.elements.get('ruleReload').value,2000);
+});
+test('sound toggles encode independently as complete draft rules and do not send controls',()=>{
+  const p=page(async()=>assert.fail('Draft changes must not send'));p.run('fillRules(DEFAULT_RULES);byId("disableShootingSound").checked=true;byId("disableKillConfirmationSound").checked=true');assert.equal(p.run('readRules().disableShootingSound'),true);assert.equal(p.run('readRules().disableKillConfirmationSound'),true);assert.equal(p.run('rulesBytes(readRules())[13]&48'),48);assert.equal(p.run('meta.arena.rules.disableShootingSound'),false);
+});
+test('demo presets seed four editable records; selecting, editing, saving and deleting stay local',async()=>{
+  let calls=0;const p=page(async()=>{calls++;assert.fail('Demo presets must not reach a real adapter');});p.run('dataMode="demo";openRules();choosePreset("preset:quiet-score")');assert.equal(p.run('presets.length'),4);assert.equal(p.elements.get('disableShootingSound').checked,true);assert.equal(p.elements.get('disableKillConfirmationSound').checked,true);assert.equal(p.run('meta.arena.rules.disableShootingSound'),false);
+  p.run('byId("ruleAmmo").value=47;markPresetCustom()');assert.equal(p.elements.get('presetChoice').value,'custom');assert.equal(p.elements.get('savePreset').textContent,'Update preset');await p.run('savePreset()');assert.equal(p.run('demoPresets.find(p=>p.id==="quiet-score").rules.ammoMax'),47);assert.equal(p.run('meta.arena.rules.ammoMax'),40);
+  p.run('choosePreset("new");byId("presetName").value="Night game"');await p.run('savePreset()');assert.equal(p.run('demoPresets.length'),5);const id=p.run('presetEditId');await p.run('deletePreset()');assert.equal(p.run('demoPresets.some(p=>p.id==="'+id+'")'),false);assert.equal(p.run('demoPresets.length'),4);assert.equal(p.elements.get('ruleAmmo').value,47);assert.equal(calls,0);
+});
+test('Enter in the preset name saves locally instead of submitting hardware rules',async()=>{
+  const p=page(async()=>assert.fail('Demo preset must not submit hardware'));p.run('dataMode="demo";openRules();choosePreset("new");byId("presetName").value="Keyboard preset"');let prevented=false;await p.elements.get('presetName').handlers.keydown({key:'Enter',preventDefault(){prevented=true;}});assert.equal(prevented,true);assert.equal(p.run('demoPresets.some(p=>p.name==="Keyboard preset")'),true);assert.equal(p.run('pendingSetting'),null);assert.equal(p.run('meta.arena.rules.ammoMax'),40);
+});
+test('Real preset changes use only local preset routes, require acknowledged saves and never Apply implicitly',async()=>{
+  let list=structuredClone(DEFAULT_PRESETS),reads=0,writes=[];const p=page(async(path,options)=>{assert.equal(path,'/api/presets');if(options?.method==='POST'){const body=JSON.parse(options.body);writes.push(body);assert.equal(options.headers['X-LaserGame-Control'],'1');if(body.action==='save')list=list.map(entry=>entry.id===body.preset.id?body.preset:entry);else list=list.filter(entry=>entry.id!==body.id);}else reads++;return {ok:true,json:async()=>({version:1,presets:list})};});
+  p.run('fillRules(DEFAULT_RULES)');await p.run('loadPresets()');p.run('choosePreset("preset:classic-score");byId("ruleReload").value=3000;markPresetCustom()');await p.run('savePreset()');assert.equal(writes.length,1);assert.equal(writes[0].action,'save');assert.equal(writes[0].preset.rules.reloadMs,3000);assert.equal(p.run('meta.arena.rules.reloadMs'),2000);await p.run('deletePreset()');assert.equal(writes[1].action,'delete');assert.equal(reads,1);
+});
+test('offline presets/rules are editable locally while every hardware rule operation remains locked',async()=>{
+  let writes=0;const p=page(async(path,options)=>{assert.equal(path,'/api/presets');if(options?.method==='POST')writes++;return {ok:true,json:async()=>({version:1,presets:DEFAULT_PRESETS})};});p.run('feedHealthy=false;devices=[];render();openRules()');await new Promise(setImmediate);assert.equal(p.elements.get('rulesButton').disabled,false);assert.equal(p.elements.get('hotRulesControls').disabled,false);for(const id of ['applyRules','makeDefault','resetRules'])assert.equal(p.elements.get(id).disabled,true);
+  p.run('byId("ruleReload").value=3500');await p.run('saveRules({preventDefault(){}})');await p.run('defaultRules("defaults")');await p.run('defaultRules("resetRules")');assert.equal(writes,0);
+});
+test('unknown connection never displays an assumed gun address in the footer',()=>{
+  const p=page();p.run('sourceInfo={mode:"auto",status:"idle",route:null};byId("hostAddress").textContent="192.168.4.1";renderConnection()');assert.equal(p.elements.get('hostAddress').hidden,true);assert.equal(p.elements.get('hostAddress').textContent,'');
+});
+test('preset saves reject invalid names/rules, surface errors and do not claim success for a missing reply',async()=>{
+  let posts=0;const p=page(async(path,options)=>{if(options?.method==='POST')posts++;return {ok:false,status:503,text:async()=> 'Preset storage failed'};});p.run('fillRules(DEFAULT_RULES);presetChoice="new";byId("presetName").value=""');await p.run('savePreset()');assert.equal(posts,0);assert.match(p.elements.get('presetsStatus').textContent,/1–40/);p.run('byId("presetName").value="Broken";byId("ruleAmmo").value=100');await p.run('savePreset()');assert.equal(posts,0);p.run('byId("ruleAmmo").value=40');await p.run('savePreset()');assert.equal(posts,1);assert.match(p.elements.get('presetsStatus').textContent,/failed/);assert.notEqual(p.elements.get('presetsStatus').textContent,'Preset saved');
+});
+test('presets are not polled with equipment, and stale source replies cannot populate a new source',async()=>{
+  let resolve;const p=page(path=>{assert.equal(path,'/api/presets');return new Promise(done=>{resolve=done;});});const loading=p.run('loadPresets()');p.run('generation++;presets=[]');resolve({ok:true,json:async()=>({version:1,presets:DEFAULT_PRESETS})});await loading;assert.equal(p.run('presets.length'),0);assert.equal(p.run('presetBusy'),false);
+});
+test('mode switching is a local draft action without a second confirmation or hardware command',()=>{
+  const p=page(async()=>assert.fail('Draft changes must not send'));p.run('fillRules(presetRules("score"));confirm=()=>{throw new Error("No mode confirmation")};selectRuleMode("lives")');assert.equal(p.elements.get('ruleMode').value,'lives');assert.equal(p.elements.get('ruleLives').value,5);assert.equal(p.elements.get('ruleMinutes').value,0);assert.equal(p.run('meta.arena.rules.mode'),'score');
+});
+test('Demo stop, Apply Lives and Start render remaining lives per player and side, with an explicit untimed clock',async()=>{
+  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');p.run('openRules();selectRuleMode("lives")');await p.run('saveRules({preventDefault(){}})');await p.run('poll()');await p.run('control("start")');await p.run('poll()');
+  assert.equal(p.run('meta.meta.mode'),'lives');assert.equal(p.elements.get('gameValueLabel').textContent,'Lives remaining');assert.equal((p.elements.get('players').innerHTML.match(/class="numeric score">5<\/td>/g)??[]).length,3);assert.match(p.elements.get('teamStandings').innerHTML,/RED[^]*team-score mono">10<[^]*Lives remaining/);assert.match(p.elements.get('teamStandings').innerHTML,/BLUE[^]*team-score mono">5<[^]*Lives remaining/);assert.doesNotMatch(p.elements.get('players').innerHTML,/ HP/);
+  assert.equal(p.elements.get('gameTimer').textContent,'Untimed');assert.equal(p.elements.get('addTime').hidden,true);assert.equal(p.elements.get('subtractTime').disabled,true);
+});
+test('authoritative Lives reports do not need known points for life, K/D or exact-shot accuracy',()=>{
+  const snapshot=snapshot41([{...gun,playing:1,lives:2,score:null,scoreFresh:false,statsFresh:true,kills:2,deaths:1,shotsKnown:true,shots:4}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:false,participantMask:1,mode:'lives',rulesRevision:1},arena:{...arena41(),rules:{...DEFAULT_RULES,mode:'lives',lives:5,minutes:0}}});
+  const p=page();p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;render()');assert.equal(p.elements.get('gameValueLabel').textContent,'Lives remaining');assert.match(p.elements.get('players').innerHTML,/class="numeric score">2<\/td>/);assert.match(p.elements.get('players').innerHTML,/2 \/ 1/);assert.match(p.elements.get('players').innerHTML,/50%/);assert.equal(p.elements.get('killCount').textContent,'2');
+  p.run('devices[0].online=false;render()');assert.match(p.elements.get('players').innerHTML,/class="numeric score">—<\/td>/);assert.doesNotMatch(p.elements.get('players').innerHTML,/Eliminated/);assert.equal(p.elements.get('gameState').textContent,'Game status unknown');
+});
+test('timed Lives with missing clock reports stays syncing, not untimed or restarted',()=>{
+  const snapshot=snapshot41([{...gun,playing:1,lives:5,remainingMs:null}],{meta:{descriptorKnown:true,mode:'lives',gameEnded:false},arena:{...arena41(),rules:{...DEFAULT_RULES,mode:'lives',lives:5,minutes:10}}});const p=page();p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;render()');assert.equal(p.elements.get('gameTimer').textContent,'—');assert.equal(p.elements.get('gameClockHint').textContent,'Clock syncing');assert.equal(p.elements.get('addTime').disabled,true);assert.equal(p.elements.get('addTime').hidden,false);
+});
+test('info popup is placed inside its modal top layer, not hidden behind the backdrop',()=>{
+  const p=page();p.run('dialogShell={appendChild(node){this.child=node;node.parentElement=this;}};infoButton={dataset:{info:"120 ms radio floor"},closest(){return dialogShell;}};showInfo(infoButton)');assert.equal(p.run('byId("infoPopover").parentElement===dialogShell'),true);assert.equal(p.elements.get('infoPopover').hidden,false);assert.equal(p.elements.get('infoPopover').textContent,'120 ms radio floor');
+});
+test('global Stop automatically opens a completed result once, including incomplete reports',async()=>{
+  const p=page();p.run('dataMode="demo"');await p.run('poll()');p.run('selectView("game");devices[0].scoreFresh=false');await p.run('control("stop",null,true)');await p.run('poll()');assert.equal(p.run('currentView'),'history');assert.equal(p.elements.get('resultPanel').hidden,false);assert.match(p.elements.get('resultContent').innerHTML,/RED wins/);
+  assert.equal(p.elements.get('teamsButton').hidden,true);assert.equal(p.elements.get('synchronizeGame').hidden,true);assert.match(p.elements.get('resultContent').innerHTML,/result-complete/);assert.match(p.elements.get('resultContent').innerHTML,/37%/);assert.match(p.elements.get('resultContent').innerHTML,/result-heading[^]*background:rgb/);
+  p.run('selectView("scores")');await p.run('poll()');assert.equal(p.run('currentView'),'scores');assert.equal(p.elements.get('teamsButton').hidden,false);
+});
+test('an observed terminal game with missing reports opens a nice incomplete result, never a fake winner',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun,online:false,statusFresh:false,scoreFresh:false}],{meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  const p=page(async(path,options)=>({ok:true,json:async()=>options?.method==='POST'?{saved:true}:{version:1,games:[]}}));p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;lastActiveGameId="'+id+'";observedGames.add("real:'+id+'");selectView("game")');const pendingArchive=p.run('archiveConfirmedResult()');assert.match(p.elements.get('resultContent').innerHTML,/Finalizing result/);p.timers.find(timer=>timer.delay===2200).callback();await pendingArchive;
+  assert.equal(p.run('currentView'),'history');assert.equal(p.elements.get('resultPanel').hidden,false);assert.match(p.elements.get('resultContent').innerHTML,/Incomplete result/);assert.doesNotMatch(p.elements.get('resultContent').innerHTML,/ wins/);
+});
+test('an unobserved terminal descriptor cannot archive current future settings as an old result',async()=>{
+  let posts=0;const p=page(async(path,options)=>{if(options?.method==='POST')posts++;return {ok:false,text:async()=> 'No saved result'};});p.run('meta={...demo.snapshot(),demo:false};meta.meta.gameEnded=true;meta.arena.rules.reloadMs=9000');const pendingArchive=p.run('archiveConfirmedResult()');await Promise.resolve();assert.equal(posts,0);assert.equal(p.run('completedResults.size'),0);p.timers.find(timer=>timer.delay===2200).callback();await pendingArchive;assert.equal(posts,0);assert.equal(p.run('completedResults.size'),0);
+});
+test('Real result waits for final credits, freezing only identity/profile/date until settled metrics arrive',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun,score:100}],{meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});let saved=null;
+  const p=page(async(path,options)=>{if(path==='/api/result')return {ok:false,text:async()=> 'Result not mounted'};if(options?.method==='POST')saved=JSON.parse(options.body);return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};});
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;lastActiveGameId="'+id+'";observedGames.add("real:'+id+'")');const request=p.run('archiveConfirmedResult()');assert.equal(saved,null);assert.equal(p.run('completedResults.get("real:'+id+'").players[0].score'),null);assert.equal(p.run('completedResults.get("real:'+id+'").winner'),null);
+  p.run('meta.devices[0].score=150;meta.devices[0].kills=5;meta.arena.rules.reloadMs=9000;meta.arena.names[0]="SALLY"');p.timers.find(timer=>timer.delay===2200).callback();await request;assert.equal(saved.players[0].score,150);assert.equal(saved.players[0].name,'MICHAEL');assert.equal(saved.rules.reloadMs,2000);assert.deepEqual(saved.winner,{kind:'player',id:1});assert.doesNotMatch(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('advanced connection is explicit and Wi-Fi never forwards a leftover USB password',async()=>{
+  let body;const p=page(async(path,options)=>{if(path==='/api/connect')body=JSON.parse(options.body);return {ok:true,json:async()=>({mode:'gun',status:'connected',route:{transport:'wifi',kind:'gun',origin:'http://192.168.4.1'},demo:false,devices:[]})};});
+  p.run('advancedConnection=true;connectionMode="gun";byId("realAddress").value="http://192.168.4.1";byId("realPassword").value="leftover"');await p.run('connectMode("gun")');assert.equal(body.mode,'gun');assert.equal(body.origin,'http://192.168.4.1');assert.ok(!('password' in body));
+});
+test('admin controls wait for revisioned reports and individual lights work during play',async()=>{
+  const p=page();p.run('dataMode="demo";meta=demo.snapshot();devices=meta.devices;feedHealthy=true;openSettings(1)');assert.equal(p.elements.get('settingsLights').disabled,false);
+  const before=p.run('devices[0].score');await p.run('control("kill",1)');assert.equal(p.run('devices[0].alive'),1);assert.notEqual(p.run('pending'),null);await p.run('poll()');assert.equal(p.run('devices[0].alive'),0);assert.equal(p.run('devices[0].score'),before);assert.equal(p.run('pending'),null);
+  await p.run('control("pause")');await p.run('poll()');assert.equal(p.run('meta.globalAdmin.paused'),true);assert.equal(p.elements.get('pauseGame').textContent,'Resume game');
+});
+test('default rules and team lights are distinct encoded datasets and confirmed only from reports',async()=>{
+  const p=page();p.run('dataMode="demo";demo.control("stop");meta=demo.snapshot();devices=meta.devices;feedHealthy=true;openRules();byId("ruleReload").value=4000');await p.run('defaultRules("defaults")');assert.equal(p.run('meta.arena.defaults.reloadMs'),2000);await p.run('poll()');assert.equal(p.run('meta.arena.defaults.reloadMs'),4000);assert.equal(p.run('meta.arena.rules.reloadMs'),2000);
+  await p.run('defaultRules("resetRules")');await p.run('poll()');assert.equal(p.run('meta.arena.rules.reloadMs'),4000);
+  p.run('openTeams();teamsDraft[1].lightsOff=true');await p.run('saveTeamEntry(1)');await p.run('poll()');assert.equal(p.run('meta.arena.teams[1].lightsOff'),true);
+});
+test('debug copy completes only after clipboard resolution, and demo stays entirely local',async()=>{
+  let reads=0;const p=page(async()=>{reads++;return {ok:true,json:async()=>({inventory:[],source:{route:null},capturedAt:null})};});
+  p.run('navigator.clipboard.writeText=async()=>{throw new Error("denied")};');await p.run('copyDebug("inventory")');assert.equal(p.elements.get('debugCopyStatus').textContent,'denied');assert.equal(reads,1);
+  p.run('dataMode="demo";navigator.clipboard.writeText=async()=>{}');await p.run('copyDebug("bundle")');assert.equal(p.elements.get('debugCopyStatus').textContent,'Copied');assert.equal(reads,1);
+});
+test('terminal result archive is idempotent, demo-local, and keeps end settings after edits',async()=>{
+  const p=page(async()=>assert.fail('Demo result must not reach real history'));p.run('dataMode="demo";demo.control("stop");meta=demo.snapshot();devices=meta.devices');await p.run('archiveConfirmedResult()');await p.run('archiveConfirmedResult()');assert.equal(p.run('demoHistories.length'),1);
+  p.run('meta.arena.rules.reloadMs=9000;meta.arena.names[0]="SALLY"');await p.run('archiveConfirmedResult()');assert.equal(p.run('demoHistories[0].rules.reloadMs'),2000);assert.equal(p.run('demoHistories[0].players[0].name'),'MICHAEL');assert.match(p.elements.get('resultContent').innerHTML,/RED wins/);
 });
 test('hot rules editor uses the reported arena friendly-fire setting',()=>{
   const p=page();p.run('meta.arena.rules.friendlyFire=false;openRules()');assert.equal(p.elements.get('friendlyFire').checked,false);
@@ -123,7 +205,7 @@ test('match stop confirmation is nonblocking and waits for actual reports',async
 });
 test('stale target pairing is not reported as linked',()=>{
   assert.equal(deviceState({kind:'target',online:false,linked:1}),'Offline');
-  const p=page();p.run('devices='+JSON.stringify([{kind:'target',protocol:5,id:2,mac:'32:32:32:32:50:02',position:'Back',online:true,linked:0,paired:1,gun:1,age:0}]));p.run('render()');assert.match(p.elements.get('targets').innerHTML,/Unpaired/);assert.match(p.elements.get('unpairedTargetOverview').innerHTML,/Target 2/);
+  const p=page();p.run('devices='+JSON.stringify([{kind:'target',protocol:5,id:2,mac:'32:32:32:32:50:02',position:'Back',online:true,linked:0,paired:1,gun:1,age:0}]));p.run('render()');assert.match(p.elements.get('targets').innerHTML,/Unpaired/);assert.match(p.elements.get('unpairedTargetOverview').innerHTML,/Back 2/);
 });
 test('legacy protocol is a visible update requirement',()=>{assert.equal(deviceState({...gun,protocol:3}),'Update firmware');});
 test('uptime format is consistent and unknown values stay unknown',()=>{assert.equal(uptime(3661),'01:01:01');assert.equal(uptime(null),'—');});
@@ -144,7 +226,7 @@ test('setup topics are served by the website, not embedded in firmware',()=>{
 test('all nine player slots have three independent signals',()=>{
   const roster=playerRoster([gun]);
   assert.equal(roster.length,9);assert.equal(roster[8].seen,false);
-  assert.deepEqual(playerSignals(roster[0],[]).map(s=>s.state),['on','on','on']);
+  assert.deepEqual(playerSignals(roster[0],[]).map(s=>s.state),['on','off','off']);
   assert.deepEqual(playerSignals(roster[8],[]).map(s=>s.state),['off','off','off']);
   const states=playerSignals({...gun,seen:true},[{kind:'target',protocol:5,id:2,finalized:true,gun:1,position:'Front',online:false,age:8},{kind:'target',protocol:5,id:3,finalized:true,gun:1,position:'Back',online:true,linked:false,age:0}]);
   assert.deepEqual(states.map(s=>s.state),['on','off','warn']);
@@ -174,7 +256,7 @@ test('a connection form failure survives subsequent polling errors',async()=>{
   assert.equal(p.elements.get('connectButton').disabled,false);assert.equal(p.elements.get('realPassword').value,'');
 });
 test('USB requires explicit possible-reset acknowledgement',async()=>{
-  const p=page();p.run('connectionType="usb"');
+  const p=page();p.run('connectionMode="usb";advancedConnection=true');
   await p.elements.get('connectForm').handlers.submit({preventDefault(){}});
   assert.match(p.elements.get('connectError').textContent,/restart/);
   assert.equal(p.elements.get('connectError').hidden,false);
@@ -189,7 +271,7 @@ test('Android starts in real mode with native connection instructions',()=>{
 test('Wi-Fi connection submits no password or host number',async()=>{
   let data;const p=page(async(url,options)=>{if(url==='/api/connect')data=JSON.parse(options.body);return {ok:true,json:async()=>url==='/api/connect'?{connected:true}:{demo:false,hostPlayer:5,devices:[]}};});
   await p.elements.get('connectForm').handlers.submit({preventDefault(){}});
-  assert.equal(data.password,'');assert.ok(!('ssid' in data));assert.ok(!('hostPlayer' in data));
+  assert.ok(!('password' in data));assert.equal(data.mode,'auto');assert.ok(!('ssid' in data));assert.ok(!('hostPlayer' in data));
 });
 test('fleet selection requires stable-power acknowledgement and demo never uploads',async()=>{
   const p=page(()=>assert.fail('Demo must not upload'));
@@ -252,7 +334,7 @@ test('a source-mode switch cannot reuse a recent feed for grace',async()=>{
   await p.run('poll()');p.run('chooseSource("demo")');good=false;p.run('chooseSource("real")');await p.run('poll()');assert.equal(p.elements.get('gunsCount').textContent,0);assert.doesNotMatch(p.elements.get('feed').textContent,/delayed/);
 });
 test('Android displays the discovered home endpoint instead of the arena address',async()=>{
-  const p=page(async()=>({ok:true,json:async()=>({demo:false,hostPlayer:1,origin:'http://192.168.1.14',devices:[gun]})}),true);
+  const p=page(async path=>({ok:true,json:async()=>path==='/api/source'?{mode:'home',status:'connected',route:{transport:'wifi',kind:'home',origin:'http://192.168.1.14',hostPlayer:1}}:{demo:false,hostPlayer:1,origin:'http://192.168.1.14',devices:[gun]}}),true);
   await p.run('poll()');assert.equal(p.elements.get('hostAddress').textContent,'192.168.1.14');
 });
 test('update selection waits for current Main control readiness',()=>{
@@ -381,7 +463,7 @@ test('receiver streaming restores only stale kit topology and stops additional m
   let calls=0,now=1000;class Clock extends Date{static now(){return now;}}
   const main={...gun,id:9,online:false,statusFresh:false,scoreFresh:false};
   const targets=[17,18].map(id=>({kind:'target',protocol:5,id,gun:9,position:id===17?'Front':'Back',finalized:true,linked:true,online:false,statusFresh:false,scoreFresh:false,firmwareCode:400}));
-  const p=page(async()=>{calls++;return {ok:true,json:async()=>({demo:false,devices:[]})};},false,Clock);
+  const p=page(async path=>{if(path==='/api/devices')calls++;return {ok:true,json:async()=>({demo:false,devices:[]})};},false,Clock);
   p.run('otaJob='+JSON.stringify({state:'uploading',hostPlayer:9,index:0,devices:[{kind:'target',id:17,state:'uploading'}],lastKnownDevices:[main,...targets]})+';otaLastReportAt=Date.now();feedErrorCode="RECEIVER_UPDATING";render()');
   assert.equal(p.elements.get('hostMode').textContent,'Streaming firmware');
   assert.match(p.elements.get('playerOverview').innerHTML,/Front 17[^]*Updating[^]*Back 18[^]*Unknown/);
@@ -408,9 +490,9 @@ test('player-card and score-row clicks open the same configuration and inspectio
 });
 test('player inspection has read-only identities, real routes, roles, targets and diagnostics',()=>{
   const targets=[17,18].map(id=>({kind:'target',id,position:id===17?'Front':'Back',gun:1,finalized:true,online:true,linked:true,protocol:5,mac:'32:32:32:32:50:'+id.toString(16),firmwareCode:400,heap:32000,gap:22,rx:50,drops:1,uptime:70}));
-  const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,firmwareCode:400,heap:24000,gap:30,rx:99,drops:0,uptime:100},...targets])+';meta={hostPlayer:1,mainPlayer:1,mainTerm:12,channel:6,home:{connected:true,ip:"192.168.1.99"},radioIdentity:{ap:"32:32:32:32:32:02"}};connectionOrigin="http://192.168.1.99";openSettings(1)');
+  const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,firmwareCode:400,heap:24000,gap:30,rx:99,drops:0,uptime:100},...targets])+';meta={hostPlayer:1,mainPlayer:1,mainTerm:12,channel:6,ap:{ssid:"LaserGame-1",ip:"192.168.4.1"},home:{connected:true,ip:"192.168.1.99"},radioIdentity:{ap:"32:32:32:32:32:02"}};connectionOrigin="http://192.168.1.99";openSettings(1)');
   const addresses=p.elements.get('playerAddresses').innerHTML;
-  for(const fact of ['Radio MAC','Factory MAC','Not reported','32:32:32:32:32:01','Main / Admin','LaserGame-1 · 192.168.4.1','http://192.168.1.99','Target 17','Target 18'])assert.ok(addresses.includes(fact),fact);
+  for(const fact of ['Radio MAC','32:32:32:32:32:01','Main / Admin','LaserGame-1 · 192.168.4.1','http://192.168.1.99','Target 17','Target 18'])assert.ok(addresses.includes(fact),fact);
   const diagnostics=p.elements.get('playerDiagnostics').innerHTML;assert.match(diagnostics,/Front 17/);assert.match(diagnostics,/Back 18/);assert.match(diagnostics,/30 ms/);assert.match(diagnostics,/99 \/ 0/);
   const modal=readFileSync(new URL('../web/index.html',import.meta.url),'utf8').split('<dialog id="settingsDialog"')[1].split('</dialog>')[0];
   assert.doesNotMatch(modal,/<input[^>]*(?:mac|sibling|targetId|factory)/i);
@@ -421,7 +503,7 @@ test('inspection remains available offline, in a match and during OTA but cannot
   for(const setup of ['devices[0].online=false','devices[0].statusFresh=false','devices[0].playing=1','pendingUpdate={fleet:true}']){
     let writes=0;const p=page(async()=>{writes++;assert.fail('read-only inspection must not send');});
     p.run('feedHealthy=true;devices='+JSON.stringify([gun])+';'+setup+';openSettings(1)');
-    assert.equal(p.elements.get('settingsDialog').open,true);assert.equal(p.elements.get('teamChoice').disabled,true);assert.equal(p.elements.get('settingsLights').disabled,true);
+    assert.equal(p.elements.get('settingsDialog').open,true);assert.equal(p.elements.get('teamChoice').disabled,setup!=='devices[0].playing=1');assert.equal(p.elements.get('settingsLights').disabled,setup!=='devices[0].playing=1');
     await p.run('saveSettings({preventDefault(){}})');assert.equal(writes,0);
   }
 });
@@ -433,7 +515,7 @@ test('hot rules send one complete transaction and wait for actual revision',asyn
   await p.run('saveRules({preventDefault(){}})');assert.equal(writes.length,1);assert.equal(p.elements.get('rulesStatus').textContent,'No changes');
 });
 test('invalid hot-rule limits never send a packed command',async()=>{
-  let writes=0;const p=page(async()=>{writes++;assert.fail('invalid rule must not be sent');});
+  let writes=0;const p=page(async(path,options)=>{if(options?.method==='POST'){writes++;assert.fail('invalid rule must not be sent');}return {ok:true,json:async()=>({version:1,presets:DEFAULT_PRESETS})};});
   p.run('feedHealthy=true;devices='+JSON.stringify([gun])+';openRules();byId("ruleAmmo").value=100');
   await p.run('saveRules({preventDefault(){}})');assert.equal(writes,0);assert.match(p.elements.get('rulesStatus').textContent,/Invalid rules/);
 });
@@ -494,7 +576,7 @@ test('receiver verification remains blue with a spinner and never claims upload 
   p.run('otaJob.state="failed";render()');assert.doesNotMatch(p.elements.get('targets').innerHTML,/status-dot transfer|Verifying/);
 });
 test('actual start opens Game, an acknowledgement alone does not',async()=>{
-  let running=false;const targets=['Front','Back'].map((position,i)=>({kind:'target',id:17+i,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:401}));
+  let running=false;const targets=['Front','Back'].map((position,i)=>({kind:'target',id:17+i,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:402}));
   const p=page(async(url,options)=>url==='/api/command'?{ok:true,json:async()=>({queued:true,status:202,code:0,requestId:decodeCommand(options.body).requestId,revision:13})}:{ok:true,json:async()=>snapshot41([{...gun,playing:running?1:0,match:running?13:12},...targets],{match:running?13:12})});
   p.run('devices='+JSON.stringify([gun,...targets])+';feedHealthy=true;render()');await p.run('control("start")');assert.equal(p.run('currentView'),'scores');
   await p.run('poll()');assert.equal(p.run('currentView'),'scores');running=true;await p.run('poll()');assert.equal(p.run('currentView'),'game');

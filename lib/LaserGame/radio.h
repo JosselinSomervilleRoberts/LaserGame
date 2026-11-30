@@ -16,9 +16,18 @@ class Radio {
   uint32_t sendErrors = 0;
   uint32_t queued = 0;
   bool ready = false;
+  Mac factoryMac;
+  bool factoryKnown=false,factoryCaptured=false;
   uint8_t channel = kChannel;
   uint32_t tunedAt=0;
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
+    if(!factoryCaptured){
+      factoryCaptured=true;
+      uint8_t raw[6]={};WiFi.macAddress(raw);const Mac candidate(raw);
+      if(candidate.valid()&&!(candidate.bytes[0]&1)&&!isGun(candidate)&&!isTarget(candidate)){
+        factoryMac=candidate;factoryKnown=true;
+      }
+    }
     head=tail=0;
     WiFi.persistent(false);
     const bool apiHost = isGun(self) && passwordConfigured();

@@ -323,10 +323,34 @@ int main() {
   CHECK(!validControl(gunMac(2), gunMac(1), Packet(Game, 1)));
   CHECK(!validControl(targetMac(1), gunMac(1), Packet(Game, 1)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(Game, 3)));
-  CHECK(validControl(hostMac(), hostMac(), Packet(RespawnTime, 255)));
-  CHECK(!validControl(hostMac(), gunMac(1), Packet(RespawnTime, 256)));
+  for(uint8_t retired:{uint8_t(40),uint8_t(41),uint8_t(42),uint8_t(43),uint8_t(46),uint8_t(60)}){
+    CHECK(!isControl(retired));
+    for(uint32_t value:{0u,1u,31u,255u,256u,UINT32_MAX})
+      CHECK(!validControl(hostMac(),hostMac(),Packet(retired,value)));
+  }
+  CHECK(validControl(hostMac(),hostMac(),Packet(LightsRule,0)));
+  CHECK(validControl(hostMac(),hostMac(),Packet(LightsRule,1)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(LightsRule, 2)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(Doom, 31)));
+  for(uint8_t flags=0;flags<16;++flags){
+    const Packet playerState(PlayerState42,(1u<<8)|flags);
+    CHECK(isControl(PlayerState42));
+    CHECK(validControl(hostMac(),hostMac(),playerState)==((flags&12)!=12));
+    CHECK(!validControl(gunMac(2),hostMac(),playerState));
+    CHECK(!validControl(targetMac(1),hostMac(),playerState));
+  }
+  CHECK(!validControl(hostMac(),hostMac(),Packet(PlayerState42,0)));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(PlayerState42,(1u<<8)|16)));
+  for(uint8_t flags=0;flags<8;++flags)
+    CHECK(validControl(hostMac(),hostMac(),Packet(GlobalState42,(2u<<8)|flags))==(flags<=3));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(GlobalState42,1)));
+  CHECK(validControl(hostMac(),hostMac(),Packet(CheatsConfig,7)));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(CheatsConfig,8)));
+  CHECK(validControl(hostMac(),hostMac(),Packet(DisconnectKit,1)));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(DisconnectKit,2)));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(255,1)));
+  CHECK(teamAssignmentScope42(true,5,5));CHECK(!teamAssignmentScope42(true,5,0));CHECK(!teamAssignmentScope42(true,5,4));
+  CHECK(!teamAssignmentScope42(true,0,0));CHECK(teamAssignmentScope42(false,5,0));CHECK(!teamAssignmentScope42(false,5,5));
   CHECK(validKill(gunMac(9), 9 | (2 << 5)));
   CHECK(!validKill(gunMac(8), 9 | (2 << 5)));
   CHECK(!validKill(gunMac(9), 9));

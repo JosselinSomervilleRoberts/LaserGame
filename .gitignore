@@ -1,5 +1,6 @@
 .pio/
 .build/
+.local/
 .DS_Store
 __pycache__/
 config/secrets.h

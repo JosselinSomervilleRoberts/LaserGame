@@ -1,0 +1,60 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,mkdirSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+test('actual held firing counts completed game frames, respects 120 ms, and never repeats pairing or empty IR',()=>{
+  const source=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
+  const start=source.indexOf('void shoot() {'),end=source.indexOf('\nvoid estTouche(',start);
+  assert.ok(start>=0&&end>start);
+  mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});
+  const binary=fileURLToPath(new URL('../.build/test_firing42',import.meta.url));
+  const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:`
+#include <cassert>
+#include <vector>
+#include "runtime_state42.h"
+#include "hits.h"
+#include "sound_events.h"
+uint32_t clockNow=1000;uint32_t millis(){return clockNow;}
+bool started=true,vivant=true,invincible=false,munitions_illim=false,rapidFire=false,isReloading=false,needRefreshMunitions=false,uiBlocked=false;
+uint8_t player=1,role=1,teamId=0,irSequence41=0;int munitions=40;uint32_t timeLastShot=0;
+lasergame::RuntimeState42 game42;lasergame::TriggerGate42 gate;
+struct {lasergame::ArenaSettings arena;}fieldConsole;
+struct {uint8_t channel=1;}radio;
+struct {bool linked=true;unsigned pairs=0;bool ready()const{return linked;}void requestPairing(uint32_t){++pairs;}}connection;
+struct IrCall{uint32_t at,word;};std::vector<IrCall> emitted;unsigned shotSounds=0,emptySounds=0;
+struct {void sendNEC(uint32_t word){emitted.push_back({clockNow,word});clockNow+=108;}}irsend;
+bool uiBlocksActions41(){return uiBlocked;}
+void queueSound41(lasergame::SoundEvent41 event){if(event==lasergame::SoundEvent41::Shot)++shotSounds;else if(event==lasergame::SoundEvent41::Empty)++emptySounds;}
+void cancelSound41(lasergame::SoundEvent41){}
+${source.slice(start,end)}
+void reset(bool hold,bool playing=true){clockNow=1000;timeLastShot=0;started=playing;vivant=true;isReloading=uiBlocked=false;munitions=40;
+  invincible=munitions_illim=rapidFire=false;connection.linked=true;connection.pairs=0;emitted.clear();shotSounds=emptySounds=0;
+  fieldConsole.arena=lasergame::ArenaSettings();lasergame::GameRules rules;if(hold)rules.flags|=lasergame::RuleHoldToFire42;assert(fieldConsole.arena.setRules(rules));
+  game42=lasergame::RuntimeState42();if(playing)game42.begin(30,rules,clockNow);gate=lasergame::TriggerGate42();gate.poll(false,true,false);
+}
+void heldUntil(uint32_t deadline){while(clockNow<=deadline){
+  const auto& rules=fieldConsole.arena.rules();const bool eligible=!uiBlocked&&(!started||(vivant&&connection.ready()&&!game42.blocked()));
+  const bool repeat=started&&rules.holdToFire()&&(munitions>0||game42.unlimited(rules))&&!isReloading;
+  const uint32_t interval=!started||rapidFire?120:rules.fireIntervalMs;
+  if(gate.poll(true,eligible,repeat)&&lasergame::elapsed(clockNow,timeLastShot,interval))shoot();clockNow+=4;
+}}
+int main(){
+  reset(true);heldUntil(3000);assert(emitted.size()==17&&game42.shots==17&&munitions==23&&shotSounds==17);
+  for(size_t i=0;i<emitted.size();++i){lasergame::Shot shot;assert(lasergame::decodeShot(emitted[i].word,shot)&&shot.weapon==1);if(i)assert(emitted[i].at-emitted[i-1].at>=120);}
+  reset(false);heldUntil(3000);assert(emitted.size()==1&&game42.shots==1&&munitions==39);
+  reset(true);munitions=game42.ammo=0;heldUntil(3000);assert(emitted.empty()&&game42.shots==0&&emptySounds==1);
+  reset(true,false);heldUntil(3000);assert(emitted.size()==1&&connection.pairs==1&&game42.shots==0&&munitions==40&&shotSounds==1);
+  lasergame::Shot pairing;assert(lasergame::decodeShot(emitted[0].word,pairing)&&pairing.weapon==0);
+  reset(true);game42.globalPaused=true;heldUntil(1300);assert(emitted.empty());game42.globalPaused=false;heldUntil(1600);assert(emitted.empty());
+  gate.poll(false,true,true);heldUntil(1800);assert(!emitted.empty()); // Release after pause is mandatory.
+  reset(true);connection.linked=false;heldUntil(1300);assert(emitted.empty());connection.linked=true;heldUntil(1600);assert(emitted.empty());
+  reset(true);uiBlocked=true;heldUntil(1300);assert(emitted.empty());uiBlocked=false;heldUntil(1600);assert(emitted.empty());
+  reset(true);vivant=false;heldUntil(1300);assert(emitted.empty());vivant=true;heldUntil(1600);assert(emitted.empty());
+  reset(true);rapidFire=true;game42.cheats=4;auto rules=fieldConsole.arena.rules();rules.fireIntervalMs=5000;assert(fieldConsole.arena.setRules(rules));heldUntil(3000);assert(emitted.size()==17&&game42.shots==17);
+}
+`});
+  execFileSync(binary);
+});

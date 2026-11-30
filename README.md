@@ -29,9 +29,13 @@ Use normal `gun` or `plastron` firmware on assembled equipment.
 | --- | --- |
 | Phone → gun Wi-Fi | Join any `LaserGame-<ID>`; open the Android app. Mobile data can stay on |
 | Phone → home Wi-Fi | Join the same home network as Main; the app discovers its API automatically |
-| Laptop → gun Wi-Fi | Join any gun; connect Real to `http://192.168.4.1` |
-| Laptop → home Wi-Fi | Main joins the configured 2.4 GHz network; use **Find on home Wi-Fi** |
-| Laptop → USB | Select USB debug, choose the gun and confirm the possible reset. Monitoring selects it as Main |
+| Laptop → gun Wi-Fi | Join any gun; Auto finds the joined gun, or select Gun Wi-Fi |
+| Laptop → home Wi-Fi | Main joins the configured 2.4 GHz network; Auto or Home Wi-Fi discovers it |
+| Laptop → USB | Auto offers the connected gun, or select USB; confirm the possible reset. Monitoring selects it as Main |
+
+The compact connection bar shows the actual route. The gear contains advanced
+address/port settings; Refresh retries immediately. Auto prefers USB, joined gun
+Wi-Fi, then home discovery without changing the laptop's Wi-Fi association.
 
 Create the ignored `config/secrets.h` from the example. It contains the shared
 Wi-Fi key, private USB/update password and optional home credentials.
@@ -66,35 +70,47 @@ Ethernet or a second Wi-Fi adapter. Gun Wi-Fi itself has no internet.
   red/red/red/black/blue/black/red/blue/black/black/red, then trigger.
 
 The compact [gun screen](docs/hardware.md#gun-screen) shows links and firmware
-while idle; in-game it shows team, timer, ammo/reload/respawn, health and score.
+while idle; in-game it shows time/name, ammo and points or remaining lives.
+Admin pause/disable is explicit, while networking and transfer indications remain serviced.
 
 The monitor shows all nine player slots, three independent gun/front/back
 indicators, live scores and diagnostics. Indicators are off for offline devices,
-yellow for online/unpaired, green for confirmed pairing. Unassigned targets stay
-in a separate list; completed kits appear under their gun, not their target IDs.
+yellow for online/unassigned, green for confirmed gun pairing. Physical target
+siblings stay grouped even when offline or unassigned; a sibling association is
+not mistaken for a live gun link. Completed gun/kit groups appear together.
 Use the selected player's settings
 icon for team/color/rules; **Game rules** applies rules to online guns.
-Firmware 4.1 adds editable seven-character player/team names and an eight-team
-RGB catalogue. Team 0 is free-for-all. Confirm a team before starting; team
-assignment is lobby-only, while names, colours and rules can change during a round.
-Defaults: 8 s respawn, 2 s reload, 100 ms shots, 40 rounds, 1 HP. Front/back hits
-earn 0 and kills earn 100; a killing shot replaces hit points. Friendly kills
-cost 50 and enemy deaths cost 50. Price changes never rewrite previous scores.
-Start requires Main, the gun and both targets on 4.1 with confirmed settings.
+Firmware 4.2 keeps editable seven-character player/team names and an eight-team
+RGB catalogue. Team 0 is free-for-all. Apply a team before starting; team,
+name, colour and shared-rule edits can also change during a round without
+resetting scores, lives, ammo or timers. Mode changes are lobby-only.
+Score/Lives switches select a draft without a confirmation prompt; Apply sends
+it. Duration or number of lives appears above a divider, shared rules below.
+Score mode is timed with unlimited respawns by default;
+Lives mode starts with five total lives and no timer. Each accepted hit is lethal:
+there is no HP or base-return game mechanic. Defaults: 8 s respawn, 2 s reload,
+120 ms shots, capacity 40, attacker kill points +100 and victim death points −50
+on either side. Friendly kills cost 50. Price edits never rewrite earlier scores.
+Hold to fire repeats at the selected interval; it sits beside Fire interval.
+Unlimited sits beside Ammo capacity and disables that input without losing its
+value. The fire floor follows the pinned NEC command period plus servicing margin.
+Start requires Main, participant guns and both targets on 4.2 with confirmed settings.
 
-When out of respawns, use **Return to base** in the selected player's controls
-or Main's menu. It consumes one permitted base return and restores health,
-ammo and respawns without resetting the round or score. Power cycling is not
-a substitute.
+Game has pause/resume, disable-all-cheats and synchronization controls. Individual
+pause/disable stops actions/firing without extending the shared game timer;
+global pause freezes it. Explicit admin kill/revive does not change competitive
+K/D or points. Accuracy means confirmed kills per completed IR shots; unknown or
+zero-shot values stay unknown. A reboot during a match loses exact shot knowledge,
+not permission to invent a percentage. History stores confirmed results locally.
 
 Running rounds do not depend on Main or a laptop. Scores remain local and
 peer-to-peer. A restarted participant recovers its countdown from a live gun in
-the same round, without resetting health or scores. If no live clock survives,
+the same round, without resetting lives or scores. If no live clock survives,
 the countdown is unknown—not restarted from a full duration.
 
 ## Update equipment
 
-First install firmware 4.1 on the gun and both targets by data USB. Connect
+First install firmware 4.2 on the gun and both targets by data USB. Connect
 one board at a time, close serial monitors and use stable power:
 
 ```sh
@@ -120,6 +136,71 @@ The Android app controls games; firmware-file uploads run on the laptop.
 Configuration is protected by board-bound A/B records; an EEPROM-only restore
 is not authoritative. See the recovery instructions before changing flash sectors.
 
+## Install the apps
+
+### Android
+
+Download the latest LaserGame APK from the Slack self-DM and open it on your
+phone. If Android asks, allow **Install unknown apps** for Slack or your file
+manager, then install over the previous LaserGame app. Use the laptop-signed APK
+for updates; CI APKs use disposable debug keys and may require a clean install.
+Join a gun Wi-Fi network or the same home Wi-Fi as Main. Auto selects the joined
+game route; mobile data can remain enabled. Equipment firmware must match the
+new control version before new game actions become available.
+
+### macOS
+
+Install Node.js 22+, uv and Xcode Command Line Tools (`xcode-select --install`),
+then from this checkout run:
+
+```sh
+uv sync --locked
+./scripts/install-macos.sh
+```
+
+The local build installs **Applications → LaserGame** in your user Applications
+folder and adds a Desktop app shortcut. This development installation links the
+signed app build to this checkout. Open it like any other app. It presents
+the same local dashboard and backend, not a cloud service or another game engine.
+Keep this repository at its installed path; re-run the installer after moving
+it. Reinstalling the same linked checkout updates its build in place; a separate
+matching installation is preserved as a dated backup, not silently erased.
+Updates are local builds; no signing key or private Wi-Fi credentials enter Git.
+
+### CLI and debugging
+
+The compact Debug dialog fronts the same local API used by these commands:
+
+```sh
+node scripts/lasergame-cli.mjs status
+node scripts/lasergame-cli.mjs inventory
+node scripts/lasergame-cli.mjs logs
+node scripts/lasergame-cli.mjs debug
+node scripts/lasergame-cli.mjs history
+node scripts/lasergame-cli.mjs presets
+node scripts/lasergame-cli.mjs rules
+node scripts/lasergame-cli.mjs connect auto --confirm
+# Deliberate administration only:
+node scripts/lasergame-cli.mjs pause --confirm
+node scripts/lasergame-cli.mjs kill 5 --confirm
+node scripts/lasergame-cli.mjs cheats-reset --confirm
+```
+
+Auto prefers USB, then joined gun Wi-Fi, then home discovery. The first USB open
+needs reset consent; it may restart a CH340 board. Auto never changes OS Wi-Fi
+association or endlessly reopens a failing serial plug. Advanced origins and
+ports live behind the gear; Refresh retries explicitly. Debug exports contain
+observed IDs/diagnostics/logs, never passwords. Local results are bounded JSON
+under `.local/` (or private Android storage), not EEPROM or committed data.
+
+Game rules has editable local presets, with Classic score, Last team standing,
+Quiet score and Unlimited ammo as starting points. Choose or edit a draft, Save
+it locally, then Apply explicitly to equipment. Presets on the laptop/Mac and
+phone are separate, and can be edited with equipment offline. Unlimited ammo
+grays reload and capacity and makes the gun's
+Reload button a no-op. Shooting and kill-confirmation sounds can be muted
+independently without disabling IR or game scoring.
+
 ## Verification and code map
 
 `make test` covers validation, lost/reordered packets, pairing/reboots, role
@@ -130,7 +211,8 @@ with JDK 17 and SDK 35.
 
 GitHub Actions runs the same host regressions, all five ESP8266 environments
 without credentials and with public dummy configuration, and Android unit
-tests/lint/build on each PR and on `main`. The debug APK and Android reports
+tests/lint/build and a macOS app build-only job on each PR and on `main`.
+The debug APK and Android reports
 are available as short-lived CI artifacts. Firmware binaries are not published;
 CI never opens USB, flashes a board or starts a real game.
 The CI APK uses a disposable debug signing key and is for clean-install testing,
@@ -145,4 +227,4 @@ Builds cannot prove RF range, IR timing, DHCP, power stability or fleet OTA.
 `lib/LaserGame/`; tests in `tests/`; website in `web/`; Android shell in
 `android/`. Provisioning sketches, PCB, CAD and sound assets remain separate.
 
-[Protocol](docs/protocol.md) · [API](docs/api.md) · [Hardware/EEPROM](docs/hardware.md)
+[4.2 wire contract](docs/core-4.2-wire.md) · [Local console API](docs/console-4.2-api.md) · [Hardware/EEPROM](docs/hardware.md)

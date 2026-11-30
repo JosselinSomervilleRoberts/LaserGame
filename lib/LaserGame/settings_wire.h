@@ -8,6 +8,10 @@ constexpr uint8_t kSettingsMaxChunks41 = 24;
 constexpr size_t kSettingsBufferBytes41 = 96;
 constexpr uint8_t kMonitorMagic41[4] = {'L', 'G', 'M', 2};
 constexpr size_t kMonitorDeviceBytes41 = 76, kMonitorMaxBytes41 = 4062;
+constexpr uint8_t kMonitorMagic42[4] = {'L', 'G', 'M', 3};
+constexpr size_t kMonitorHeaderBytes42 = 164, kMonitorDeviceBytes42 = 96, kMonitorMaxBytes42 = 4994;
+template <class Sink>
+using MonitorWriter42 = MonitorWriter<Sink, kMonitorMaxBytes42>;
 template <class Sink>
 using MonitorWriter41 = MonitorWriter<Sink, kMonitorMaxBytes41>;
 enum MonitorActionFlags41 : uint8_t {
@@ -66,19 +70,26 @@ class SettingsSender {
 };
 class EpochClock {
  public:
-  bool known = false, timed = false;
+  bool known = false, timed = false, paused = false;
   uint8_t epoch = 0;
   uint32_t remaining = 0, at = 0;
   uint32_t left(uint32_t now) const;
   bool expired(uint32_t now) const;
   bool start(uint32_t duration, uint32_t now);
-  bool resync(uint16_t match, const Packet& report, uint32_t now, bool timedMatch = true);
+  bool resync(uint16_t match, const Packet& report, uint32_t now, bool timedMatch = true,
+              uint32_t globalRevision = 0);
   bool adjustment(const Mac& from, const Packet& packet, uint8_t main, uint32_t generation,
                   uint16_t match, uint32_t now);
   bool adjust(int32_t deltaMs, uint32_t now);
   bool encodePersistent(uint8_t* eeprom, size_t size, uint16_t match) const;
   bool decodePersistent(const uint8_t* eeprom, size_t size, uint16_t match);
-  Packet report(uint16_t match, uint32_t now) const;
+  Packet report(uint16_t match, uint32_t now, uint32_t globalRevision = 0) const;
+  void pause(bool value, uint32_t now) {
+    if (value == paused) return;
+    if (value) remaining = left(now);
+    paused = value;
+    at = now;
+  }
 };
 size_t monitorSize41(size_t devices, size_t events, size_t relayError, size_t cacheError);
 inline uint32_t settingsCrc41(const uint8_t* bytes, size_t size) {
@@ -93,6 +104,7 @@ inline uint16_t settingsSession41(uint32_t revision, uint8_t chunk) {
   return chunk < 32 ? uint16_t((settingsTag41(revision) << 5) | chunk) : 0;
 }
 inline uint8_t settingsMessage41(SettingsDataset dataset, uint8_t phase) {
+  if (dataset == DefaultsDataset && phase < 4) return DefaultsBegin42 + phase;
   return dataset >= NamesDataset && dataset <= RulesDataset && phase < 4
              ? uint8_t(90 + (dataset - 1) * 4 + phase)
              : 0;
@@ -126,11 +138,14 @@ inline SettingsResult41 SettingsReceiver::receive(const Mac& from, const Packet&
   tick(now);
   const uint8_t allowed = peer ? peer : owner;
   if (owner < 1 || owner > 9 || allowed < 1 || allowed > 9 || !term || from != gunMac(allowed) ||
-      packet.term != term || packet.reserved[0] != kProtocolVersion || packet.idMessage < 90 ||
-      packet.idMessage > 101)
+      packet.term != term || packet.reserved[0] != kProtocolVersion ||
+      !((packet.idMessage >= 90 && packet.idMessage <= 101) ||
+        (packet.idMessage >= 129 && packet.idMessage <= 132)))
     return SettingsIgnored41;
-  const auto dataset = SettingsDataset(1 + (packet.idMessage - 90) / 4);
-  const uint8_t phase = (packet.idMessage - 90) % 4;
+  const auto dataset =
+      packet.idMessage >= 129 ? DefaultsDataset : SettingsDataset(1 + (packet.idMessage - 90) / 4);
+  const uint8_t phase =
+      packet.idMessage >= 129 ? packet.idMessage - 129 : (packet.idMessage - 90) % 4;
   if (phase == 3) return SettingsIgnored41;
   if (pending && source != allowed) cancel();
   const uint16_t tag = packet.session() >> 5;
@@ -245,6 +260,7 @@ inline bool SettingsSender::acknowledge(const Packet& packet) const {
          packet.value == revision && packet.session() == settingsSession41(revision, 0);
 }
 inline uint32_t EpochClock::left(uint32_t now) const {
+  if (paused) return known && timed ? remaining : 0;
   return !known || !timed                  ? 0
          : uint32_t(now - at) >= remaining ? 0
                                            : remaining - uint32_t(now - at);
@@ -257,16 +273,18 @@ inline bool EpochClock::start(uint32_t duration, uint32_t now) {
   remaining = duration;
   at = now;
   epoch = 1;
+  paused = false;
   return true;
 }
-inline bool EpochClock::resync(uint16_t match, const Packet& packet, uint32_t now,
-                               bool timedMatch) {
-  if (!match || packet.session() != match || packet.idMessage != RoundClock ||
-      packet.reserved[0] != kProtocolVersion || !packet.term || packet.term > 255 ||
-      packet.value > 255u * 60000 || packet.term < epoch || (!timedMatch && packet.value))
+inline bool EpochClock::resync(uint16_t match, const Packet& packet, uint32_t now, bool timedMatch,
+                               uint32_t globalRevision) {
+  const uint8_t incoming = packet.term;
+  if (!match || packet.session() != match || packet.idMessage != RoundClock || paused ||
+      packet.reserved[0] != kProtocolVersion || !incoming || (packet.term >> 8) != globalRevision ||
+      packet.value > 255u * 60000 || incoming < epoch || (!timedMatch && packet.value))
     return false;
-  if (known && packet.term == epoch && (!timed || packet.value >= left(now))) return false;
-  epoch = packet.term;
+  if (known && incoming == epoch && (!timed || packet.value >= left(now))) return false;
+  epoch = incoming;
   known = true;
   timed = timedMatch;
   remaining = packet.value;
@@ -298,10 +316,10 @@ inline bool EpochClock::adjust(int32_t delta, uint32_t now) {
   at = now;
   return true;
 }
-inline Packet EpochClock::report(uint16_t match, uint32_t now) const {
-  if (!known || !epoch || !match) return Packet();
+inline Packet EpochClock::report(uint16_t match, uint32_t now, uint32_t globalRevision) const {
+  if (!known || !epoch || !match || globalRevision > 0xffffff) return Packet();
   Packet packet(RoundClock, left(now));
-  packet.term = epoch;
+  packet.term = epoch | (globalRevision << 8);
   packet.inSession(match);
   return packet;
 }
@@ -334,5 +352,13 @@ inline size_t monitorSize41(size_t devices, size_t events, size_t relayError, si
   return devices > 40 || events > 20 || relayError > 127 || cacheError > 127
              ? 0
              : 136 + devices * 76 + events * 21 + relayError + cacheError + 212;
+}
+inline size_t monitorSize42(size_t devices, size_t events, size_t relayError, size_t cacheError,
+                            size_t homeSsid, size_t arenaSsid) {
+  return devices > 40 || events > 20 || relayError > 127 || cacheError > 127 || homeSsid > 32 ||
+                 arenaSsid > 32
+             ? 0
+             : 164 + devices * 96 + events * 21 + relayError + cacheError + homeSsid + arenaSsid +
+                   248 + 4;
 }
 }  // namespace lasergame

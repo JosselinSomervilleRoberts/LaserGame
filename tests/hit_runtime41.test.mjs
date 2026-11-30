@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 function block(source,marker){const start=source.indexOf(marker);assert.ok(start>=0,marker);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}assert.fail('Unclosed '+marker);}
-test('actual hit/damage path accepts fast unique shots, deduplicates both targets and never confirms failed persistence',()=>{
+test('actual lethal hit path deduplicates both targets and never confirms failed persistence',()=>{
   const source=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_hit_runtime41',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
@@ -18,6 +18,7 @@ test('actual hit/damage path accepts fast unique shots, deduplicates both target
 #include "hits.h"
 #include "score_ledger.h"
 #include "sound_events.h"
+#include "runtime_state42.h"
 using namespace lasergame;
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard guard;return guard;}}
 uint32_t now41=1000;uint32_t millis(){return now41;}const uint32_t TIME_IMMUNE=200;
@@ -33,26 +34,27 @@ struct{ArenaSettings arena;}fieldConsole;
 struct Radio{std::vector<Packet> packets;void send(const Mac&,const Packet& packet){packets.push_back(packet);}}radio;
 GunConnection connection;HitReceiver hitReceiver;ShotDedup shotDedup41;ScoreLedger scoreLedger41;Scores scores;Packet myData;
 uint16_t noticeRevision41[9]={};
+RuntimeState42 game42;TriggerGate42 triggerGate42;bool isReloading=false,needRefreshScore=false,needRefreshAll=false;uint32_t timeDeath=0;int munitions=40;
+SoundEvents41 soundQueue41;
 struct Received{Mac from;Packet packet;};
 void persistScores(){}void error41(const char*,const char*,bool=false){++errors;}
 void queueSound41(SoundEvent41,uint32_t=0){++sounds;}
 void combatNotice41(bool,bool,uint8_t,uint8_t,bool){++notices;}
-void mourir(uint8_t,uint8_t,bool,uint8_t){vie=0;vivant=false;}
-void perdreUneVie(uint8_t,uint8_t,bool);
+void sendParametersCibles(){}
+${block(source,'void mourir(')}
 ${block(source,'void estTouche(')}
-${block(source,'void perdreUneVie(')}
-void receive(const Received& event){myData=event.packet;if(false){}${block(source,'else if(myData.idMessage == 10)')}}
-void receiveNotice(const Received& event){myData=event.packet;if(false){}${block(source,'else if(myData.idMessage==lasergame::AcceptedNotice)')}}
+void receive(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == 10)')}}
+void receiveNotice(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == lasergame::AcceptedNotice)')}}
 Mac target(uint8_t id){Mac mac=gunMac(id);mac.bytes[4]=0x50;return mac;}
 void reset(){connection=GunConnection();connection.restore(0,target(17));connection.restore(1,target(18));connection.restoreCommitToken(123);for(auto& peer:connection.peers)peer.online=peer.validated=peer.committed=true;scoreLedger41.reset(5);scores.reset(5);hitReceiver=HitReceiver();shotDedup41.reset();radio.packets.clear();vie=9;started=vivant=true;isImmune=invincible=false;commits=sounds=notices=errors=0;commitOkay=true;storageGuard().failed=false;}
 void shoot(uint8_t seq,uint8_t side,uint8_t transport){Packet packet(Hit,encodeHit(encodeShot(2,1,1,0,0,seq),side,0));packet.term=transport;packet.inSession(5);receive({target(side==1?17:18),packet});}
 int count(uint8_t id){int n=0;for(const auto& packet:radio.packets)if(packet.idMessage==id)++n;return n;}
 int main(){
-  reset();shoot(0,1,1);assert(vie==8&&commits==1&&count(EarnedCredit)==1&&count(AcceptedNotice)==1);
-  now41+=80;shoot(1,1,2);assert(vie==7&&commits==2&&!isImmune);now41+=1;shoot(1,2,1);assert(vie==7&&commits==2&&count(AcceptedNotice)==2); // Same IR shot on the rear is not extra damage.
-  now41+=1;shoot(0,1,1);assert(vie==7&&commits==2); // Reordered transport duplicate.
+  reset();shoot(0,1,1);assert(vie==0&&!vivant&&commits==1&&count(EarnedCredit)==1&&count(AcceptedNotice)==1&&scores.deaths==1&&scoreLedger41.points()==-50);
+  vivant=true;vie=1;now41+=120;shoot(1,1,2);assert(vie==0&&commits==2&&!isImmune);vivant=true;vie=1;now41+=1;shoot(1,2,1);assert(vie==1&&commits==2&&count(AcceptedNotice)==2); // Same IR shot on rear is not another death.
+  now41+=1;shoot(0,1,1);assert(vie==1&&commits==2); // Reordered transport duplicate.
   reset();isImmune=true;timeStartedBeingImmune=1000;now41=1199;shoot(0,1,1);assert(vie==9&&commits==0);
-  now41=1200;shoot(1,1,2);assert(vie==8&&!isImmune&&commits==1); // Exact expiration boundary cannot award without damage.
+  now41=1200;shoot(1,1,2);assert(vie==0&&!vivant&&!isImmune&&commits==1); // Exact expiration boundary accepts one lethal event.
   reset();commitOkay=false;now41=5000;shoot(0,1,1);assert(storageGuard().failed&&errors==1&&sounds==0&&notices==0&&count(HitAck)==1&&count(EarnedCredit)==0&&count(AcceptedNotice)==0);
   reset();Packet credit(EarnedCredit,100);credit.term=(1u<<16)|5;credit.inSession(5);assert(scoreLedger41.receive(2,1,credit));
   AcceptedNoticeValue notice;notice.shooter=1;notice.victim=2;notice.position=1;notice.sequence=1;notice.revision=4;Packet report;assert(encodeAcceptedNotice(notice,5,report));receiveNotice({gunMac(2),report});assert(sounds==0&&notices==0);

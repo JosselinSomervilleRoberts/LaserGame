@@ -78,6 +78,11 @@ class MonitorWriter {
       good = false;
       return false;
     }
+    for (size_t i = 0; i < length; ++i) {
+      crcState ^= data[i];
+      for (uint8_t bit = 0; bit < 8; ++bit)
+        crcState = (crcState >> 1) ^ ((crcState & 1) ? 0xedb88320u : 0);
+    }
     used += length;
     return true;
   }
@@ -93,12 +98,14 @@ class MonitorWriter {
   }
   bool i32(int32_t value) { return u32(uint32_t(value)); }
   size_t size() const { return used; }
+  uint32_t checksum() const { return ~crcState; }
   bool complete() const { return good && used == limit; }
 
  private:
   Sink& sink;
   const size_t limit;
   size_t used = 0;
+  uint32_t crcState = UINT32_MAX;
   bool good;
 };
 }  // namespace lasergame

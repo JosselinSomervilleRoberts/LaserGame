@@ -93,6 +93,17 @@ final class HomeDiscovery {
   private boolean current(Network candidate, long token) {
     return !closed && listener.active() && endpoints.current(candidate, token);
   }
+  void refreshNow(Network candidate) {
+    main.post(() -> {
+      if (closed || !listener.active() || endpoints.paused())
+        return;
+      stopNow();
+      network = candidate;
+      epoch = endpoints.follow(candidate);
+      lastStart = lastRefresh = SystemClock.elapsedRealtime();
+      start(candidate, epoch);
+    });
+  }
   private void start(Network candidate, long token) {
     NsdManager.DiscoveryListener callbacks = new NsdManager.DiscoveryListener() {
       public void onDiscoveryStarted(String type) {}

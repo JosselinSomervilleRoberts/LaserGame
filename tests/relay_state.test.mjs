@@ -35,7 +35,12 @@ struct Received {Mac from;Packet packet;};
 struct Context {
   Fleet fleet;Mac relayDevice=gunMac(2);uint32_t relayToken=0x123416,relayAt=100;
   uint8_t relayState=1;const char* relayError="";
+  unsigned resultServices=0;uint32_t resultServiceAt=0,resultTokenAt=0,committedResult=0x112233;
+  uint8_t resultStateAt=0;
+  void serviceResult42(uint32_t now){++resultServices;resultServiceAt=now;resultTokenAt=relayToken;resultStateAt=relayState;}
   ${service}
+  void checkedService(uint32_t now){const unsigned before=resultServices;const uint8_t state=relayState;const uint32_t token=relayToken;
+    serviceRelay(now);assert(resultServices==before+1&&resultServiceAt==now&&resultStateAt==state&&resultTokenAt==token&&committedResult==0x112233);}
   void receipt(const Received& event){${receipt}}
 };
 int main(){
@@ -44,7 +49,7 @@ int main(){
   const Received good={gunMac(2),Packet(FlashResult,context.relayToken)};
   for(uint8_t terminal:{uint8_t(4),uint8_t(5)}){
     context.relayState=terminal;context.receipt(good);
-    assert(context.relayState==terminal);context.serviceRelay(900000);assert(context.relayState==terminal);
+    assert(context.relayState==terminal);context.checkedService(900000);assert(context.relayState==terminal);
   }
   // A periodic old receipt before this job starts transferring cannot confirm it.
   context.relayState=1;context.receipt(good);assert(context.relayState==1);
@@ -55,18 +60,20 @@ int main(){
   context.receipt({gunMac(2),oldVersion});assert(context.relayState==2);
   context.receipt({gunMac(2),Packet(FlashResult,0)});assert(context.relayState==2);
   context.receipt(good);assert(context.relayState==3);
-  device->lastSeen=200;context.serviceRelay(200);assert(context.relayState==5);
+  device->lastSeen=200;context.checkedService(200);assert(context.relayState==5);
   // Missing or outdated firmware does not earn success; state 3 must time out too.
-  context.relayState=3;device->firmware=399;context.serviceRelay(300);assert(context.relayState==3);
-  context.serviceRelay(180099);assert(context.relayState==3);
-  context.serviceRelay(180100);assert(context.relayState==4&&std::strlen(context.relayError)>0);
+  context.relayState=3;device->firmware=399;context.checkedService(300);assert(context.relayState==3);
+  context.checkedService(180099);assert(context.relayState==3);
+  context.checkedService(180100);assert(context.relayState==4&&std::strlen(context.relayError)>0);
   context.receipt(good);assert(context.relayState==4);
   for(uint8_t active:{uint8_t(1),uint8_t(2),uint8_t(3)}){
     context.relayState=active;context.relayAt=UINT32_MAX-999;
-    context.serviceRelay(179000);assert(context.relayState==4);
+    context.checkedService(179000);assert(context.relayState==4);
   }
 }
 `);
+  assert.ok(service.indexOf('serviceResult42(now)')<service.indexOf('if (relayToken'));
+  assert.doesNotMatch(service,/EEPROM|LittleFS|\.format\(|ESP\.restart/);
 });
 
 test('actual dispatch nonce selection cannot reuse the receiver or self-flash token',()=>{

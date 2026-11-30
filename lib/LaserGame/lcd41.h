@@ -45,8 +45,10 @@ inline const char* lcdMenuLabel41(MenuAction41 action) {
       return "Rules";
     case MenuAction41::Cheats:
       return "Cheats";
-    case MenuAction41::ReturnToBase:
-      return "Return to base";
+    case MenuAction41::Pause:
+      return "Pause game";
+    case MenuAction41::Resume:
+      return "Resume game";
     default:
       return "Exit";
   }
@@ -58,6 +60,13 @@ inline void lcdScore41(int32_t score, char* output, size_t size, size_t availabl
     snprintf(output, size, "%c%lld%c", score < 0 ? '-' : '+',
              static_cast<long long>(magnitude / (magnitude >= 1000000 ? 1000000 : 1000)),
              magnitude >= 1000000 ? 'M' : 'k');
+}
+inline void lcdLives42(const DisplayView41& view, char (&output)[5]) {
+  const uint32_t lives = uint32_t(view.respawns) + (view.alive ? 1 : 0);
+  if (lives > 255)
+    strcpy(output, "L?");
+  else
+    snprintf(output, sizeof(output), "L%u", unsigned(lives));
 }
 inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, uint32_t now) {
   LcdFrame41 frame;
@@ -78,16 +87,22 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     lcdBar41(frame, "Menu", state.holdProgress(now));
     return frame;
   }
-  if (mode == DisplayMode41::Reload) {
+  if (mode == DisplayMode41::Reload && !view.paused && !view.disabled) {
     lcdBar41(
         frame, "",
         lcdProgress41(view.actionTotalMs > view.actionMs ? view.actionTotalMs - view.actionMs : 0,
                       view.actionTotalMs));
-    lcdText41(frame.rows[0], "RELOADING", 16, true);
+    if (view.livesMode) {
+      char lives[5];
+      lcdLives42(view, lives);
+      snprintf(line, sizeof(line), "RELOAD %s", lives);
+      lcdText41(frame.rows[0], line, 16, true);
+    } else
+      lcdText41(frame.rows[0], "RELOADING", 16, true);
     return frame;
   }
   if (mode == DisplayMode41::Boot) {
-    snprintf(line, sizeof(line), "PLAYER %u  V4.1", unsigned(view.gun));
+    snprintf(line, sizeof(line), "PLAYER %u  V4.2", unsigned(view.gun));
     lcdText41(frame.rows[0], line, 16, true);
     lcdText41(frame.rows[1], view.gun == view.main ? "Main Gun" : "Follow Gun", 16, true);
     return frame;
@@ -153,6 +168,15 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     lcdText41(frame.rows[0], state.teamTimedOut ? "CONFIRM TEAM" : "CHOOSE TEAM", 14, true);
     snprintf(line, sizeof(line), "< %.7s >", view.teamName);
     lcdText41(frame.rows[1], line, 14, true);
+  } else if (view.playing && (view.paused || view.disabled)) {
+    lcdText41(frame.rows[0], view.disabled ? "DISABLED" : "PAUSED BY ADMIN", 14);
+    if (view.livesMode) {
+      char lives[5];
+      lcdLives42(view, lives);
+      snprintf(line, sizeof(line), "%s %.7s", lives, view.name);
+      lcdText41(frame.rows[1], line, 14);
+    } else
+      lcdText41(frame.rows[1], view.name, 14);
   } else if (mode == DisplayMode41::Ready) {
     lcdText41(frame.rows[0], "READY TO START", 14);
     snprintf(line, sizeof(line), "%.7s-%.6s", view.name, view.teamName);
@@ -167,7 +191,12 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
         snprintf(line, sizeof(line), "RESPAWN %lus",
                  static_cast<unsigned long>(view.actionMs / 1000 + (view.actionMs % 1000 != 0)));
       lcdText41(frame.rows[0], line, 14);
-      snprintf(line, sizeof(line), "SCORE %s", score);
+      if (view.livesMode) {
+        char lives[5];
+        lcdLives42(view, lives);
+        snprintf(line, sizeof(line), "%s REMAIN", lives);
+      } else
+        snprintf(line, sizeof(line), "SCORE %s", score);
       lcdText41(frame.rows[1], line, 14);
     } else {
       char clock[6];
@@ -184,9 +213,21 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
       else
         snprintf(clock, sizeof(clock), "%02u:%02u", unsigned(seconds / 60 % 100),
                  unsigned(seconds % 60));
-      snprintf(line, sizeof(line), "%s %.7s", clock, view.name);
+      char lives[5];
+      lcdLives42(view, lives);
+      if (view.livesMode && view.untimed)
+        snprintf(line, sizeof(line), "%s %.7s", lives, view.name);
+      else
+        snprintf(line, sizeof(line), "%s %.7s", clock, view.name);
       lcdText41(frame.rows[0], line, 14);
-      snprintf(line, sizeof(line), "%u/%u %s", unsigned(view.ammo), unsigned(view.capacity), score);
+      if (view.livesMode && view.untimed)
+        snprintf(line, sizeof(line), "A%u/%u", unsigned(view.ammo), unsigned(view.capacity));
+      else if (view.livesMode)
+        snprintf(line, sizeof(line), "%s %u/%u", lives, unsigned(view.ammo),
+                 unsigned(view.capacity));
+      else
+        snprintf(line, sizeof(line), "%u/%u %s", unsigned(view.ammo), unsigned(view.capacity),
+                 score);
       lcdText41(frame.rows[1], line, 14);
     }
   }

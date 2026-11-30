@@ -7,7 +7,7 @@ std::string text(const LcdFrame41& frame,uint8_t row,uint8_t length=14) {return 
 int main() {
   DisplayView41 view;view.gun=5;view.main=5;view.name="TOBY";view.teamName="BLUE";
   DisplayState41 state;state.boot(100);assert(state.mode(100,view)==DisplayMode41::Boot);assert(state.blocksActions(100));
-  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)==" PLAYER 5  V4.1 ");assert(text(frame,1,16)=="    Main Gun    ");
+  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)==" PLAYER 5  V4.2 ");assert(text(frame,1,16)=="    Main Gun    ");
   assert(state.mode(2099,view)==DisplayMode41::Boot);assert(state.mode(2100,view)==DisplayMode41::Missing);
   assert(!state.blocksActions(2100));view.frontId=18;view.backId=19;
   frame=formatLcd41(state,view,2100);assert(text(frame,0)=="DECO FRONT 18 ");assert(text(frame,1)=="DECO BACK 19  ");
@@ -21,6 +21,9 @@ int main() {
   view.playing=true;view.remainingMs=1200000;view.clockKnown=true;view.ammo=40;view.capacity=40;view.score=-100;
   frame=formatLcd41(state,view,2100);assert(text(frame,0)=="20:00 TOBY    ");assert(text(frame,1)=="40/40 -100    ");
   view.score=INT32_MIN;frame=formatLcd41(state,view,2100);assert(text(frame,1).find("-2147M")!=std::string::npos);
+  view.paused=true;frame=formatLcd41(state,view,2100);assert(text(frame,0).find("PAUSED BY ADMI")==0);
+  view.disabled=true;frame=formatLcd41(state,view,2100);assert(text(frame,0).find("DISABLED")==0);
+  view.disabled=view.paused=false;
   view.clockKnown=false;frame=formatLcd41(state,view,2100);assert(text(frame,0).find("--:--")==0);
   state.notice(true,true,2,7,false,2200);view.otherName="KEVIN";frame=formatLcd41(state,view,2200);
   assert(text(frame,0).find("KILL BACK")!=std::string::npos);assert(text(frame,1).find("KEVIN")!=std::string::npos);assert(text(frame,1).find("ON ")==std::string::npos);
@@ -31,6 +34,17 @@ int main() {
   for(uint8_t cell=8;cell<16;++cell)assert(frame.rows[1][cell]==' ');
   view.alive=false;view.respawns=2;assert(state.mode(5200,view)==DisplayMode41::Dead);frame=formatLcd41(state,view,5200);assert(text(frame,0).find("RESPAWN 1s")==0);
   view.respawns=0;frame=formatLcd41(state,view,5200);assert(text(frame,0).find("OUT TOBY")==0);view.alive=true;view.reloading=false;
+  view.livesMode=true;view.untimed=true;view.respawns=4;view.ammo=40;view.score=INT32_MIN;
+  frame=formatLcd41(state,view,5200);assert(text(frame,0).find("L5 TOBY")==0&&text(frame,1).find("A40/40")==0);
+  assert(text(frame,1).find("2147")==std::string::npos&&text(frame,1).find("SCORE")==std::string::npos);
+  view.alive=false;frame=formatLcd41(state,view,5200);assert(text(frame,1).find("L4 REMAIN")==0);
+  view.respawns=0;frame=formatLcd41(state,view,5200);assert(text(frame,0).find("OUT")==0&&text(frame,1).find("L0 REMAIN")==0);
+  view.alive=true;view.respawns=254;frame=formatLcd41(state,view,5200);assert(text(frame,0).find("L255 TOBY")==0);
+  view.respawns=255;frame=formatLcd41(state,view,5200);assert(text(frame,0).find("L? TOBY")==0);
+  view.respawns=2;view.untimed=false;view.clockKnown=true;frame=formatLcd41(state,view,5200);assert(text(frame,1).find("L3 40/40")==0);
+  view.reloading=true;frame=formatLcd41(state,view,5200);assert(text(frame,0,16).find("RELOAD L3")!=std::string::npos);
+  view.paused=true;frame=formatLcd41(state,view,5200);assert(text(frame,0).find("PAUSED BY ADMI")==0&&text(frame,1).find("L3 TOBY")==0);
+  view.livesMode=view.paused=view.reloading=false;
   DisplayState41 priorities;priorities.boot(0);priorities.openMenu(0);priorities.notice(false,true,1,1,false,0);
   view.transfer=true;assert(priorities.mode(0,view)==DisplayMode41::Transfer);priorities.error("Control error","No reply",0);
   assert(priorities.mode(4999,view)==DisplayMode41::Error);priorities.error("Control error","No reply",4999);assert(priorities.mode(5000,view)==DisplayMode41::Transfer);
@@ -55,10 +69,16 @@ int main() {
   menu.requestTeam(3,0);menu.browse(1,8,1);assert(menu.teamDraft==4);menu.tick(30001);assert(menu.teamTimedOut && menu.teamRequired && menu.teamDraft==3);
   menu.confirmTeam();assert(!menu.teamRequired);assert(DisplayState41::action(1,false)==MenuAction41::BecomeMain);
   assert(DisplayState41::action(1,true)==MenuAction41::Start);
-  int32_t rules[]={8000,2000,100,40,1,3,255,20,1,1,0,0,100,100};assert(menu.openRules(rules,0));menu.selection=0;menu.beginRuleEdit(1);
+  assert(DisplayState41::menuCount(true)==8&&DisplayState41::action(5,true)==MenuAction41::Pause&&DisplayState41::action(6,true)==MenuAction41::Resume);
+  assert(!strcmp(ruleField41(4).name,"Mode")&&!strcmp(ruleField41(6).name,"Unlimited ammo"));
+  assert(!strcmp(ruleField41(14).name,"Hold to fire")&&!strcmp(ruleField41(15).name,"Shot sound off")&&!strcmp(ruleField41(16).name,"Confirm off"));
+  assert(!strcmp(ruleField41(10).name,"Death front")&&!strcmp(ruleField41(11).name,"Death back"));
+  assert(ruleField41(2).minimum==120&&ruleField41(6).minimum==0&&ruleField41(6).maximum==1);
+  int32_t rules[]={8000,2000,120,40,0,255,0,20,1,1,-50,-50,100,100,0,0,0};assert(menu.openRules(rules,0));menu.selection=0;menu.beginRuleEdit(1);
   menu.editRule(1,2);assert(menu.rules[0]==9000 && rules[0]==8000);menu.finishRuleEdit(false,3);assert(menu.rules[0]==8000);
   menu.selection=3;menu.beginRuleEdit(4);for(int i=0;i<200;++i)menu.editRule(1,5);assert(menu.rules[3]==99);menu.finishRuleEdit(true,6);
   rules[0]=INT32_MIN;menu.closeMenu();assert(!menu.openRules(rules,7));assert(menu.menu==Menu41::Closed);
+  rules[0]=8000;rules[2]=119;assert(!menu.openRules(rules,8));rules[2]=120;rules[4]=2;assert(!menu.openRules(rules,9));
   assert(lcdProgress41(UINT32_MAX,UINT32_MAX)==80);assert(lcdProgress41(UINT32_MAX/2,UINT32_MAX)==39);assert(lcdProgress41(1,0)==0);
   LcdDiff41 diff;assert(diff.bankChanged(frame));diff.remember(frame);for(uint8_t row=0;row<2;++row)for(uint8_t col=0;col<16;++col)assert(!diff.changed(frame,row,col));
   LcdFrame41 progress;lcdBar41(progress,"Menu",40);assert(diff.bankChanged(progress));diff.remember(progress);assert(!diff.bankChanged(progress));

@@ -6,39 +6,67 @@
 #include "fleet.h"
 #include "game_validation.h"
 #include "update_mode.h"
+#include "score_ledger.h"
 using namespace lasergame;
 int main() {
   assert(passwordsValid("short", "long-wifi-key"));
   assert(!passwordsValid("short", "short"));
   assert(!passwordsValid("", "long-wifi-key"));
   Scores shooter, victim;
+  ScoreLedger shooterPoints,victimPoints;
+  GameRules prices;
   shooter.reset(123); victim.reset(123);
+  shooterPoints.reset(123);victimPoints.reset(123);
   assert(shooter.valid() && victim.valid());
-  assert(shooter.points() == 0 && victim.deaths == 0);
+  assert(shooterPoints.points() == 0 && victim.deaths == 0);
   victim.died(1,false);
-  assert(victim.points() == -50 && victim.deaths == 1 && victim.credit(1) == 1);
+  assert(victimPoints.award(1,1,true,false,prices)&&victimPoints.death(1,prices));
+  assert(victimPoints.points() == -50 && victim.deaths == 1 && victim.credit(1) == 1);
+  Packet earned;assert(victimPoints.credit(1,earned)&&shooterPoints.receive(2,1,earned));
+  assert(shooterPoints.points()==100&&!shooterPoints.receive(2,1,earned));
   auto credit = Packet(KillCredit,victim.credit(1)).inSession(123);
   assert(shooter.receive(2,credit));
-  assert(shooter.points() == 100 && shooter.kills() == 1);
+  assert(shooterPoints.points() == 100 && shooter.kills() == 1);
   assert(!shooter.receive(2,credit)); // Duplicate cannot add points.
   victim.died(1,false); victim.died(1,false);
+  assert(victimPoints.award(1,1,true,false,prices)&&victimPoints.death(1,prices));
+  assert(victimPoints.award(1,2,true,false,prices)&&victimPoints.death(2,prices));
+  const Packet previousEarned=earned;
+  assert(victimPoints.credit(1,earned)&&shooterPoints.receive(2,1,earned));
+  assert(!shooterPoints.receive(2,1,previousEarned));
   auto cumulative = Packet(KillCredit,victim.credit(1)).inSession(123);
   assert(shooter.receive(2,cumulative)); // Two intermediate reports lost.
-  assert(shooter.points() == 300 && shooter.kills() == 3);
+  assert(shooterPoints.points() == 300 && shooter.kills() == 3);
   assert(!shooter.receive(2,credit)); // Old report cannot move counters back.
   victim.died(1,true);
-  assert(victim.points() == -150 && victim.deaths == 4);
+  assert(victimPoints.award(1,2,true,true,prices)&&victimPoints.death(2,prices));
+  assert(victimPoints.points() == -200 && victim.deaths == 4);
+  assert(victimPoints.credit(1,earned)&&shooterPoints.receive(2,1,earned));
   assert(shooter.receive(2,Packet(KillCredit,victim.credit(1)).inSession(123)));
-  assert(shooter.points() == 250 && shooter.kills() == 4);
+  assert(shooterPoints.points() == 250 && shooter.kills() == 4);
   assert(!shooter.receive(2,Packet(KillCredit,99).inSession(124)));
   auto oldVersion=Packet(KillCredit,99).inSession(123); oldVersion.reserved[0]=3;
   assert(!shooter.receive(2,oldVersion));
   assert(!shooter.receive(0,cumulative) && !shooter.receive(10,cumulative));
   assert(victim.credit(0)==0 && victim.credit(10)==0);
   Scores restored=shooter;
-  assert(restored.valid() && restored.points()==250 && restored.kills()==4);
+  assert(restored.valid() && restored.kills()==4);
+  prices.killFront=700;prices.deathBack=-300;
+  assert(shooterPoints.points()==250&&victimPoints.points()==-200); // Hot rules never reprice earned events.
+  victim.died(1,false);
+  assert(victimPoints.award(1,1,true,false,prices)&&victimPoints.death(1,prices));
+  assert(victimPoints.credit(1,earned)&&shooterPoints.receive(2,1,earned));
+  assert(shooter.receive(2,Packet(KillCredit,victim.credit(1)).inSession(123))&&shooter.kills()==5&&victim.deaths==5);
+  assert(shooterPoints.points()==950&&victimPoints.points()==-250);
+  auto foreignEarned=earned;foreignEarned.inSession(124);assert(!shooterPoints.receive(2,1,foreignEarned));
+  assert(!shooterPoints.receive(0,1,earned)&&!shooterPoints.receive(10,1,earned));
+  uint8_t ledger[128];shooterPoints.encode(ledger);ScoreLedger restoredPoints;
+  assert(restoredPoints.decode(ledger,sizeof(ledger))&&restoredPoints.points()==950&&restoredPoints.match()==123);
+  ledger[50]^=1;assert(!restoredPoints.decode(ledger,sizeof(ledger)));
   shooter.reset(124);
-  assert(shooter.points()==0 && shooter.kills()==0 && !shooter.receive(2,cumulative));
+  shooterPoints.reset(124);
+  assert(shooterPoints.points()==0 && shooter.kills()==0 && !shooter.receive(2,cumulative));
+  assert(!shooterPoints.receive(2,1,earned));
   assert(!validGamePacket(Packet(Game,2).inSession(123),124));
   assert(validGamePacket(Packet(Game,2).inSession(124),124));
   assert(!validGamePacket(Packet(Game,1),124));
@@ -118,11 +146,10 @@ int main() {
   assert(!relay.next(2000,outgoing));
   assert(relay.addDevice(Mac(targetBytes),update,UINT32_MAX-50,9));
   relay.cancelStale(5,4);assert(!relay.next(UINT32_MAX-50,outgoing));
-  assert(baseReturnAllowed(true,false,true,true,0,0,1));
-  assert(!baseReturnAllowed(false,false,true,true,0,0,1));assert(!baseReturnAllowed(true,true,true,true,0,0,1));
-  assert(!baseReturnAllowed(true,false,false,true,0,0,1));assert(!baseReturnAllowed(true,false,true,false,0,0,1));
-  assert(!baseReturnAllowed(true,false,true,true,1,0,1));assert(!baseReturnAllowed(true,false,true,true,0,1,1));
-  assert(!baseReturnAllowed(true,false,true,true,0,0,0));
-  assert(baseReturnIndex(1,0));assert(!baseReturnIndex(1,1)); // Redied before command retry: same return cannot be consumed again.
-  assert(baseReturnIndex(255,254));assert(!baseReturnIndex(256,255));assert(!baseReturnIndex(0,0));
+  // Retired return/rule/doom frames cannot expose gameplay functionality.
+  const uint8_t retiredFrames[]={40,41,42,43,46,60};
+  for(uint8_t retired:retiredFrames){
+    assert(!isControl(retired));
+    for(uint32_t value=0;value<=256;++value)assert(!validControl(gunMac(1),gunMac(1),Packet(retired,value)));
+  }
 }

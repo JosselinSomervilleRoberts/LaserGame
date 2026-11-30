@@ -25,7 +25,7 @@ def frame(request):
     request_id = request.get("id")
     password = request.get("password", "")
     method, path, body = request.get("method"), request.get("path"), request.get("body", "")
-    allowed = (method == "GET" and path in ("/api/monitor", "/api/devices", "/api/devices/1", "/api/devices/2", "/api/devices/3", "/api/devices/4", "/api/relay") and not body) or (
+    allowed = (method == "GET" and path in ("/api/monitor", "/api/result", "/api/devices", "/api/devices/1", "/api/devices/2", "/api/devices/3", "/api/devices/4", "/api/relay") and not body) or (
         method == "POST" and path in ("/api/command", "/api/control", "/api/match", "/api/maintenance",
                                       "/api/session", "/api/config", "/api/image", "/api/chunk", "/api/dispatch"))
     if (type(request_id) is not int or not 0 < request_id <= 0xffffffff or not allowed

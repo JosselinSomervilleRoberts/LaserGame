@@ -12,11 +12,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Bounded, hardware-independent decoder for compact monitor v1/v2 frames. */
+/** Bounded decoder: older diagnostic frames stay readable; 4.2 uses CRC-protected LGM3. */
 final class MonitorWire {
   static final String MIME = "application/vnd.lasergame.monitor";
   static final int HEADER = 136, DEVICE = 56, DEVICE_V2 = 76, PROFILE = 212, EVENT = 21,
-                   MAX_DEVICES = 40, MAX_BYTES = 4062;
+                   HEADER_V3 = 164, DEVICE_V3 = 96, PROFILE_V3 = 248, MAX_DEVICES = 40,
+                   MAX_BYTES = 4994;
   static boolean validJsonPages(int pages) {
     return pages >= 1 && pages <= (MAX_DEVICES + 7) / 8;
   }
@@ -25,22 +26,34 @@ final class MonitorWire {
     if (bytes == null || bytes.length < HEADER || bytes.length > MAX_BYTES)
       throw invalid("length");
     Frame f = new Frame(bytes);
-    if (f.u8(0) != 'L' || f.u8(1) != 'G' || f.u8(2) != 'M' || (f.u8(3) != 1 && f.u8(3) != 2))
+    if (f.u8(0) != 'L' || f.u8(1) != 'G' || f.u8(2) != 'M' || f.u8(3) < 1 || f.u8(3) > 3)
       throw invalid("magic/version");
-    boolean modern = f.u8(3) == 2;
-    int recordSize = modern ? DEVICE_V2 : DEVICE, profileSize = modern ? PROFILE : 0;
+    int version = f.u8(3);
+    boolean modern = version >= 2, latest = version == 3;
+    int headerSize = latest ? HEADER_V3 : HEADER,
+        recordSize = latest ? DEVICE_V3
+        : modern            ? DEVICE_V2
+                            : DEVICE;
+    int profileSize = latest ? PROFILE_V3 : modern ? PROFILE : 0;
+    if (bytes.length < headerSize
+        || latest && f.u32(bytes.length - 4) != ControlWire.crc(bytes, bytes.length - 4))
+      throw invalid("header/CRC");
+    int homeLength = latest ? f.u8(149) : 0, apLength = latest ? f.u8(150) : 0;
     int devices = f.u8(6), events = f.u8(7), relayErrorLength = f.u8(124),
         cacheErrorLength = f.u8(125);
     if (devices > MAX_DEVICES || events > 20 || relayErrorLength > 127 || cacheErrorLength > 127
-        || f.u16(4) != bytes.length
-        || HEADER + devices * recordSize + events * EVENT + relayErrorLength + cacheErrorLength
-                + profileSize
+        || f.u16(4) != bytes.length || homeLength > 32 || apLength > 32
+        || headerSize + devices * recordSize + events * EVENT + relayErrorLength + cacheErrorLength
+                + homeLength + apLength + profileSize + (latest ? 4 : 0)
             != bytes.length)
       throw invalid("length/count");
     int host = f.u8(8), main = f.u8(9), channel = f.u8(10), flags = f.u16(12);
     if (!ApiPolicy.hostId(host) || !ApiPolicy.hostId(main) || channel < 1 || channel > 13
-        || f.u8(11) != 5 || f.u16(14) < (modern ? 401 : 400) || f.u32(16) == 0 || (flags & ~15) != 0
-        || f.u8(95) != 0 || f.u16(126) != profileSize
+        || f.u8(11) != 5
+        || f.u16(14) < (latest ? 402
+                   : modern    ? 401
+                               : 400)
+        || f.u32(16) == 0 || (flags & ~15) != 0 || f.u8(95) != 0 || f.u16(126) != profileSize
         || (modern ? f.u16(134) > 255 : f.u16(134) != 0) || (f.u8(116) & ~3) != 0 || f.u8(94) > 5
         || f.u8(23) > 3 || f.u32(100) > f.u32(104) || f.u32(108) > f.u32(112))
       throw invalid("header");
@@ -71,7 +84,7 @@ final class MonitorWire {
     result.put("lastFlashToken", flashToken);
     result.put("match", f.u16(20));
     if (modern) {
-      result.put("controlVersion", 1);
+      result.put("controlVersion", latest ? 2 : 1);
       result.put("clockEpoch", f.u16(134));
     }
     result.put("radioIdentity",
@@ -83,7 +96,7 @@ final class MonitorWire {
         "deliveryErrors", "malformed", "overflow", "serviceGap", "registryDrops", "httpRequests",
         "httpReplies"};
     for (int i = 0; i < counters.length; i++) result.put(counters[i], f.u32(28 + i * 4));
-    int stringsAt = HEADER + devices * recordSize + events * EVENT;
+    int stringsAt = headerSize + devices * recordSize + events * EVENT;
     result.put("relay",
         values("token", relayToken, "state", f.u8(94), "sent", f.u32(100), "bytes", f.u32(104),
             "error", f.text(stringsAt, relayErrorLength)));
@@ -102,23 +115,29 @@ final class MonitorWire {
     }
     List<Object> reports = new ArrayList<>(devices);
     Set<String> identities = new HashSet<>();
-    Map<String, Object> arena =
-        modern ? profile(f, stringsAt + relayErrorLength + cacheErrorLength) : null;
+    int ssidAt = stringsAt + relayErrorLength + cacheErrorLength;
+    Map<String, Object> arena = modern ? profile(f, ssidAt + homeLength + apLength, latest) : null;
     if (modern)
       result.put("arena", arena);
+    if (latest)
+      descriptor(f, result, arena, ssidAt, homeLength, apLength);
     for (int i = 0; i < devices; i++) {
-      int at = HEADER + i * recordSize;
-      Map<String, Object> report = device(f, at, modern);
+      int at = headerSize + i * recordSize;
+      Map<String, Object> report = device(f, at, modern, latest);
       if (modern)
-        details(f, at, report, arena);
+        details(f, at, report, arena, latest);
+      if (latest)
+        latestDetails(f, at, report, result);
       if (!identities.add((String) report.get("mac")))
         throw invalid("duplicate device");
       reports.add(report);
     }
     result.put("devices", reports);
+    if (latest)
+      validateSiblings(reports);
     List<Object> trace = new ArrayList<>(events);
     for (int i = 0; i < events; i++) {
-      int at = HEADER + devices * recordSize + i * EVENT;
+      int at = headerSize + devices * recordSize + i * EVENT;
       trace.add(values("from", f.mac(at), "id", f.u8(at + 6), "match", f.u16(at + 7), "at",
           f.u32(at + 9), "value", f.u32(at + 13), "term", f.u32(at + 17)));
     }
@@ -126,11 +145,11 @@ final class MonitorWire {
     return result;
   }
 
-  private static Map<String, Object> device(Frame f, int at, boolean modern) {
+  private static Map<String, Object> device(Frame f, int at, boolean modern, boolean latest) {
     int kind = f.u8(at), id = f.u8(at + 1), flags = f.u16(at + 4);
-    if (!identity(kind, id) || f.u8(at + 3) != 0 || f.u8(at + 11) != 0 || (flags & 0x8000) != 0
-        || (bit(flags, 1) && !bit(flags, 14)) || (bit(flags, 6) && !bit(flags, 5))
-        || (bit(flags, 9) && !bit(flags, 8)))
+    if (!identity(kind, id) || f.u8(at + 3) != 0 || f.u8(at + 11) != 0
+        || !latest && (flags & 0x8000) != 0 || (bit(flags, 1) && !bit(flags, 14))
+        || (bit(flags, 6) && !bit(flags, 5)) || (bit(flags, 9) && !bit(flags, 8)))
       throw invalid("device flags/identity");
     long status = f.u32(at + 16), age = f.u32(at + 12);
     boolean gun = kind == 1, known = bit(flags, 14), fresh = bit(flags, 1);
@@ -149,9 +168,9 @@ final class MonitorWire {
         "heap", bit(flags, 3) ? f.u32(at + 32) : null, "gap",
         bit(flags, 3) ? f.u32(at + 36) : null);
     if (gun) {
-      result.put("team", (status >>> 13) & 7);
+      result.put("team", latest && !known ? null : (status >>> 13) & 7);
       result.put("remainingMs", bit(flags, 7) ? f.u32(at + 40) : null);
-      if (bit(flags, 8)) {
+      if (!latest && bit(flags, 8)) {
         long rules = f.u32(at + 52);
         result.put("usedBaseReturns", bit(flags, 9) ? f.u8(at + 10) : null);
         result.put("friendlyFire", bit(flags, 13));
@@ -161,8 +180,8 @@ final class MonitorWire {
       }
       result.put("front", fresh && bit(status, 8) ? 1 : 0);
       result.put("back", fresh && bit(status, 9) ? 1 : 0);
-      result.put("playing", fresh && bit(status, 10) ? 1 : 0);
-      result.put("alive", fresh && bit(status, 11) ? 1 : 0);
+      result.put("playing", latest && !fresh ? null : fresh && bit(status, 10) ? 1 : 0);
+      result.put("alive", latest && !fresh ? null : fresh && bit(status, 11) ? 1 : 0);
       result.put("lights", bit(status, 12) ? 1 : 0);
       result.put("ammo", fresh ? (status >>> 16) & 255 : null);
       result.put("respawns", fresh ? status >>> 24 : null);
@@ -180,29 +199,72 @@ final class MonitorWire {
     return result;
   }
 
-  private static Map<String, Object> profile(Frame f, int at) {
+  private static Map<String, Object> profile(Frame f, int at, boolean latest) {
     List<Object> names = new ArrayList<>(9), teams = new ArrayList<>(8);
     for (int i = 0; i < 9; i++) names.add(ControlWire.name(f.bytes, at + i * 8));
-    for (int i = 0; i < 8; i++) teams.add(ControlWire.team(f.bytes, at + 72 + i * 12, i));
-    long namesRevision = f.u32(at + 200), teamsRevision = f.u32(at + 204),
-         rulesRevision = f.u32(at + 208);
-    if (namesRevision == 0 || teamsRevision == 0 || rulesRevision == 0)
+    for (int i = 0; i < 8; i++)
+      teams.add(latest ? ControlWire.team(f.bytes, at + 72 + i * 12, i)
+                       : ControlWire.team41(f.bytes, at + 72 + i * 12, i));
+    int revisionsAt = latest ? at + 232 : at + 200;
+    long namesRevision = f.u32(revisionsAt), teamsRevision = f.u32(revisionsAt + 4),
+         rulesRevision = f.u32(revisionsAt + 8);
+    if (namesRevision == 0 || teamsRevision == 0 || rulesRevision == 0
+        || latest && f.u32(revisionsAt + 12) == 0)
       throw invalid("profile revisions");
-    return values("names", names, "teams", teams, "rules", ControlWire.rules(f.bytes, at + 168),
+    Map<String, Object> result = values("names", names, "teams", teams, "rules",
+        latest ? ControlWire.rules(f.bytes, at + 168) : ControlWire.rules41(f.bytes, at + 168),
         "revisions",
         values("names", namesRevision, "teams", teamsRevision, "rules", rulesRevision));
+    if (latest) {
+      result.put("defaults", ControlWire.rules(f.bytes, at + 200));
+      @SuppressWarnings("unchecked")
+      Map<String, Object> revisions = (Map<String, Object>) result.get("revisions");
+      revisions.put("defaults", f.u32(revisionsAt + 12));
+    }
+    return result;
+  }
+  @SuppressWarnings("unchecked")
+  private static void descriptor(Frame f, Map<String, Object> result, Map<String, Object> arena,
+      int at, int homeLength, int apLength) {
+    int flags = f.u16(140), descriptor = f.u8(143), mask = f.u16(160);
+    long revision = f.u32(136), low = f.u32(152), high = f.u32(156);
+    boolean known = (descriptor & 1) != 0, adminKnown = (flags & 2) != 0;
+    if ((flags & ~3) != 0 || (descriptor & ~3) != 0 || (descriptor & 2) != 0 && !known
+        || f.u8(142) > 1 || f.u8(148) != 2 || f.u8(151) != 0 || f.u16(162) != 0
+        || mask > 511 || revision > 0xffffff || adminKnown && revision == 0
+        || !known && (low != 0 || high != 0 || mask != 0)
+        || known && (high >>> 24 < 1 || high >>> 24 > 9 || (low & 0xffffff) == 0
+            || (((high & 0xffffff) << 8) | (low >>> 24)) == 0 || mask == 0)
+        || !((Boolean)((Map<?,?>) result.get("home")).get("connected")) && homeLength != 0)
+      throw invalid("descriptor/administration");
+    Map<String, Object> revisions = (Map<String, Object>) arena.get("revisions");
+    if (f.u32(144) == 0 || f.u32(144) != ((Number) revisions.get("rules")).longValue())
+      throw invalid("rules revision");
+    result.put("meta",
+        values("descriptorKnown", known, "gameId",
+            known ? String.format(Locale.ROOT, "%08x%08x", high, low) : null, "gameEnded",
+            known ? (descriptor & 2) != 0 : null, "participantMask", known ? mask : null, "mode",
+            known ? f.u8(142) == 0 ? "score" : "lives" : null, "rulesRevision", f.u32(144)));
+    result.put("globalAdmin",
+        values("known", adminKnown, "revision", adminKnown ? revision : null, "paused",
+            adminKnown ? (flags & 1) != 0 : null));
+    ((Map<String, Object>) result.get("home"))
+        .put("ssid", homeLength == 0 ? null : f.text(at, homeLength));
+    ((Map<String, Object>) result.get("ap"))
+        .put("ssid", apLength == 0 ? null : f.text(at + homeLength, apLength));
   }
   @SuppressWarnings("unchecked")
   private static void details(
-      Frame f, int at, Map<String, Object> report, Map<String, Object> arena) {
+      Frame f, int at, Map<String, Object> report, Map<String, Object> arena, boolean latest) {
     int flags = f.u8(at + 58);
     boolean known = (flags & 8) != 0, fresh = (flags & 1) != 0;
-    if ((flags & ~31) != 0 || fresh && !known
-        || known && (f.u8(at + 56) > 9 || f.u8(at + 57) < 1 || f.u8(at + 57) > 99))
+    if (!latest && (flags & ~31) != 0 || fresh && !known || latest && f.u8(at + 56) != 0
+        || known && (!latest && f.u8(at + 56) > 9 || f.u8(at + 57) < 1 || f.u8(at + 57) > 99))
       throw invalid("action details");
     report.put("actionKnown", known);
     report.put("actionFresh", fresh);
-    report.put("health", fresh ? f.u8(at + 56) : null);
+    if (!latest)
+      report.put("health", fresh ? f.u8(at + 56) : null);
     report.put("ammoMax", fresh ? f.u8(at + 57) : null);
     report.put("actionMs", fresh ? f.u32(at + 60) : null);
     report.put("reloading", fresh && (flags & 2) != 0);
@@ -212,11 +274,76 @@ final class MonitorWire {
     report.put("setupRevs",
         values("names", f.u32(at + 64), "teams", f.u32(at + 68), "rules", f.u32(at + 72)));
     if ("gun".equals(report.get("kind"))) {
-      int id = (Integer) report.get("id"), team = ((Number) report.get("team")).intValue();
-      Map<String, Object> entry = (Map<String, Object>) ((List<?>) arena.get("teams")).get(team);
+      int id = (Integer) report.get("id");
+      Map<String, Object> entry = report.get("team") == null
+          ? null
+          : (Map<String, Object>) ((List<?>) arena.get("teams"))
+                .get(((Number) report.get("team")).intValue());
       report.put("name", ((List<?>) arena.get("names")).get(id - 1));
-      report.put("teamName", entry.get("name"));
-      report.put("color", entry.get("color"));
+      report.put("teamName", entry == null ? null : entry.get("name"));
+      report.put("color", entry == null ? null : entry.get("color"));
+    }
+  }
+  @SuppressWarnings("unchecked")
+  private static void latestDetails(
+      Frame f, int at, Map<String, Object> report, Map<String, Object> result) {
+    int flags = f.u8(at + 58), metadata = f.u16(at + 4), id = (Integer) report.get("id");
+    boolean known = (flags & 8) != 0, factoryKnown = (metadata & 0x8000) != 0,
+            gun = "gun".equals(report.get("kind"));
+    if ((f.u8(at + 10) & ~7) != 0 || f.u32(at + 80) > 0xffffff)
+      throw invalid("local administration");
+    report.put("cheats", known ? f.u8(at + 10) : null);
+    report.put("disabled", known ? (flags & 32) != 0 : null);
+    report.put("paused", known ? (flags & 64) != 0 : null);
+    report.put("enabled", known ? (flags & 32) == 0 : null);
+    report.put("adminRevision", known ? f.u32(at + 80) : null);
+    report.put("shotsKnown", (flags & 128) != 0);
+    report.put("shots", (flags & 128) != 0 ? f.u32(at + 84) : null);
+    ((Map<String, Object>) report.get("setupRevs")).put("defaults", f.u32(at + 76));
+    boolean zero = true;
+    for (int i = 88; i < 96; i++)
+      if (f.u8(at + i) != 0)
+        zero = false;
+    if (!factoryKnown && !zero
+        || factoryKnown
+            && ((f.u8(at + 88) & 1) != 0 || f.u32(at + 88) == 0 && f.u16(at + 92) == 0
+                || gun && (f.u8(at + 94) != 0 || f.u8(at + 95) != 0)
+                || !gun
+                    && (f.u8(at + 94) < 1 || f.u8(at + 94) > 254 || f.u8(at + 94) == id
+                        || f.u8(at + 95) < 1 || f.u8(at + 95) > 2)))
+      throw invalid("factory/sibling metadata");
+    report.put("factoryMac", factoryKnown ? f.mac(at + 88).toUpperCase(Locale.ROOT) : null);
+    report.put("sibling", factoryKnown && !gun ? f.u8(at + 94) : null);
+    if (!gun)
+      report.put("position", factoryKnown ? f.u8(at + 95) == 1 ? "Front" : "Back" : null);
+    if (gun) {
+      Map<String, Object> meta = (Map<String, Object>) result.get("meta");
+      boolean fresh = Boolean.TRUE.equals(report.get("statusFresh")),
+              same = Boolean.TRUE.equals(meta.get("descriptorKnown"))
+          && report.get("match").equals(result.get("match"));
+      boolean livesMode = "lives".equals(meta.get("mode"));
+      int budget = (int) (f.u32(at + 16) >>> 24);
+      int lives = budget + ((f.u32(at + 16) & (1 << 11)) != 0 ? 1 : 0);
+      if (same && fresh && livesMode && lives > 255)
+        throw invalid("remaining lives");
+      report.put("lives", same && fresh && livesMode ? lives : null);
+      report.put("respawns", same && fresh && !livesMode ? budget : null);
+      report.put("respawnsUnlimited", same && fresh ? !livesMode && budget == 255 : null);
+    }
+  }
+  private static void validateSiblings(List<Object> reports) {
+    for (Object value : reports) {
+      Map<?,?> target = (Map<?,?>) value;
+      if (!"target".equals(target.get("kind")) || target.get("sibling") == null)
+        continue;
+      for (Object other : reports) {
+        Map<?,?> sibling = (Map<?,?>) other;
+        if ("target".equals(sibling.get("kind"))
+            && sibling.get("id").equals(target.get("sibling")) && sibling.get("sibling") != null
+            && (!target.get("id").equals(sibling.get("sibling"))
+                || target.get("position").equals(sibling.get("position"))))
+          throw invalid("nonreciprocal siblings");
+      }
     }
   }
 

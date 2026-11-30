@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 test('only the first protocol migration releases an incompatible saved round',()=>{
   const source=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
-  const start=source.indexOf('  if(migrating && started) {');
+  const start=source.indexOf('  if (migrating && started) {');
   const end=source.indexOf('\n  uint8_t commitRecord',start);
   assert.ok(start>0&&end>start);
   const body=`

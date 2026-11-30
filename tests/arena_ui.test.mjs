@@ -1,23 +1,29 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,validArena,colorSynced,gameRowStyle,kitReady41,rankGamePlayers,teamStandings,matchClock,settingsConfirmed} from '../web/arena.mjs';
-const arena={names:DEFAULT_NAMES,teams:DEFAULT_TEAMS,rules:DEFAULT_RULES,revisions:{names:1,teams:1,rules:1}};
-const gun={kind:'gun',id:1,protocol:5,firmwareCode:401,online:true,statusFresh:true,playing:1,alive:1,team:1,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1},front:1,back:1,match:10,score:100,kills:1,deaths:0,scoreFresh:true,remainingMs:60000,clockEpoch:1};
-test('4.1 readiness requires every participant component and actual confirmed configuration',()=>{
-  const targets=['Front','Back'].map((position,index)=>({kind:'target',id:17+index,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:401}));const meta={mainPlayer:1,controlVersion:1,arena};
-  assert.equal(validArena(arena),true);assert.equal(kitReady41(gun,[gun,...targets],meta),true);
-  for(const change of [{firmwareCode:400},{teamConfirmed:null},{setupRevs:{names:1,teams:2,rules:1}},{online:false}])assert.equal(kitReady41({...gun,...change},[gun,...targets],meta),false);
-  assert.equal(kitReady41(gun,[gun,{...targets[0],firmwareCode:400},targets[1]],meta),false);assert.equal(kitReady41(gun,[gun,...targets],{...meta,controlVersion:0}),false);
+import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,validArena,colorSynced,gameRowStyle,kitReady42,gameValueKnown,gameStatsKnown,rankGamePlayers,teamStandings,matchClock,settingsConfirmed} from '../web/arena.mjs';
+const arena={names:DEFAULT_NAMES,teams:DEFAULT_TEAMS,rules:DEFAULT_RULES,defaults:DEFAULT_RULES,revisions:{names:1,teams:1,rules:1,defaults:1}};
+const gun={kind:'gun',id:1,protocol:5,firmwareCode:402,online:true,statusFresh:true,playing:1,alive:1,team:1,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},front:1,back:1,match:10,score:100,kills:1,deaths:0,scoreFresh:true,remainingMs:60000,clockEpoch:1};
+test('4.2 readiness requires every participant component and actual confirmed configuration',()=>{
+  const targets=['Front','Back'].map((position,index)=>({kind:'target',id:17+index,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:402}));const meta={mainPlayer:1,controlVersion:2,arena};
+  assert.equal(validArena(arena),true);assert.equal(kitReady42(gun,[gun,...targets],meta),true);
+  for(const change of [{firmwareCode:400},{teamConfirmed:null},{setupRevs:{names:1,teams:2,rules:1}},{online:false}])assert.equal(kitReady42({...gun,...change},[gun,...targets],meta),false);
+  assert.equal(kitReady42(gun,[gun,{...targets[0],firmwareCode:400},targets[1]],meta),false);assert.equal(kitReady42(gun,[gun,...targets],{...meta,controlVersion:0}),false);
 });
-test('alive rows use actual RGB, dead/offline or unsynced colors remain gray',()=>{
+test('alive and dead rows retain actual RGB; offline and unsynced rows remain gray',()=>{
   assert.match(gameRowStyle(gun,arena),/--row-color:#df665d/);
-  for(const changes of [{alive:0},{online:false},{statusFresh:false},{setupRevs:{names:1,teams:2,rules:1}}])assert.equal(gameRowStyle({...gun,...changes},arena),'');
+  assert.match(gameRowStyle({...gun,alive:0},arena),/--row-color:#df665d/);
+  for(const changes of [{online:false},{statusFresh:false},{setupRevs:{names:1,teams:2,rules:1}}])assert.equal(gameRowStyle({...gun,...changes},arena),'');
   assert.equal(colorSynced({...gun,setupRevs:{teams:2}},arena),false);
 });
 test('team totals use current-match reported scores, never stale values or solo aggregation',()=>{
   const ds=[gun,{...gun,id:2,score:500,online:false},{...gun,id:3,team:2,score:80},{...gun,id:4,team:0,score:900},{...gun,id:5,team:3,match:9,score:1000}];
   const ranked=teamStandings(ds,arena,10);assert.deepEqual(ranked.map(d=>[d.id,d.score]),[[2,80],[1,null]]);assert.ok(!ranked.some(d=>d.id===0||d.id===3));
   assert.deepEqual(rankGamePlayers(ds,10).map(d=>d.id),[4,1,3,2]);
+});
+test('Lives ranks and team totals use fresh remaining lives, never points or offline elimination',()=>{
+  const ds=[{...gun,id:1,lives:1,score:9999},{...gun,id:2,team:2,lives:5,score:0},{...gun,id:3,lives:9,score:99999,online:false},{...gun,id:4,team:3,lives:2,disabled:true},{...gun,id:5,team:4,lives:null,score:20000}];
+  assert.deepEqual(rankGamePlayers(ds,10,'lives').map(d=>d.id),[2,4,1,3,5]);const totals=teamStandings(ds,arena,10,'lives');assert.deepEqual(totals.map(d=>[d.id,d.lives]),[[2,5],[3,2],[1,null],[4,null]]);assert.equal(gameValueKnown(ds[2],10,'lives'),false);assert.equal(gameValueKnown({...gun,lives:256},10,'lives'),false);
+  const stats={...gun,score:null,scoreFresh:false,statsFresh:true,lives:3,shotsKnown:true,shots:4};assert.equal(gameStatsKnown(stats,10),true);assert.equal(gameValueKnown(stats,10,'lives'),true);assert.equal(gameValueKnown(stats,10,'score'),false);
 });
 test('clock display prefers the newest epoch so stale Main cannot undo an extension',()=>{
   const clock=matchClock([gun,{...gun,id:2,clockEpoch:2,remainingMs:360000}],{mainPlayer:1,match:10});assert.equal(clock.epoch,2);assert.equal(clock.remainingMs,360000);

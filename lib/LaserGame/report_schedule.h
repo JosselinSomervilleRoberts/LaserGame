@@ -6,7 +6,7 @@ namespace lasergame {
 template <uint8_t Count>
 class ReportSchedule {
  public:
-  static_assert(Count > 0 && Count <= 16, "Report mask capacity exceeded");
+  static_assert(Count > 0 && Count <= 32, "Report mask capacity exceeded");
   void begin(uint8_t seed, uint32_t now) {
     started = now;
     offset = (seed % 17) * 17;
@@ -16,7 +16,7 @@ class ReportSchedule {
   void mark(uint8_t slot, uint32_t now) {
     if (slot < Count) {
       last[slot] = now;
-      initialized |= uint16_t(1) << slot;
+      initialized |= uint32_t(1) << slot;
     }
   }
   bool next(const uint16_t (&periods)[Count], uint32_t now, uint8_t& slot) {
@@ -26,7 +26,7 @@ class ReportSchedule {
       const uint8_t candidate = cursor;
       cursor = (cursor + 1) % Count;
       if (!periods[candidate]) continue;
-      const bool seen = initialized & (uint16_t(1) << candidate);
+      const bool seen = initialized & (uint32_t(1) << candidate);
       if (!elapsed(now, seen ? last[candidate] : started,
                    seen ? periods[candidate] : offset + uint32_t(candidate) * 120))
         continue;
@@ -39,7 +39,7 @@ class ReportSchedule {
 
  private:
   uint32_t last[Count] = {}, started = 0, offset = 0;
-  uint16_t initialized = 0;
+  uint32_t initialized = 0;
   uint8_t cursor = 0;
 };
 }  // namespace lasergame

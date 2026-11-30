@@ -8,7 +8,7 @@ actually completed. Do not mark a box merely because its host test passed.
 
 Use one updated gun and its updated, reciprocal front/back kit. Keep games stopped.
 
-- [ ] Verify physical labels, firmware 4.1, unique IDs, sibling IDs and position.
+- [ ] Verify physical labels, firmware 4.2, unique IDs, sibling IDs and position.
 - [ ] Shoot the front, then repeat a fresh pairing through the rear. Both direct
       gun links become online; an unrelated target cannot occupy the rear slot.
 - [ ] Pairing shots make the normal shot sound without consuming ammo. Only the
@@ -46,27 +46,36 @@ Damage tests require two complete kits: self-hits are ignored.
       linked before a gun starts; a partial link must not allow game shots.
 - [ ] Hit front/rear together: one death, not two. Check dead-player immunity,
       reload, respawn delay, player 9 and repeated reports.
-- [ ] At 80/100-ms shot intervals with HP greater than one, distinct shots all
-      count; duplicate front/back copies do not. Check the exact 200-ms respawn
-      protection boundary and four-bit sequence wrap.
-- [ ] Exhaust respawns, then authorize Return to base through Main/the monitor.
-      Exactly one allowed return is consumed; health/ammo/respawns recover while
-      the same score and countdown continue. Repeat the command, reboot, exceed
-      the limit and try with a partial kit/unknown clock: no extra resurrection.
-      Wrong Main generation or another match must also be rejected. Confirm
-      the same-match alive report and used-return increase, not just a 202 reply.
-- [ ] Test enemy/friendly kills and +100/−50 kill, −50/0 death credit. Use the
+- [ ] At the 120-ms physical fire floor, each accepted hit is lethal; duplicate
+      front/back copies do not count twice. Check the exact 200-ms respawn
+      protection boundary and four-bit sequence wrap. Hold to fire repeats only
+      when enabled; menu/pause/death/link loss/update requires trigger release.
+- [ ] Admin kill/revive changes alive/lives state without competitive K/D or
+      points. Repeated/stale/wrong-match commands and reboot do not duplicate
+      revival. Check explicit revival of an exhausted Lives player.
+- [ ] Test enemy/friendly kills and +100/−50 attacker, default −50 victim points. Use the
       same team with different colors, and different teams with the same color.
       Team 0 is free-for-all. Test friendly fire on/off.
 - [ ] New round resets scores; joining/recovering the same round preserves them.
-      Reboot a participant: health/respawns remain saved, countdown recovers
+      Reboot a participant: alive/respawns remain saved, countdown recovers
       from a live same-match participant and never restarts at full duration.
-- [ ] Edit front/back hit and kill prices during a round: previous points stay
-      fixed, new accepted events use new prices, and a killing shot replaces hit
-      points. Delayed cumulative credit must not repeat confirmation audio.
+- [ ] Edit front/back kill awards and death points during a round: previous
+      points stay fixed and new accepted events use new prices. Delayed cumulative
+      credit must not repeat confirmation audio.
 - [ ] Rename players/teams with seven characters, edit RGB and choose a team.
       Reject eight-character/lowercase/control input without truncation. All
       peers confirm complete revisions; partial/CRC-failed updates never apply.
+- [ ] Change a player's team during a round: applied affiliation/colour updates,
+      but scores, lives, ammo and timers do not reset. Stale lobby/other-match
+      assignments are rejected. Team confirmation follows applied telemetry.
+- [ ] Run Score and Lives rounds. Score uses a timer; Lives shows remaining lives,
+      not HP. Manual Lives stop with several surviving sides is a draw. Offline
+      or disabled players are not treated as eliminated. Confirmed stop/end opens
+      results/history; unknown reports stay incomplete without a fabricated winner.
+- [ ] Global pause freezes the clock; individual pause/disable freezes actions
+      without extending it. Resume cannot replay stale pause/kill/revive packets.
+- [ ] Check actual shot counts and Accuracy; empty/lobby shots do not count and
+      active-match reboot makes exact Accuracy unknown. Stop preserves final stats.
 - [ ] Adjust a timed round up/down. A newer epoch wins over stale clock reports,
       including after reboot. Untimed/unknown rounds expose no +/- controls.
 - [ ] Turn Main off mid-round: other guns finish using local rules/clocks and
@@ -102,16 +111,29 @@ Damage tests require two complete kits: self-hits are ignored.
       Restart Main/change its DHCP address; reconnect without closing the app.
       Disconnect while discovery/HTTP is pending: neither can restart old access.
 - [ ] Offline lamps are off, online/unpaired yellow, finalized green. Unassigned
-      targets appear separately; Gun 5 paired to kit 17/18 groups both under 5.
+      sibling targets remain one kit; Gun 5 paired to kit 17/18 groups both under 5.
       Brief busy replies do not flicker the whole roster; sustained loss expires.
 - [ ] HTTP game controls need no second password but reject missing control
       header, malformed players/actions, stale devices and conflicting revisions.
-      Rules/catalogue/name edits are hot; assigning teams remains lobby-only.
+      Shared rules/catalogue/name/team edits are hot; changing mode is lobby-only.
       USB/image operations reject incorrect private credentials.
 - [ ] Use enough equipment to require multiple snapshot pages. All players remain
       visible; source/Main changes during collection cannot mix incompatible reports.
-- [ ] Monitor 40 devices through LGM2; health/action expiry is null, not zero.
-      Verify 4.0 equipment can be diagnosed but cannot start a 4.1 round.
+- [ ] Monitor 40 devices through LGM3; stale measurements are null, not zero.
+      Verify older equipment can be diagnosed but cannot start a 4.2 round.
+      Factory MAC/sibling reports match physical labels, never logical-MAC guesses.
+- [ ] Auto prefers USB, joined gun Wi-Fi, then home discovery. First serial open
+      requires reset consent; a failing plug is not reopened every retry. Check
+      gear/Refresh, phone info taps and desktop/tablet/phone rule/result layouts.
+      Switching Score/Lives opens no extra prompt; mode-specific fields precede
+      the shared fields. Unlimited disables capacity and reload without losing
+      either value; pressing Reload on the gun produces no state/audio change.
+- [ ] Mute shooting and kill confirmation independently. Pairing/game IR and
+      scoring still work; victim, reload and error audio remain unaffected.
+      Test pending audio during a mute change and the explicit sound-test tool.
+- [ ] Create, edit, select and delete a preset on laptop and Android. Reopen the
+      app and confirm persistence. Selection/Save must not change live rules;
+      only Apply sends a packed command. Demo never changes real presets.
 
 ## Firmware relay
 
@@ -124,7 +146,7 @@ Perform only with explicit update authorization, stopped games and stable power.
 - [ ] One receiver transfers/flashes/reboots at a time, Main last. Progress
       indicates its actual phase; only a fresh verified job/build report earns success.
 - [ ] Bootstrap a 4.0 Main alone first, then update receivers through the new
-      4.1 Main. Later batches keep Main last.
+      4.2 Main. Later batches keep Main last.
 - [ ] Wrong role/password, failed chunks, missing receiver and interrupted transfer
       stop remaining jobs. Click the failed row for phase/error details.
 - [ ] Restart laptop/Main between phases: the interrupted job is not silently

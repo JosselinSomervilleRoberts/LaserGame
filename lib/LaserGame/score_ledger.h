@@ -17,7 +17,7 @@ class ScoreLedger {
   bool overflowed() const { return overflow; }
   bool award(uint8_t shooter, uint8_t position, bool killing, bool friendly,
              const GameRules& rules);
-  bool death(bool friendly);
+  bool death(uint8_t position, const GameRules& rules);
   bool credit(uint8_t shooter, Packet& packet) const;
   bool receive(uint8_t victim, uint8_t player, const Packet& packet);
   EarnedCreditValue given(uint8_t shooter) const;
@@ -77,9 +77,8 @@ inline bool ScoreLedger::award(uint8_t shooter, uint8_t position, bool killing, 
       !rules.valid())
     return false;
   const uint8_t index = shooter - 1;
-  const int32_t delta = friendly  ? (killing ? -50 : 0)
-                        : killing ? (position == 1 ? rules.killFront : rules.killBack)
-                                  : (position == 1 ? rules.hitFront : rules.hitBack);
+  (void)killing;
+  const int32_t delta = friendly ? -50 : position == 1 ? rules.killFront : rules.killBack;
   const int64_t total = int64_t(awarded[index]) + delta;
   if (awardedRevision[index] == UINT16_MAX || !scoreFits41(total)) {
     overflow = true;
@@ -89,10 +88,11 @@ inline bool ScoreLedger::award(uint8_t shooter, uint8_t position, bool killing, 
   ++awardedRevision[index];
   return true;
 }
-inline bool ScoreLedger::death(bool friendly) {
+inline bool ScoreLedger::death(uint8_t position, const GameRules& rules) {
   if (!round) return false;
-  if (friendly) return true;
-  const int64_t next = int64_t(penalty) - 50, total = ledgerTotal41(penalty, received) - 50;
+  if ((position != 1 && position != 2) || !rules.valid()) return false;
+  const int32_t delta = position == 1 ? rules.deathFront : rules.deathBack;
+  const int64_t next = int64_t(penalty) + delta, total = ledgerTotal41(penalty, received) + delta;
   if (!scoreFits41(next) || !scoreFits41(total)) {
     overflow = true;
     return false;

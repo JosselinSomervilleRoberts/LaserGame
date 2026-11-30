@@ -1,19 +1,21 @@
 #include "local_api.h"
 #include "http_access.h"
 #include "update_mode.h"
-#include "hold_action.h"
+#include "display_state.h"
+#include "control_wire.h"
+#include "game_profile.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
 using namespace lasergame;
 bool parse(const std::string& text) { char line[1024]; std::snprintf(line,sizeof(line),"%s",text.c_str()); LocalRequest request; return parseLocalRequest(line,request); }
 int main() {
-  HoldAction hold;
-  assert(!hold.update(true,100)); assert(hold.progress(100)==0); assert(hold.progress(1100)==40);
-  assert(!hold.update(true,2099)); assert(hold.update(true,2100)); assert(hold.progress(2100)==80);
-  assert(!hold.update(true,10000)); assert(!hold.update(false,10001)); assert(hold.progress(10001)==0);
-  assert(!hold.update(true,10002)); assert(!hold.update(false,11000)); assert(!hold.active);
-  assert(!hold.update(true,UINT32_MAX-999)); assert(hold.update(true,1000));
+  DisplayState41 hold;
+  assert(!hold.hold(true,100)); assert(hold.holdProgress(100)==0); assert(hold.holdProgress(1100)==26);
+  assert(!hold.hold(true,3099)); assert(hold.hold(true,3100)); assert(hold.holdProgress(3100)==80);
+  assert(!hold.hold(true,10000)); assert(!hold.hold(false,10001)); assert(hold.holdProgress(10001)==0);
+  assert(!hold.hold(true,10002)); assert(!hold.hold(false,11000)); assert(!hold.holdActive);
+  assert(!hold.hold(true,UINT32_MAX-999)); assert(hold.hold(true,2000));
   bool addresses[256] = {};
   for (uint8_t slot=0;slot<32;++slot) { const uint8_t ip=maintenanceAddress(slot,false); assert(ip>=20&&ip<=51); assert(!addresses[ip]); addresses[ip]=true; }
   assert(maintenanceAddress(0,true)==1);
@@ -38,5 +40,31 @@ int main() {
   assert(!strcmp(form.get("action"),"lights-off"));
   assert(!form.get("unknown"));
   for (const auto& text : {"", "player=1&player=2", "action=%", "action=%00", "action=%GG", "action=stop&", "action=", "player=1&action=stop&x=1&y=2"}) { FormFields invalid; assert(!parseForm(text,invalid)); }
+  uint8_t bytes[148],rules[32];GameRules defaults;encodeRules41(rules,defaults);ControlView41 command;
+  size_t count=encodeControl42(bytes,sizeof(bytes),UINT32_MAX,SaveDefaults42,0,7,rules,sizeof(rules));
+  assert(count==52&&decodeControl42(bytes,count,command)&&command.request==UINT32_MAX&&
+         command.operation==SaveDefaults42&&command.target==0&&command.expectedRevision==7);
+  GameRules decodedRules;assert(decodeRules41(command.payload,command.size,decodedRules)&&decodedRules.fireIntervalMs==120&&decodedRules.lives==255);
+  assert(!decodeControl41(bytes,count,command));
+  for(size_t length=0;length<=60;++length)if(length!=count)assert(!decodeControl42(bytes,length,command));
+  bytes[16]^=1;assert(!decodeControl42(bytes,count,command));bytes[16]^=1;
+  assert(!encodeControl42(bytes,sizeof(bytes),0,SaveDefaults42,0,7,rules,sizeof(rules)));
+  assert(!encodeControl42(bytes,sizeof(bytes),1,SaveDefaults42,1,7,rules,sizeof(rules)));
+  assert(!encodeControl42(bytes,51,1,SaveDefaults42,0,7,rules,sizeof(rules)));
+  assert(encodeControl42(bytes,sizeof(bytes),1,ResetRules42,0,7,nullptr,0)==20&&decodeControl42(bytes,20,command));
+  assert(command.operation==ResetRules42&&command.size==0);
+  assert(!encodeControl42(bytes,sizeof(bytes),1,ResetRules42,1,7,nullptr,0));
+  assert(!encodeControl42(bytes,sizeof(bytes),1,ResetRules42,0,7,rules,1));
+  const uint8_t action[]={4,20,0}; // LGC2 action 4 is admin kill, not a return.
+  count=encodeControl42(bytes,sizeof(bytes),2,PlayerAction41,9,1,action,sizeof(action));
+  assert(count==23&&decodeControl42(bytes,count,command)&&command.target==9&&command.payload[0]==4);
+  count=encodeControl41(bytes,sizeof(bytes),2,PlayerAction41,9,1,action,sizeof(action));
+  assert(count==23&&!decodeControl42(bytes,count,command));
+  for(uint8_t target:{uint8_t(0),uint8_t(10),uint8_t(255)})assert(!encodeControl42(bytes,sizeof(bytes),2,PlayerAction41,target,1,action,sizeof(action)));
+  GameRules invalidRules=defaults;invalidRules.fireIntervalMs=119;assert(!invalidRules.valid());
+  invalidRules=GameRules::preset(GameMode42::Lives);assert(invalidRules.valid()&&!invalidRules.minutes&&invalidRules.lives==5);
+  invalidRules.lives=0;assert(!invalidRules.valid());
+  uint8_t ack[20];encodeAck42(ack,UINT32_MAX,202,AckOk41,7);
+  assert(!memcmp(ack,"LGA\2",4)&&controlRead32(ack+4)==UINT32_MAX&&controlRead32(ack+16)==controlCrc41(ack,16));
   std::puts("USB framing and API form checks passed");
 }

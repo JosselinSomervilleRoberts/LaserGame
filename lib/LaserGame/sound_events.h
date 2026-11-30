@@ -52,6 +52,13 @@ inline SoundPolicy41 soundPolicy41(SoundEvent41 event) {
       return {0, 0, 0, 0};
   }
 }
+inline bool soundEnabled42(SoundEvent41 event, bool disableShootingSound,
+                           bool disableKillConfirmationSound) {
+  if (event == SoundEvent41::Shot) return !disableShootingSound;
+  if (event == SoundEvent41::HitConfirmed || event == SoundEvent41::FriendlyConfirmed)
+    return !disableKillConfirmationSound;
+  return soundPolicy41(event).track != 0;
+}
 class SoundTracks41 {
  public:
   bool valid = false, filenames = false;

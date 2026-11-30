@@ -1,10 +1,11 @@
-# Radio contract v5 / firmware 4.1
+# Radio contract v5 / firmware 4.2
 
 All participants must use v5. Legacy v4 gameplay is rejected by packet size,
 version and authority checks. The v5 envelope remains compatible with 4.0 OTA,
-but 4.1 game starts require Main, gun and both targets at firmware code 401 or
-later. IR is intentionally incompatible with 4.0. Identities and score schema 4
-are preserved; [shared 4.1 layouts](core-4.1-wire.md) define settings and credits.
+but new game starts require Main, gun and both targets at firmware code 402 or
+later. IR retains the CRC/sequence format introduced in 4.1 and is intentionally
+incompatible with 4.0. Identities and score schema 4 are preserved;
+[shared 4.2 layouts](core-4.2-wire.md) define settings, administration and credits.
 
 Guns: station MAC 32:32:32:32:32:01..09.
 Targets: 32:32:32:32:50:01..fe. Sibling IDs are reciprocal, opposite positions,
@@ -90,7 +91,7 @@ Heartbeat 300 ms; link offline at three seconds; reconnect every second.
 After five seconds without the owner an idle target is available for deliberate
 pairing, but its saved owner is retained. A returning owner is accepted unless
 another pairing succeeded. Active-round reservations survive target reboot;
-ordinary timeout does not erase ownership or health. Explicit Disconnect sends
+ordinary timeout does not erase ownership or saved game state. Explicit Disconnect sends
 Unpair and clears only the gun's kit association/local participation.
 
 ## IR, hits and scores
@@ -106,30 +107,33 @@ Hit radio values replace IR's fixed high version bits with side 1/2; receivers
 restore version 1 before CRC validation. A separate 8-bit delivery sequence is
 in `term`; ACK echoes both value and sequence. Four attempts at 80 ms expire
 after 500 ms. Shooter/shot sequence dedup suppresses front/back duplicates for
-600 ms, below the 1.28 s minimum sequence reuse time. Respawn/base return retain
+600 ms, below the 1.92 s minimum sequence reuse time at the 120-ms fire floor. Respawn retains
 200-ms protection; ordinary distinct fast hits have no extra damage cooldown.
 This repairs ordinary loss, not guaranteed delivery or cryptographic replay.
 
 Victims accumulate signed earned points per shooter with monotonic revisions;
-later reports heal loss, duplicates/reordering cannot add awards. Front/back hit
-and kill prices are configurable; defaults are 0/0 and 100/100. Kills replace
-hit points. Friendly kills earn −50, friendly hits zero; enemy deaths cost −50
-and friendly deaths zero. Rule edits affect future accepted events only. Legacy
+later reports heal loss, duplicates/reordering cannot add awards. Every accepted
+IR hit is lethal. Front/back kill awards and victim death points are configurable;
+defaults are +100/+100 and −50/−50. Friendly kills earn −50; victim side death
+points still apply. Rule edits affect future accepted events only. Legacy
 death-credit counters retain K/D, not pricing or confirmation audio.
 Score EEPROM schema stays 4 at byte 230, independent of radio version.
 
 Running guns publish remaining time for their match. A restarted participant
 recovers from a live same-match gun. Main-authorized adjustments carry a new
-epoch; peer clock reports include it, so old reports cannot undo an extension.
+epoch and global administration revision; peer clock reports include them, so
+old reports cannot undo an extension or resume/pause change.
 No surviving clock means unknown countdown, not a new full-duration round.
-Local rules/health/scores continue without Main or a monitor.
+Local rules/lives/scores continue without Main or a monitor. Global pause freezes
+the arena clock; individual pause/disable freezes actions, not that clock.
+Admin kill/revive does not award competitive K/D or points. Message 46 and
+legacy HP/base-return gameplay are retired, not reinterpreted as 4.2 actions.
 
-Base return is message 46, value expected used returns + 1 (1..255), with the
-current match and Main-authority generation. It is explicit: a dead/out
-participant with both finalized links,
-a known round clock and an unused permitted return can restore health/ammo/
-respawns once. It increments the used-return counter, not the clock or score.
-Ordinary reboot and stale/foreign-round commands cannot perform a base return.
+Score mode is timed; Lives mode is finite and untimed by default. Game descriptors
+have a stable 64-bit ID, original participant mask and explicit terminal flag.
+Main/source changes preserve the ID. Unknown/offline/disabled participants never
+imply game end; Lives completion requires known side states. See the exact
+completion, administration and persistence rules in [the 4.2 contract](core-4.2-wire.md).
 
 ## Messages
 
@@ -141,11 +145,11 @@ Ordinary reboot and stale/foreign-round commands cannot perform a base return.
 | 10 / 18 | Hit / acknowledgement |
 | 16 / 17 | Complete target state / token-correlated prepare, commit, finalize and echoes |
 | 30 | Start/stop, match-scoped |
-| 40..44 | Respawns, base returns, respawn seconds, game minutes, lights |
-| 46 | Main-authorized base return: expected used returns + 1 (1..255), current match |
+| 40..43 / 46 | Retired legacy per-rule/base-return controls; ignored by 4.2 guns |
+| 44 / 45 | Lights rule / explicit lights control |
 | 50 | Explicit unpair |
 | 70..77 | Presence, points, K/D, cumulative credit, RX/drops, resources, uptime, capabilities |
-| 78 / 79 | Remaining milliseconds + epoch / firmware code (401 for 4.1) |
+| 78 / 79 | Remaining milliseconds + epoch/admin revision / firmware code (402 for 4.2) |
 | 82 / 83 / 84 | Main claim / rule snapshot / team-color configuration |
 | 85 | Control forwarded from an API gun to Main |
 | 86 / 87 | Main relay request / post-flash job result |
@@ -156,6 +160,11 @@ Ordinary reboot and stale/foreign-round commands cannot perform a base return.
 | 104..109 | Dataset revisions / authoritative clock adjustment / gun details / owner-bound target RGB |
 | 110..114 | Bounded command forwarding and full-request revision/ACK replies |
 | 115 / 116 | Main-authorized cheats / explicit kit disconnect |
+| 117 / 118 | CRC-correlated factory MAC / sibling-position metadata |
+| 119..121 | Completed shots report / request / source-bound reply |
+| 122..124 | Main-authorized player/global admin state and revisioned reports |
+| 125 / 129..132 | Saved-default revision / bounded default-rule transaction |
+| 133..138 | Stable game descriptor begin/chunks/CRC/ACK/request, including terminal flag |
 
 Target state: hue bits 0..7; team-chosen/alive/playing/lights bits 8..11;
 team ID bits 12..14. Gun telemetry: hue 0..7, front/back 8/9, playing/alive/lights
@@ -164,8 +173,8 @@ Target telemetry: base hue 0..7, linked 8, rear 9, paired 10, finalized 11,
 gun ID 16..23. Finalized means the persisted pairing phase is 3.
 Gun front/back flags require finalized application commits as well as fresh
 links. Target link presence alone does not prove that the complete kit is ready.
-Message 83 packs the four numeric rules in successive bytes; `term` contains
-friendly-fire bit 0 and used base returns in bits 8..15. All other bits are zero.
+Message 83 retains the legacy numeric-rule status word; its retired base-return
+fields are not active configuration. Complete revisioned settings use datasets.
 These report flags are not administrative authority.
 Target capabilities carry the device's known Main ID in `session` and generation in
 `term`; dispatch waits for fresh settled matching reports. Older v5 capability
@@ -178,7 +187,7 @@ entries, registered TX peers 16. Missing data is unknown, never a fake zero.
 Relay capability is bit 3 of message 77. Requests pin Main, channel, receiver,
 role image and 24-bit job token. Receivers stop local gameplay/ESP-NOW, pull from
 Main's AP at unique addresses .20..51 and report after verified flash/reboot.
-Main caches images and updates last after its initial 4.0→4.1 bootstrap. The
+Main caches images and updates last after its initial 4.0→4.2 bootstrap. The
 existing 32-address pool is allocated against associated clients, cached ARP
 and known failed jobs; unknown occupancy or a full AP refuses dispatch.
 Failed/interrupted jobs do not auto-repeat. A safe receiver failure can resume

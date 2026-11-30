@@ -3,6 +3,13 @@
 #include <cstdio>
 using namespace lasergame;
 int main() {
+  for(uint8_t raw=0;raw<uint8_t(SoundEvent41::Count);++raw){const auto event=SoundEvent41(raw);
+    assert(soundEnabled42(event,false,false));
+    assert(soundEnabled42(event,true,false)==(event!=SoundEvent41::Shot));
+    assert(soundEnabled42(event,false,true)==(event!=SoundEvent41::HitConfirmed&&event!=SoundEvent41::FriendlyConfirmed));
+  }
+  assert(soundEnabled42(SoundEvent41::Death,true,true)&&soundEnabled42(SoundEvent41::Reload,true,true)&&soundEnabled42(SoundEvent41::Error,true,true));
+  assert(!soundEnabled42(SoundEvent41::Count,false,false)&&!soundEnabled42(SoundEvent41(255),false,false));
   uint8_t rotated[28];for(uint8_t i=0;i<28;++i)rotated[i]=(i+3)%28+1;
   SoundTracks41 tracks;assert(tracks.load(rotated));assert(tracks.index(SoundEvent41::Shot)==4);
   assert(tracks.index(SoundEvent41::Reload)==10);assert(tracks.index(SoundEvent41::Out)==3);

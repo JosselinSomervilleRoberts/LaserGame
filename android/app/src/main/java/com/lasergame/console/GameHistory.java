@@ -1,0 +1,321 @@
+package com.lasergame.console;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Private local results only. Invalid existing data is never permission to erase it. */
+final class GameHistory {
+  static final int MAX_GAMES = 200, MAX_BYTES = 5 * 1024 * 1024, MAX_RESULT = 65536;
+  interface Storage {
+    byte[] read() throws IOException;
+    void write(byte[] bytes) throws IOException;
+  }
+  private final Storage storage;
+  GameHistory(Storage storage) {
+    this.storage = storage;
+  }
+
+  synchronized JSONObject read() throws Exception {
+    byte[] bytes = storage.read();
+    if (bytes == null)
+      return document(List.of());
+    require(bytes.length <= MAX_BYTES, "History file exceeded 5 MiB");
+    String text = StandardCharsets.UTF_8.newDecoder()
+                      .onMalformedInput(CodingErrorAction.REPORT)
+                      .onUnmappableCharacter(CodingErrorAction.REPORT)
+                      .decode(ByteBuffer.wrap(bytes))
+                      .toString();
+    JSONObject data = new JSONObject(text);
+    require(number(data, "version", 1, 1, false) == 1, "Invalid history version");
+    JSONArray games = data.getJSONArray("games");
+    require(games.length() <= MAX_GAMES, "Too many history records");
+    List<JSONObject> valid = new ArrayList<>();
+    Set<String> ids = new HashSet<>();
+    for (int i = 0; i < games.length(); i++) {
+      JSONObject game = validate(games.getJSONObject(i));
+      require(ids.add(game.getString("id")), "Duplicate history IDs");
+      valid.add(game);
+    }
+    return document(valid);
+  }
+
+  synchronized JSONObject append(String body) throws Exception {
+    require(body != null && body.length() <= MAX_RESULT
+            && body.getBytes(StandardCharsets.UTF_8).length <= MAX_RESULT,
+        "Result exceeded 64 KiB");
+    JSONObject next = validate(new JSONObject(body)), data = read();
+    List<JSONObject> games = new ArrayList<>();
+    JSONArray existing = data.getJSONArray("games");
+    int duplicate = -1;
+    for (int i = 0; i < existing.length(); i++) {
+      JSONObject game = existing.getJSONObject(i);
+      if (game.getString("id").equals(next.getString("id")))
+        duplicate = i;
+      games.add(game);
+    }
+    if (duplicate >= 0) {
+      JSONObject old = games.get(duplicate);
+      require(old.getInt("match") == next.getInt("match")
+              && old.getString("mode").equals(next.getString("mode"))
+              && participants(old).equals(participants(next)),
+          "Game ID was reused for another match");
+      require(!old.getBoolean("outcomeComplete") || next.getBoolean("outcomeComplete"),
+          "Complete outcome cannot regress");
+      require(!old.getBoolean("statsComplete") || next.getBoolean("statsComplete"),
+          "Complete statistics cannot regress");
+      require(
+          !old.getBoolean("outcomeComplete") || sameWinner(old.opt("winner"), next.opt("winner")),
+          "Complete winner cannot change");
+      JSONObject enriched = new JSONObject(old.toString());
+      JSONArray merged = enriched.getJSONArray("players"), incoming = next.getJSONArray("players");
+      List<JSONObject> players = new ArrayList<>();
+      for (int i = 0; i < merged.length(); i++) {
+        JSONObject player = merged.getJSONObject(i), update = incoming.getJSONObject(i);
+        for (String key :
+            new String[] {"team", "score", "kills", "deaths", "shots", "lives", "alive", "enabled"})
+          if (player.isNull(key) && !update.isNull(key))
+            player.put(key, update.get(key));
+        players.add(player);
+      }
+      boolean complete = old.getBoolean("outcomeComplete") || next.getBoolean("outcomeComplete");
+      enriched.put("outcomeComplete", complete)
+          .put("statsComplete", old.getBoolean("statsComplete") || next.getBoolean("statsComplete"))
+          .put("winner", winner(players, old.getString("mode"), complete));
+      // The terminal identity/profile/date and already known measurements are immutable.
+      next = validate(enriched);
+      if (next.toString().equals(old.toString()))
+        return new JSONObject().put("saved", false).put("game", old);
+      games.set(duplicate, next);
+    } else
+      games.add(next);
+    games.sort(Comparator.comparing((JSONObject game) -> game.optString("endedAt")).reversed());
+    while (games.size() > MAX_GAMES) games.remove(games.size() - 1);
+    byte[] bytes = document(games).toString().getBytes(StandardCharsets.UTF_8);
+    while (bytes.length > MAX_BYTES && games.size() > 1) {
+      games.remove(games.size() - 1);
+      bytes = document(games).toString().getBytes(StandardCharsets.UTF_8);
+    }
+    require(bytes.length <= MAX_BYTES, "History file exceeded 5 MiB");
+    storage.write(bytes);
+    return new JSONObject().put("saved", true).put("game", next);
+  }
+
+  static JSONObject validate(JSONObject input) throws Exception {
+    require(input != null && number(input, "version", 1, 1, false) == 1
+            && Boolean.FALSE.equals(input.opt("demo")),
+        "Invalid result version/demo");
+    String id = string(input, "id"), mode = string(input, "mode");
+    require(id.matches("[a-zA-Z0-9:_-]{1,96}") && (mode.equals("score") || mode.equals("lives")),
+        "Invalid result identity");
+    int match = number(input, "match", 1, 65535, false).intValue();
+    boolean outcome = bool(input, "outcomeComplete"), stats = bool(input, "statsComplete");
+    JSONObject rules = rules(input.getJSONObject("rules"));
+    require(mode.equals(rules.getString("mode")), "Result rule mode differs");
+    JSONArray sourceTeams = input.getJSONArray("teams"), teams = new JSONArray();
+    require(sourceTeams.length() == 8, "Eight result teams required");
+    for (int i = 0; i < 8; i++) {
+      JSONObject team = sourceTeams.getJSONObject(i);
+      require(number(team, "id", 0, 7, false) == i, "Invalid team identity");
+      String name = name(team, "name"), color = string(team, "color");
+      require(color.matches("#[0-9a-f]{6}"), "Invalid team color");
+      teams.put(new JSONObject()
+              .put("id", i)
+              .put("name", name)
+              .put("color", color)
+              .put("lightsOff", bool(team, "lightsOff")));
+    }
+    JSONArray sourcePlayers = input.getJSONArray("players");
+    require(
+        sourcePlayers.length() >= 1 && sourcePlayers.length() <= 9, "Invalid participant count");
+    List<JSONObject> players = new ArrayList<>();
+    Set<Integer> ids = new HashSet<>();
+    for (int i = 0; i < sourcePlayers.length(); i++) {
+      JSONObject player = sourcePlayers.getJSONObject(i);
+      int playerId = number(player, "id", 1, 9, false).intValue();
+      require(ids.add(playerId), "Duplicate participant");
+      JSONObject valid = new JSONObject()
+                             .put("id", playerId)
+                             .put("name", name(player, "name"))
+                             .put("team", nullable(number(player, "team", 0, 7, true)));
+      valid
+          .put("score",
+              nullable(number(player, "score", Integer.MIN_VALUE, Integer.MAX_VALUE, true)))
+          .put("kills", nullable(number(player, "kills", 0, 65535, true)))
+          .put("deaths", nullable(number(player, "deaths", 0, 65535, true)))
+          .put("shots", nullable(number(player, "shots", 0, 0xffffffffL, true)))
+          .put("lives", nullable(number(player, "lives", 0, 255, true)))
+          .put("alive", nullableBoolean(player, "alive"))
+          .put("enabled", nullableBoolean(player, "enabled"));
+      require(!outcome
+              || !valid.isNull("team") && !valid.isNull(mode.equals("score") ? "score" : "lives"),
+          "Incomplete outcome cannot claim complete");
+      require(!stats || !valid.isNull("kills") && !valid.isNull("deaths") && !valid.isNull("shots"),
+          "Incomplete statistics cannot claim complete");
+      players.add(valid);
+    }
+    players.sort(Comparator.comparingInt(player -> player.optInt("id")));
+    Object winner = winner(players, mode, outcome);
+    require(input.has("winner") && sameWinner(winner, input.opt("winner")),
+        "Winner differs from recorded outcome");
+    String started = date(input, "startedAt", true), ended = date(input, "endedAt", false);
+    require(started == null || !Instant.parse(ended).isBefore(Instant.parse(started)),
+        "Result ends before start");
+    // Build the approved schema rather than copying arbitrary client fields or credentials.
+    return new JSONObject()
+        .put("version", 1)
+        .put("id", id)
+        .put("match", match)
+        .put("mode", mode)
+        .put("demo", false)
+        .put("startedAt", nullable(started))
+        .put("endedAt", ended)
+        .put("outcomeComplete", outcome)
+        .put("statsComplete", stats)
+        .put("rules", rules)
+        .put("teams", teams)
+        .put("players", new JSONArray(players))
+        .put("winner", winner);
+  }
+
+  static JSONObject rules(JSONObject value) throws Exception {
+    String mode = string(value, "mode");
+    require(mode.equals("score") || mode.equals("lives"), "Invalid rule mode");
+    JSONObject result =
+        new JSONObject()
+            .put("mode", mode)
+            .put("respawnMs", number(value, "respawnMs", 0, 600000, false))
+            .put("reloadMs", number(value, "reloadMs", 100, 60000, false))
+            .put("fireIntervalMs", number(value, "fireIntervalMs", 120, 5000, false))
+            .put("ammoMax", number(value, "ammoMax", 1, 99, false))
+            .put("lives", number(value, "lives", mode.equals("lives") ? 1 : 0, 255, false))
+            .put("minutes", number(value, "minutes", mode.equals("score") ? 1 : 0, 255, false))
+            .put("lights", bool(value, "lights"))
+            .put("friendlyFire", bool(value, "friendlyFire"))
+            .put("ammoUnlimited", bool(value, "ammoUnlimited"))
+            .put("holdToFire", bool(value, "holdToFire"))
+            // Existing local results predate these two opt-outs. Preserve their audible behavior.
+            .put("disableShootingSound",
+                value.has("disableShootingSound") && bool(value, "disableShootingSound"))
+            .put("disableKillConfirmationSound",
+                value.has("disableKillConfirmationSound")
+                    && bool(value, "disableKillConfirmationSound"));
+    for (String key : new String[] {"killFront", "killBack", "deathFront", "deathBack"})
+      result.put(key, number(value, key, -32768, 32767, false));
+    return result;
+  }
+  private static Object winner(List<JSONObject> players, String mode, boolean complete)
+      throws Exception {
+    if (!complete)
+      return JSONObject.NULL;
+    Map<String, Long> totals = new LinkedHashMap<>();
+    for (JSONObject player : players) {
+      String metric = mode.equals("score") ? "score" : "lives";
+      if (player.isNull(metric))
+        return JSONObject.NULL;
+      if (player.isNull("team"))
+        return JSONObject.NULL;
+      int team = player.getInt("team");
+      String side = team == 0 ? "player:" + player.getInt("id") : "team:" + team;
+      totals.put(side, totals.getOrDefault(side, 0L) + player.getLong(metric));
+    }
+    List<Map.Entry<String, Long>> ranked = new ArrayList<>(totals.entrySet());
+    ranked.sort(Map.Entry.<String, Long>comparingByValue().reversed());
+    if (mode.equals("lives"))
+      ranked.removeIf(side -> side.getValue() <= 0);
+    if (ranked.isEmpty() || mode.equals("lives") && ranked.size() != 1
+        || mode.equals("score") && ranked.size() > 1
+            && ranked.get(0).getValue().equals(ranked.get(1).getValue()))
+      return JSONObject.NULL;
+    String[] side = ranked.get(0).getKey().split(":");
+    return new JSONObject().put("kind", side[0]).put("id", Integer.parseInt(side[1]));
+  }
+  private static boolean sameWinner(Object left, Object right) {
+    if (left == JSONObject.NULL || left == null)
+      return right == JSONObject.NULL || right == null;
+    if (!(left instanceof JSONObject) || !(right instanceof JSONObject))
+      return false;
+    JSONObject a = (JSONObject) left, b = (JSONObject) right;
+    return b.opt("kind") instanceof String && b.opt("id") instanceof Number
+        && a.optString("kind").equals(b.optString("kind"))
+        && ((Number) b.opt("id")).doubleValue() == a.optInt("id", -1);
+  }
+  private static List<Integer> participants(JSONObject game) throws Exception {
+    List<Integer> ids = new ArrayList<>();
+    JSONArray players = game.getJSONArray("players");
+    for (int i = 0; i < players.length(); i++) ids.add(players.getJSONObject(i).getInt("id"));
+    return ids;
+  }
+  private static JSONObject document(List<JSONObject> games) throws Exception {
+    return new JSONObject().put("version", 1).put("games", new JSONArray(games));
+  }
+  private static Object nullable(Object value) {
+    return value == null ? JSONObject.NULL : value;
+  }
+  private static Object nullableBoolean(JSONObject value, String key) {
+    require(value.has(key), "Missing " + key);
+    Object item = value.opt(key);
+    require(item == JSONObject.NULL || item instanceof Boolean, "Invalid " + key);
+    return item;
+  }
+  private static boolean bool(JSONObject value, String key) {
+    Object item = value.opt(key);
+    require(item instanceof Boolean, "Invalid " + key);
+    return (Boolean) item;
+  }
+  private static Long number(JSONObject value, String key, long min, long max, boolean optional) {
+    require(value.has(key), "Missing " + key);
+    Object item = value.opt(key);
+    if (optional && item == JSONObject.NULL)
+      return null;
+    require(item instanceof Number, "Invalid " + key);
+    double real = ((Number) item).doubleValue();
+    long integer = ((Number) item).longValue();
+    require(Double.isFinite(real) && real == integer && integer >= min && integer <= max,
+        "Invalid " + key);
+    return integer;
+  }
+  private static String string(JSONObject value, String key) {
+    Object item = value.opt(key);
+    require(item instanceof String, "Invalid " + key);
+    return (String) item;
+  }
+  private static String name(JSONObject value, String key) {
+    String result = string(value, key);
+    require(result.matches("[A-Z0-9 _-]{1,7}"), "Invalid " + key);
+    return result;
+  }
+  private static String date(JSONObject value, String key, boolean optional) {
+    require(value.has(key), "Missing " + key);
+    if (optional && value.isNull(key))
+      return null;
+    String text = string(value, key);
+    require(text.length() <= 40
+            && text.matches(
+                "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?(?:Z|[+-]\\d\\d:\\d\\d)"),
+        "Invalid date");
+    Instant instant = OffsetDateTime.parse(text).toInstant();
+    return DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT)
+        .withZone(ZoneOffset.UTC)
+        .format(Instant.ofEpochMilli(instant.toEpochMilli()));
+  }
+  private static void require(boolean condition, String message) {
+    if (!condition)
+      throw new IllegalArgumentException(message);
+  }
+}

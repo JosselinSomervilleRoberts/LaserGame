@@ -22,6 +22,10 @@ public class ApiPolicyTest {
     assertFalse(ApiPolicy.allowed("/restart", "POST"));
     assertFalse(ApiPolicy.allowed("/api/devices", "POST"));
     assertFalse(ApiPolicy.allowed("/api/monitor", "GET"));
+    assertTrue(ApiPolicy.allowed("/api/presets", "GET"));
+    assertTrue(ApiPolicy.allowed("/api/presets", "POST"));
+    assertFalse(ApiPolicy.allowed("/api/presets", "DELETE"));
+    assertFalse(ApiPolicy.allowedBinary("/api/presets", "POST"));
   }
   @Test
   public void packedControlsHaveOneRouteAndNoFirmwareUploadAccess() {
@@ -46,11 +50,11 @@ public class ApiPolicyTest {
     for (String label : new String[] {"v4.1", "4.100", "999.99", "4.1 extra", "4", "", "-4.1"})
       assertEquals(0, ApiPolicy.firmwareCode(label));
     assertEquals(0, ApiPolicy.firmwareCode(null));
-    assertTrue(ApiPolicy.controlCapability(1, "4.1"));
-    assertFalse(ApiPolicy.controlCapability(1, "4.0"));
-    for (Object marker : new Object[] {"1", true, 1.5, 2, 0})
-      assertFalse(ApiPolicy.controlCapability(marker, "4.1"));
-    assertFalse(ApiPolicy.controlCapability(null, "4.1"));
+    assertTrue(ApiPolicy.controlCapability(2, "4.2"));
+    assertFalse(ApiPolicy.controlCapability(1, "4.1"));
+    for (Object marker : new Object[] {"2", true, 1.5, 1, 0})
+      assertFalse(ApiPolicy.controlCapability(marker, "4.2"));
+    assertFalse(ApiPolicy.controlCapability(null, "4.2"));
   }
   @Test
   public void discoveredHostIdentity() {

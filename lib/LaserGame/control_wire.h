@@ -18,7 +18,7 @@ enum ControlOp41 : uint8_t {
   EditCheats41 = 7,
   MatchAction41 = 8,
   TestSound41 = 9,
-  EditSoundMap41 = 10
+  EditSoundMap41 = 10,SaveDefaults42=11,ResetRules42=12
 };
 enum AckCode41 : uint16_t {
   AckOk41 = 0,
@@ -127,5 +127,25 @@ inline void encodeAck41(uint8_t (&bytes)[20], uint32_t request, uint16_t status,
   controlWrite16(bytes + 10, uint16_t(code));
   controlWrite32(bytes + 12, revision);
   controlWrite32(bytes + 16, controlCrc41(bytes, 16));
+}
+inline bool controlShape42(uint8_t operation,uint8_t target,size_t size){
+  if(operation==SaveDefaults42)return !target&&size==32;
+  if(operation==ResetRules42)return !target&&!size;
+  return controlShape41(operation,target,size);
+}
+inline bool decodeControl42(const uint8_t* bytes,size_t size,ControlView41& output){
+  if(!bytes||size<20||size>148||memcmp(bytes,"LGC\2",4))return false;
+  const size_t length=controlRead16(bytes+10);
+  if(length>128||size!=20+length||!controlRead32(bytes+4)||!controlShape42(bytes[8],bytes[9],length)||controlRead32(bytes+size-4)!=controlCrc41(bytes,size-4))return false;
+  output.request=controlRead32(bytes+4);output.operation=bytes[8];output.target=bytes[9];output.expectedRevision=controlRead32(bytes+12);output.payload=bytes+16;output.size=length;return true;
+}
+inline size_t encodeControl42(uint8_t* bytes,size_t capacity,uint32_t request,uint8_t operation,uint8_t target,uint32_t revision,const uint8_t* payload,size_t size){
+  if(!bytes||!request||!controlShape42(operation,target,size)||(size&&!payload)||capacity<size+20)return 0;
+  memcpy(bytes,"LGC\2",4);controlWrite32(bytes+4,request);bytes[8]=operation;bytes[9]=target;controlWrite16(bytes+10,size);controlWrite32(bytes+12,revision);
+  if(size){memcpy(bytes+16,payload,size);}
+  controlWrite32(bytes+16+size,controlCrc41(bytes,16+size));return size+20;
+}
+inline void encodeAck42(uint8_t(&bytes)[20],uint32_t request,uint16_t status,AckCode41 code,uint32_t revision){
+  encodeAck41(bytes,request,status,code,revision);bytes[3]=2;controlWrite32(bytes+16,controlCrc41(bytes,16));
 }
 }  // namespace lasergame

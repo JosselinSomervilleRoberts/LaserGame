@@ -11,9 +11,9 @@ test('names and RGB fields are exact and never silently truncated',()=>{
   assert.equal(colorValue('#Aa00FF'),'#aa00ff');assert.deepEqual(Array.from(teamBytes('BLUE','#123456').slice(8)),[0x12,0x34,0x56,0]);
 });
 test('complete rule datasets keep ranges and reserved bytes, including signed points',()=>{
-  const rules={...DEFAULT_RULES,respawnMs:600000,reloadMs:100,fireIntervalMs:5000,ammoMax:99,healthMax:9,hitFront:-32768,hitBack:32767};
+  const rules={...DEFAULT_RULES,respawnMs:600000,reloadMs:100,fireIntervalMs:5000,ammoMax:99,killFront:-32768,deathBack:32767};
   assert.equal(validRules(rules),true);assert.deepEqual(rulesFromBytes(rulesBytes(rules)),rules);assert.ok(rulesBytes(rules).slice(24).every(value=>value===0));
-  for(const changes of [{respawnMs:600001},{reloadMs:99},{fireIntervalMs:79},{ammoMax:100},{healthMax:10},{hitFront:-32769},{lights:1}])assert.equal(validRules({...rules,...changes}),false);
+  for(const changes of [{respawnMs:600001},{reloadMs:99},{fireIntervalMs:119},{ammoMax:100},{lives:256},{killFront:-32769},{lights:1}])assert.equal(validRules({...rules,...changes}),false);
   const bad=rulesBytes(rules);bad[31]=1;assert.throws(()=>rulesFromBytes(bad));
 });
 test('LGC/LGA bytes match the actual C++ codec and standard CRC32',()=>{
@@ -23,11 +23,11 @@ test('LGC/LGA bytes match the actual C++ codec and standard CRC32',()=>{
 #include <cstdio>
 #include "control_wire.h"
 using namespace lasergame;
-int main(){uint8_t payload[8]={'P','A','M',0,0,0,0,0},bytes[148]={};size_t n=encodeControl41(bytes,sizeof(bytes),0x12345678,RenamePlayer41,2,7,payload,8);for(size_t i=0;i<n;i++)printf("%02x",bytes[i]);puts("");uint8_t ack[20];encodeAck41(ack,0x12345678,202,AckOk41,8);for(auto value:ack)printf("%02x",value);puts("");}
+int main(){uint8_t payload[8]={'P','A','M',0,0,0,0,0},bytes[148]={};size_t n=encodeControl42(bytes,sizeof(bytes),0x12345678,RenamePlayer41,2,7,payload,8);for(size_t i=0;i<n;i++)printf("%02x",bytes[i]);puts("");uint8_t ack[20];encodeAck42(ack,0x12345678,202,AckOk41,8);for(auto value:ack)printf("%02x",value);puts("");}
 `});
   const [command,ack]=execFileSync('.build/test_control_client',{encoding:'utf8'}).trim().split('\n');
   const bytes=namedCommand('name',{player:2,name:'PAM',expectedRevision:7,requestId:0x12345678});assert.equal(Buffer.from(bytes).toString('hex'),command);assert.equal(decodeCommand(bytes).expectedRevision,7);
-  assert.deepEqual(decodeAck(Buffer.from(ack,'hex')),{queued:true,requestId:0x12345678,status:202,code:0,revision:8});
+  assert.deepEqual(decodeAck(Buffer.from(ack,'hex')),{version:2,queued:true,requestId:0x12345678,status:202,code:0,revision:8});
   assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926);
 });
 test('wrong CRC, zero request IDs, invalid operation shapes and bad ACK enums are rejected',()=>{

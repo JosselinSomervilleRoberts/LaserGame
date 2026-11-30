@@ -85,15 +85,16 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
   if(command){
     const mime=(response.headers.get('Content-Type')??'').split(';')[0].trim().toLowerCase();
     if(mime!==ACK_MIME){await response.body?.cancel();throw new ConnectionError(response.status===404?'UPGRADE_REQUIRED':'INVALID_RESPONSE','The gun did not return a 4.1 command acknowledgement');}
-    let ack;try{ack=decodeAck(await readBoundedBytes(response));}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
+    let ack;try{ack=decodeAck(await readBoundedBytes(response),command.version);}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
     if(ack.requestId!==command.requestId||ack.status!==response.status)throw new ConnectionError('INVALID_RESPONSE','Command acknowledgement did not match the request');
     return {status:ack.status,text:JSON.stringify({...ack,...(ack.code?{error:{code:'ACK_'+ack.code,message:ACK_MESSAGES[ack.code]}}:{})})};
   }
-  if(path==='/api/monitor'&&method==='GET'&&response.status===200){
+  if((path==='/api/monitor'||path==='/api/result')&&method==='GET'&&response.status===200){
     const mime=(response.headers.get('Content-Type')??'').split(';')[0].trim().toLowerCase();
     if(mime!==MONITOR_MIME){await response.body?.cancel();throw new ConnectionError('INVALID_RESPONSE','The compact monitor returned the wrong content type');}
     let bytes;try{bytes=await readBoundedBytes(response);}catch(error){throw transportError(error);}
     let data;try{data=decodeMonitor(bytes);}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
+    if(path==='/api/result'&&(!data.meta?.gameEnded||!data.meta?.gameId||data.controlVersion!==2))throw new ConnectionError('INVALID_RESPONSE','Stored result is not an ended 4.2 game');
     const text=JSON.stringify(data);validateSnapshot(response.status,text);
     return {status:response.status,text};
   }
@@ -119,7 +120,7 @@ export async function requestHost(config,path,options={}) {
   }
   const text=JSON.stringify(data);
   if(Buffer.byteLength(text)>65536)throw new ConnectionError('RESPONSE_TOO_LARGE','Combined snapshot exceeded 64 KB');
-  config.controlVersion=data.controlVersion===1?1:0;
+  config.controlVersion=[1,2].includes(data.controlVersion)?data.controlVersion:0;
   if(monitoring&&!fallback&&data.compactMonitor===true){
     if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>9||!Number.isInteger(data.mainTerm)||data.mainTerm<1||data.mainTerm>0xffffffff)throw new ConnectionError('INVALID_RESPONSE','Compact capability has no valid host/Main identity');
     if(Number.isInteger(config.player)&&config.player!==data.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','The monitor gun identity changed');

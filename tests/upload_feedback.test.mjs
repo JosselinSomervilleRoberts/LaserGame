@@ -7,7 +7,7 @@ test('actual upload indicator and LCD progress are bounded and suppress duplicat
   const receiver=readFileSync(new URL('../lib/LaserGame/relay_receiver.h',import.meta.url),'utf8');
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const blink=receiver.slice(receiver.indexOf('inline bool uploadBlink'),receiver.indexOf('inline bool recordFlashResult'));
-  const start=gun.indexOf('void showUploadProgress(uint32_t done,uint32_t total) {');
+  const start=gun.indexOf('void showUploadProgress(uint32_t done, uint32_t total) {');
   const progress=gun.slice(start,gun.indexOf('\nbool handleDisconnectHold()',start));
   const fixture=`
 #include <cassert>
@@ -49,7 +49,7 @@ int main(){
   assert.match(receiver,/digitalWrite\(activityPin,uploadBlink\(millis\(\)\)\)/);
   assert.match(receiver,/ESPhttpUpdate\.onProgress/);
   assert.match(gun,/Update\.onProgress\(showUploadProgress\)/);
-  assert.match(gun,/Update\.begin\(meta\.bytes,U_FLASH\)/);
+  assert.match(gun,/Update\.begin\(meta\.bytes,\s*U_FLASH\)/);
   const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
-  assert.match(target,/relayReceiver\.begin\(.*"target",selfId,kLinkLed\)/);
+  assert.match(target,/relayReceiver\.begin\([\s\S]*"target",\s*selfId,\s*kLinkLed\)/);
 });
