@@ -1,7 +1,7 @@
 // Keep the sketch path stable, but compile it as ordinary C++ with declarations.
 #include <Arduino.h>
 #include <radio.h>
-void startGame(uint16_t match);
+void startGame(uint16_t match,uint32_t baseline);
 void recupererParametres();
 void sendParametersCibles();
 void verifierConnexion();
