@@ -1,5 +1,26 @@
 # Deployment checks
 
+## Build-aware relay · 2026-11-30
+
+375 JavaScript tests, 21 Python tests, nine C++ suites and all five firmware
+environments pass. Gun remains version 403: 553,488 bytes, SHA256
+`9546cbb3b469ca0485f97e42602382dcbec6a94391b50f0e3d9cba90ff318a7f`,
+MD5 `62a401be5c8f3980f86638e6f025bb25`; fixed DRAM 56,988/57,344 bytes.
+Target image is unchanged. No networking reserve was reduced.
+
+Live cache-only test copied the full image over home Wi-Fi in 30,966 ms
+(17,874 bytes/s), with exact digest verification and no device dispatch.
+The new minimal native HTTP cache transport completed without failure; the
+precise cause of the earlier transient connection loss was not conclusively
+captured. Normal batches now reuse retained cache instead of recopying it.
+
+Main Gun 2 installed that cached image, verified token 113153, Main generation
+7, exact build and a recovered full feed. Gun 3 then installed directly from
+Main's running sketch: zero recopied bytes, token 282134, verified reboot/build.
+The same selection explicitly skipped current Main 2. Gun 5 and targets were
+not flashed in these verification runs. Physical RF/IR/audio and full-fleet
+acceptance remain separate from these two successful update paths.
+
 ## 4.3 Main recovery investigation · 2026-11-30
 
 The operator installed the original 403 gun image on Main Gun 2. Discovery and

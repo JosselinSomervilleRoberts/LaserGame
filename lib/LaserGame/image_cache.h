@@ -69,24 +69,31 @@ class ImageCache {
     if (!receiving || received!=expected) return fail(F("Incomplete image"));
     hash.calculate(); file.close(); receiving=false;
     if (!hash.toString().equalsIgnoreCase(digest)) return fail(F("Image digest mismatch"));
-    if (!LittleFS.rename("/lg-upload.tmp",path(role))) return fail(F("Cache commit failed"));
     ImageMeta meta; meta.bytes=expected; strcpy(meta.md5,digest);
-    File m=LittleFS.open(path(role)+".meta","w");
+    File m=LittleFS.open("/lg-upload.meta.tmp","w");
     if (!m || m.write(reinterpret_cast<const uint8_t*>(&meta),sizeof(meta))!=sizeof(meta)) return fail(F("Manifest commit failed"));
-    m.close(); return true;
+    m.close();
+    // An interrupted replacement may lose its manifest, never advertise old
+    // metadata for new bytes. The previous image survives an unfinished copy.
+    const String manifest=path(role)+".meta";
+    if(LittleFS.exists(manifest)&&!LittleFS.remove(manifest))return fail(F("Manifest commit failed"));
+    if (!LittleFS.rename("/lg-upload.tmp",path(role))) return fail(F("Cache commit failed"));
+    if (!LittleFS.rename("/lg-upload.meta.tmp",path(role)+".meta")) return fail(F("Manifest commit failed"));
+    return true;
   }
   File open(const char* kind) { return LittleFS.open(path(kind),"r"); }
   void cancel() {
     if(receiving)file.close();
     receiving=false;initializing=false;cancelled=true;
     if(mounted)LittleFS.remove("/lg-upload.tmp");
+    if(mounted)LittleFS.remove("/lg-upload.meta.tmp");
   }
  private:
   uint32_t scanAt=0;
   bool cancelled=false;
   bool openUpload() {
     FSInfo info{};
-    LittleFS.remove(path(role));LittleFS.remove(path(role)+".meta");LittleFS.remove("/lg-upload.tmp");
+    LittleFS.remove("/lg-upload.tmp");LittleFS.remove("/lg-upload.meta.tmp");
     if(!LittleFS.info(info) || info.totalBytes-info.usedBytes<expected+8192)return fail(F("Not enough flash cache space for role images"));
     file=LittleFS.open("/lg-upload.tmp","w");if(!file)return fail(F("Cannot create image cache"));
     hash.begin();receiving=true;return true;

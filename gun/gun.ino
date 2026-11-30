@@ -8,6 +8,7 @@
 #include <ir_NEC.h>
 
 #include "SoftwareSerial.h"  // pour les communications series avec le DFplayer
+#include <installed_image.h>
 #define EEPROM_SIZE 768
 #include <change_report.h>
 #include <connection.h>
@@ -413,6 +414,13 @@ void handleGameMessage(const lasergame::Received& event) {
 }
 
 void handleValidatedGameMessage(const lasergame::Received& event) {
+  if(myData.idMessage==lasergame::BuildProbe) {
+    if(fieldConsole.role.controls(event.from,myData)&&!myData.session()&&myData.value&&myData.value<=65535&&lasergame::installedImage().fingerprint) {
+      const auto value=lasergame::installedImage().fingerprint;Packet reply(lasergame::BuildIdentity,uint32_t(value));
+      reply.term=uint32_t(value>>32);reply.inSession(uint16_t(myData.value));radio.send(event.from,reply);
+    }
+    return;
+  }
   if (myData.idMessage == lasergame::TeamAssign43) {
     applyTeamAssignment43(event);
     return;
@@ -762,6 +770,7 @@ void setup() {
   // A maximum LG1 request exceeds the core's default 256-byte RX buffer.
   Serial.setRxBufferSize(1024);
   Serial.begin(115200);
+  lasergame::initializeInstalledImage();
   define_pins();
   irsend.begin();
   init_lcd();

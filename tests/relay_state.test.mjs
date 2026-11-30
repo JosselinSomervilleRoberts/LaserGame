@@ -41,6 +41,7 @@ struct Context {
   uint8_t resultStateAt=0;
   void serviceResult42(uint32_t now){++resultServices;resultServiceAt=now;resultTokenAt=relayToken;resultStateAt=relayState;}
   void serviceVerifiedSelfJob43(){}
+  void serviceBuildProbes(uint32_t){}
   ${service}
   void checkedService(uint32_t now){const unsigned before=resultServices;const uint8_t state=relayState;const uint32_t token=relayToken;
     serviceRelay(now);assert(resultServices==before+1&&resultServiceAt==now&&resultStateAt==state&&resultTokenAt==token&&committedResult==0x112233);}

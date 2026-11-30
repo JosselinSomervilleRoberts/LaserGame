@@ -114,6 +114,10 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     remains zero-is-solo inside the same bounded history file. Never regroup old
     winners or capture AP43 settings as an old round's end profile. New late joins
     are unsupported; reconnecting original participants must preserve game state.
+29. Update skips require fresh nonce-bound build identity, not the version label
+    alone. Never use the compact fingerprint as authentication. Full image MD5
+    and exact size guard cache/running-image dispatch. Cache-only diagnostic
+    completion is not a flashed device. Preserve verified cache during copying.
 
 ## Initial USB flash on assembled equipment
 

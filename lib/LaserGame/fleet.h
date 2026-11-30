@@ -1,6 +1,7 @@
 #pragma once
 #include "hardware_metadata42.h"
 #include "protocol.h"
+#include "firmware_identity.h"
 
 namespace lasergame {
 struct Device {
@@ -51,6 +52,7 @@ class Fleet {
  public:
   static constexpr uint8_t kCapacity = 40;
   Device devices[kCapacity];
+  GunBuildIdentity builds[kPlayers];
   uint32_t dropped = 0;
   Device* find(const Mac& mac) {
     for (auto& device : devices)
@@ -63,6 +65,16 @@ class Fleet {
     return nullptr;
   }
   void receive(const Mac& from, const Packet& packet, uint32_t now) {
+    if(packet.idMessage==BuildIdentity) {
+      if(!isGun(from)||packet.reserved[0]!=kProtocolVersion||!packet.session())return;
+      const auto* entry=find(from);
+      const uint64_t fingerprint=uint64_t(packet.value)|(uint64_t(packet.term)<<32);
+      auto& build=builds[from.bytes[5]-1];
+      if(!entry||!entry->statusFresh(now)||!build.pending||packet.session()!=build.nonce||
+          elapsed(now,build.probeAt,3000)||entry->firmware!=build.firmware||!fingerprint)return;
+      build.fingerprint=fingerprint;build.at=now;build.pending=false;
+      return; // Build metadata cannot keep an otherwise dead device online.
+    }
     const bool details = packet.idMessage == GunDetails || packet.idMessage == NamesRevision ||
                          packet.idMessage == TeamsRevision || packet.idMessage == RuleRevision ||
                          packet.idMessage == DefaultsRevision42 ||
@@ -136,6 +148,7 @@ class Fleet {
         entry->resourcesAt = now;
         break;
       case Uptime:
+        if(isGun(from)&&entry->hasUptime&&packet.value<entry->uptime) builds[from.bytes[5]-1]=GunBuildIdentity();
         entry->uptime = packet.value;
         entry->hasUptime = true;
         entry->uptimeAt = now;
@@ -151,7 +164,10 @@ class Fleet {
         }
         break;
       case Firmware:
-        if (packet.value <= 65535) entry->firmware = packet.value;
+        if (packet.value <= 65535) {
+          if(isGun(from)&&entry->firmware!=packet.value)builds[from.bytes[5]-1]=GunBuildIdentity();
+          entry->firmware = packet.value;
+        }
         break;
       case GunDetails:
         if (!isGun(from) || !entry->hasStatus || packet.session() != entry->match ||

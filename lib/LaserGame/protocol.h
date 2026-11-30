@@ -159,7 +159,8 @@ enum Message : uint8_t {
   DescriptorCommit42 = 136,
   DescriptorAck42 = 137,
   DescriptorRequest42 = 138,
-  TeamAssign43=139,TeamAck43=140,SetupReport43=141
+  TeamAssign43=139,TeamAck43=140,SetupReport43=141,
+  BuildIdentity=142,BuildProbe=143 // Optional read-only identity challenge/reply.
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {

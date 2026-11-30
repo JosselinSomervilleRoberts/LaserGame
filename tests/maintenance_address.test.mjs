@@ -63,6 +63,7 @@ struct Context {
   Mac updateDevice;uint32_t updateToken=0,updateAt=0;uint8_t updateStatus=0;bool updateShared=false;
   int commands=0;uint32_t lastCommand=0;
   void setRelayError43(const char* value){relayError=value;}
+  bool relayFromRunningImage=false;bool runningImageMeta(ImageMeta&){return false;}
   bool pendingGameCommand=false,commandExecuting41=false;bool commandPending41()const{return pendingGameCommand;}
   ApiResult apiError(uint16_t status,const char* message){return {status,message};}
   bool queueDevice(const Mac&,Packet packet,uint32_t){++commands;lastCommand=packet.value;return true;}

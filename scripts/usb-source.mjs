@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {ConnectionError,validateSnapshot,snapshotPages,mergeSnapshotPage} from './real-source.mjs';
 import {decodeCommand,ACK_MESSAGES} from '../web/control-wire.mjs';
 import {decodeMonitor,MONITOR_V4_MAX_BYTES} from './monitor-wire.mjs';
+import {decodeBuilds} from './build-wire.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const bridge=fileURLToPath(new URL('./usb_bridge.py',import.meta.url));
 export function listUsbPorts(){return new Promise((resolve,reject)=>{
@@ -56,6 +57,10 @@ export class UsbSource {
       catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
       if(![2,3].includes(data.controlVersion)||!data.meta?.gameEnded||!data.meta?.gameId)throw new ConnectionError('INVALID_RESPONSE','Stored result is not a terminal versioned game');
       result.text=JSON.stringify(data);return result;
+    }
+    if((path==='/api/builds'||path.startsWith('/api/builds?'))&&method==='GET'&&result.status===200){
+      let data;try{const hex=JSON.parse(result.text).buildsWire;if(typeof hex!=='string'||hex.length<40||hex.length>328||hex.length%2||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid USB build frame');data=decodeBuilds(Buffer.from(hex,'hex'));}
+      catch(error){throw new ConnectionError('INVALID_BUILD_REPORT',error.message);}result.text=JSON.stringify(data);return result;
     }
     if(command){
       let ack;try{ack=JSON.parse(result.text);}catch{throw new ConnectionError('INVALID_RESPONSE','Malformed USB command acknowledgement');}

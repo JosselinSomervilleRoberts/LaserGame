@@ -114,11 +114,13 @@ test('actual Console resume validates the AP and reuses registered routes withou
 #include "protocol.h"
 using namespace lasergame;
 const int WIFI_AP_STA=3;
+uint32_t os_random(){return 42;}
 struct IPAddress{uint8_t bytes[4];IPAddress(uint8_t a,uint8_t b,uint8_t c,uint8_t d):bytes{a,b,c,d}{}bool operator!=(const IPAddress& other)const{return memcmp(bytes,other.bytes,4)!=0;}};
 struct Dhcp{bool running=true;bool isRunning()const{return running;}};
 struct {int mode=WIFI_AP_STA;Dhcp dhcp;IPAddress ip{192,168,4,1};int getMode()const{return mode;}const Dhcp& softAPDhcpServer()const{return dhcp;}IPAddress softAPIP()const{return ip;}}WiFi;
 struct Context{
   bool enabled=false,localEnabled=false,routesRegistered=true;uint8_t selfId=0;Mac host;
+  uint16_t buildNonce=0;
   int resultReleases=0;bool resultPending=true;uint32_t committedResult=0x123456;
   void releaseResult42(){++resultReleases;resultPending=false;}
   struct{int begins=0,ends=0,registered=12;int* releases=nullptr;bool* pending=nullptr;

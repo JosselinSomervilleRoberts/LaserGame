@@ -1,5 +1,6 @@
 #pragma once
 #include <ESPAsyncWebServer.h>
+#include "installed_image.h"
 #include <StreamString.h>
 #include <lwip/etharp.h>
 
@@ -52,9 +53,18 @@ class RelayImageResponse : public AsyncAbstractResponse {
     _sendContentLength = true;
     _chunked = false;
   }
-  bool _sourceValid() const override { return bool(file); }
+  RelayImageResponse(uint32_t bytes,uint32_t& sent):progress(sent),fromFlash(true) {
+    _code=200;_contentType="application/octet-stream";_contentLength=bytes;
+    _sendContentLength=true;_chunked=false;
+  }
+  bool _sourceValid() const override { return !failed&&(fromFlash?(_contentLength>=4096&&_contentLength<=900000):bool(file)); }
   size_t _fillBuffer(uint8_t* buffer, size_t capacity) override {
-    const size_t count = file.read(buffer, min(capacity, size_t(1024)));
+    size_t count;
+    if(fromFlash) {
+      count=min(min(capacity,size_t(1024)),_contentLength-offset);
+      if(count&&(!buffer||!ESP.flashRead(offset,buffer,count))){failed=true;return 0;}
+      offset+=count;
+    }else count=file.read(buffer,min(capacity,size_t(1024)));
     progress += count;
     return count;
   }
@@ -62,6 +72,7 @@ class RelayImageResponse : public AsyncAbstractResponse {
  private:
   File file;
   uint32_t& progress;
+  uint32_t offset=0;bool fromFlash=false,failed=false;
 };
 class Console {
  public:
@@ -279,6 +290,8 @@ class Console {
   uint32_t relayTransferred = 0, relayBytes = 0;
   int32_t relayFailureCode = 0;
   bool relaySelf = false;
+  bool relayFromRunningImage=false;
+  uint16_t buildNonce=0;uint32_t buildScope=0;
   const char* relayError = "";
   char relayErrorStorage43[96]={};
   void setRelayError43(const __FlashStringHelper* message){strncpy_P(relayErrorStorage43,reinterpret_cast<PGM_P>(message),sizeof(relayErrorStorage43)-1);relayErrorStorage43[sizeof(relayErrorStorage43)-1]=0;relayError=relayErrorStorage43;}
@@ -336,6 +349,7 @@ class Console {
     httpWriteRunning = false;
   }
   void beginLocal(const Mac& self) {
+    if(!buildNonce){buildNonce=uint16_t(os_random());if(!buildNonce)buildNonce=1;}
     selfId = self.bytes[5];
     host = self;
     localEnabled = isGun(self) && passwordConfigured();
@@ -346,6 +360,17 @@ class Console {
       return apiError(401, F("Incorrect API password"));
     if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/relay") && !*request.body)
       return {200, relaySnapshot()};
+    if(!strcmp(request.method,"GET")&&!strncmp(request.path,"/api/builds",11)&&!*request.body){
+      uint32_t nonce=0;
+      if(request.path[11]&&strncmp(request.path,"/api/builds?nonce=",18))return apiError(400,F("Invalid build request"));
+      if(request.path[11]&&(!requestId(request.path+18,nonce)||nonce>65535||!beginBuildProbe(uint16_t(nonce),millis())))return apiError(409,F("Build probe unavailable"));
+      if(cache.busy()||relayBusy())return apiError(503,F("Build report busy"));
+      const size_t size=buildsCapacity();if(ESP.getFreeHeap()<size*2+6032)return apiError(503,F("Host memory low"));
+      StreamString output;if(!output.reserve(size*2+32))return apiError(503,F("Host memory low"));
+      output.print(F("{\"buildsWire\":\""));HexMonitorPrint41 hex(output);
+      if(!writeBuilds(hex,uint16_t(nonce),millis())||!hex.good||output.print(F("\"}"))!=2)return apiError(503,F("Build report unavailable"));
+      return {200,std::move(static_cast<String&>(output))};
+    }
     if(!strcmp(request.method,"GET")&&!strcmp(request.path,"/api/result")&&!*request.body){
       if(!cache.mounted||resultPending42)return apiError(503,resultError42);
       File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file))return apiError(404,F("No valid completed result captured"));
@@ -476,6 +501,7 @@ class Console {
       ++httpReplies;
       request->send(200, "application/json", relaySnapshot());
     });
+    server.on("/api/builds",HTTP_GET,[this](AsyncWebServerRequest* request){httpBuilds(request);});
     for (uint8_t page = 1; page < 5; ++page)
       server.on(("/api/devices/" + String(page)).c_str(), HTTP_GET,
                 [this, page](AsyncWebServerRequest* request) { httpSnapshot(request, page); });
@@ -511,13 +537,14 @@ class Console {
       ImageMeta meta;
       if (!relayToken || relayState != 1 || token != String(relayToken) ||
           id != String(relayDevice.bytes[5]) || kind != (isGun(relayDevice) ? "gun" : "target") ||
-          !cache.metadata(kind.c_str(), meta)) {
+          !(relayFromRunningImage?runningImageMeta(meta):cache.metadata(kind.c_str(), meta))) {
         request->send(409, "text/plain", F("No matching update job"));
         return;
       }
       relayState = 2;
-      auto* response =
-          new RelayImageResponse(cache.open(kind.c_str()), meta.bytes, relayTransferred);
+      auto* response = relayFromRunningImage
+          ? new RelayImageResponse(meta.bytes,relayTransferred)
+          : new RelayImageResponse(cache.open(kind.c_str()), meta.bytes, relayTransferred);
       response->addHeader("x-MD5", meta.md5);
       response->addHeader("x-LaserGame-Token", String(relayToken));
       request->send(response);
@@ -550,6 +577,7 @@ class Console {
     return true;
   }
   void observe(const Received& event, uint32_t now) {
+    if(event.packet.idMessage==BuildIdentity&&(!isGun(event.from)||selfId!=role.id||fleet.builds[event.from.bytes[5]-1].mainTerm!=role.generation))return;
     if(event.packet.idMessage==SetupReport43&&role.controls(event.from,event.packet)&&setup43.decode(event.packet,now)){setupMain43=role.id;setupGeneration43=role.generation;}
     fleet.receive(event.from, event.packet, now);
     const auto* administration=fleet.find(event.from);
@@ -640,6 +668,7 @@ class Console {
     return currentMatch;
   }
   void serviceRelay(uint32_t now) {
+    serviceBuildProbes(now);
     serviceVerifiedSelfJob43();
     serviceResult42(now);
     if (relayToken && relayState >= 1 && relayState <= 3 && elapsed(now, relayAt, 180000)) {
@@ -1046,6 +1075,7 @@ class Console {
            !elapsed(millis(), updateAt, 6000);
   }
   bool authorize(AsyncWebServerRequest* request) {
+    if(auto* client=request->client())client->setNoDelay(true); // Short replies need no Nagle coalescing.
     ++httpRequests;
     const IPAddress peer = request->client()->remoteIP();
     if (arenaClient(peer[0], peer[1], peer[2], peer[3])) return true;
@@ -1405,7 +1435,8 @@ class Console {
                     F(",\"state\":") + String(relayState) + F(",\"sent\":") + String(relayTransferred) +
                     F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
                     F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
-    result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("},\"device\":");
+    result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
+    result+=F(",\"buildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
     if(!device)return result+F("null}");
     result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
               F("\",\"id\":") + String(relayDevice.bytes[5]) +
@@ -1417,6 +1448,61 @@ class Console {
   String cachedManifest43(const char* kind)const{
     ImageMeta meta;if(!cache.metadata(kind,meta))return String(F("null"));for(uint8_t i=0;i<32;++i)if(hexDigit(meta.md5[i])<0)return String(F("null"));
     return F("{\"size\":")+String(meta.bytes)+F(",\"md5\":\"")+String(meta.md5)+F("\"}");
+  }
+  bool runningImageMeta(ImageMeta& meta)const {
+    const auto& image=installedImage();if(!image.bytes||!image.fingerprint)return false;
+    meta.bytes=image.bytes;memcpy(meta.md5,image.md5,33);return true;
+  }
+  void serviceBuildProbes(uint32_t now) {
+    for(uint8_t i=0;i<kPlayers;++i){auto& build=fleet.builds[i];if(!build.pending)continue;
+      if(selfId!=role.id||build.mainTerm!=role.generation||elapsed(now,build.probeAt,3000)){build.pending=false;build.fingerprint=0;continue;}
+      if(!build.attempts&&queueDevice(gunMac(i+1),Packet(BuildProbe,build.nonce),now)){build.attempts=1;return;}
+    }
+  }
+  String runningManifest()const {
+    ImageMeta meta;if(!runningImageMeta(meta))return String(F("null"));
+    return F("{\"size\":")+String(meta.bytes)+F(",\"md5\":\"")+String(meta.md5)+F("\"}");
+  }
+  bool beginBuildProbe(uint16_t nonce,uint32_t now) {
+    if(!nonce||selfId!=role.id||fleet.anyPlaying(now)||cache.busy()||relayBusy())return false;
+    if(nonce==buildNonce&&buildScope==role.generation)return true;
+    for(const auto& build:fleet.builds)if(build.pending&&!elapsed(now,build.probeAt,3000))return false;
+    buildNonce=nonce;buildScope=role.generation;
+    for(const auto& device:fleet.devices)if(device.mac!=host&&isGun(device.mac)&&device.statusFresh(now)){
+      auto& build=fleet.builds[device.mac.bytes[5]-1];build=GunBuildIdentity();build.nonce=nonce;build.probeAt=now;build.mainTerm=role.generation;build.firmware=device.firmware;build.pending=true;
+    }
+    return true;
+  }
+  size_t buildsCapacity() const {uint8_t count=0;for(const auto& device:fleet.devices)if(device.seen&&isGun(device.mac))++count;return 20+16*count;}
+  bool writeBuilds(Print& output,uint16_t nonce,uint32_t now) const {
+    uint8_t count=0;for(const auto& device:fleet.devices)if(device.seen&&isGun(device.mac))++count;
+    MonitorWriter<Print,164> wire(output,20+16*count);
+    wire.u8('L');wire.u8('G');wire.u8('B');wire.u8(1);wire.u8(selfId);wire.u8(role.id);wire.u8(count);wire.u8(0);wire.u32(role.generation);
+    wire.u16(nonce);wire.u16(0);
+    for(const auto& device:fleet.devices)if(device.seen&&isGun(device.mac)) {
+      const auto& build=fleet.builds[device.mac.bytes[5]-1];
+      const bool self=device.mac==host&&installedImage().fingerprint;
+      const bool known=device.online(now)&&device.statusFresh(now)&&(self||(build.fingerprint&&!build.pending&&(!nonce||build.nonce==nonce)&&build.mainTerm==role.generation&&build.firmware==device.firmware&&!elapsed(now,build.at,6000)));
+      const uint64_t fingerprint=known?(self?installedImage().fingerprint:build.fingerprint):0;
+      wire.u8(1);wire.u8(device.mac.bytes[5]);wire.u16(device.firmware);wire.u32(known?(self?0:uint32_t(now-build.at)):UINT32_MAX);
+      wire.u32(uint32_t(fingerprint));wire.u32(uint32_t(fingerprint>>32));
+    }
+    wire.u32(wire.checksum());return wire.complete();
+  }
+  void httpBuilds(AsyncWebServerRequest* request) {
+    if(!authorize(request))return;
+    if(cache.busy()||relayBusy()){request->send(503,"text/plain",F("Build report busy"));return;}
+    uint32_t nonce=0;const uint32_t now=millis();
+    if(request->hasParam("nonce")){
+      if(!privateAuthorize(request))return;
+      if(!requestId(request->getParam("nonce")->value().c_str(),nonce)||nonce>65535||!beginBuildProbe(uint16_t(nonce),now)){request->send(409,"text/plain",F("Build probe unavailable"));return;}
+    }
+    const size_t size=buildsCapacity();
+    if(ESP.getFreeHeap()<size+6000){request->send(503,"text/plain",F("Host memory low"));return;}
+    auto* response=new(std::nothrow) SnapshotResponse(size,"application/vnd.lasergame.builds");
+    if(!response||!response->valid()){delete response;request->send(503,"text/plain",F("Host memory low"));return;}
+    if(!writeBuilds(*response,uint16_t(nonce),now)||!response->complete()){delete response;request->send(503,"text/plain",F("Build report unavailable"));return;}
+    response->addHeader("Cache-Control","no-store");response->addHeader("Connection","close");request->send(response);
   }
   static void writeJsonString42(Print& json, const String& text) {
     json.print('"');
@@ -1753,9 +1839,15 @@ class Console {
     uint8_t id;
     ImageMeta image;
     if (!ImageCache::kindValid(kind) || !parseDeviceId(idText, id) ||
-        (!strcmp(kind, "gun") && id > kPlayers) || !cache.metadata(kind, image))
+        (!strcmp(kind, "gun") && id > kPlayers))
       return apiError(400, F("No verified role image or invalid identity"));
     if(bool(expectedMd5)!=bool(expectedSize))return apiError(400,F("Both image size and digest are required"));
+    bool fromRunning=false;
+    if(expectedMd5&&!strcmp(kind,"gun")&&runningImageMeta(image)) {
+      uint32_t bytes=0;fromRunning=requestId(expectedSize,bytes)&&bytes==image.bytes&&strlen(expectedMd5)==32;
+      for(uint8_t i=0;i<32&&fromRunning;++i)fromRunning=hexDigit(expectedMd5[i])==hexDigit(image.md5[i]);
+    }
+    if(!fromRunning&&!cache.metadata(kind,image))return apiError(400,F("No verified role image or invalid identity"));
     if(expectedMd5){
       uint32_t bytes;if(!requestId(expectedSize,bytes)||strlen(expectedMd5)!=32)return apiError(400,F("Invalid expected image manifest"));
       for(uint8_t i=0;i<32;++i)if(hexDigit(expectedMd5[i])<0)return apiError(400,F("Invalid expected image digest"));
@@ -1764,6 +1856,7 @@ class Console {
     }
     Mac target = gunMac(id);
     if (!strcmp(kind, "target")) target.bytes[4] = 0x50;
+    if(fromRunning&&target==host)return apiError(409,F("Main already runs this exact image"));
     const auto* device = fleet.find(target);
     if (recovery && (!isGun(target) || target == host))
       return apiError(400, F("Recovery is only for a known other gun station ID"));
@@ -1800,6 +1893,7 @@ class Console {
     relayState = 1;
     setRelayError43(F(""));
     relaySelf = target == host;
+    relayFromRunningImage=fromRunning;
     relayTransferred = 0;
     relayBytes = image.bytes;
     relayFailureCode = 0;

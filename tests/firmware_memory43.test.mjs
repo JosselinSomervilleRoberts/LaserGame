@@ -21,7 +21,8 @@ struct ImageMeta{uint32_t bytes=4096;char md5[33]="0123456789abcdef0123456789abc
 struct {uint32_t getFreeHeap()const{return 6500;}uint32_t getMaxFreeBlockSize()const{return 3000;}}ESP;
 uint32_t millis(){return 10000;}uint32_t lastFlashResult(){return 42;}
 struct Context{Fleet fleet;Mac host=gunMac(2),relayDevice=gunMac(2);struct{uint8_t id=2;uint32_t generation=7;}role;
- uint8_t relayState=5;uint32_t relayToken=42,relayTransferred=0,relayBytes=0;int32_t relayFailureCode=0;const char* relayError="";
+ uint8_t relayState=5;uint16_t buildNonce=0;uint32_t relayToken=42,relayTransferred=0,relayBytes=0;int32_t relayFailureCode=0;const char* relayError="";
+ String runningManifest()const{return String("null");}
  struct{bool receiving=false,initializing=false;uint32_t received=0,expected=0;const char* error="";bool metadata(const char* kind,ImageMeta& output)const{output=ImageMeta();return !strcmp(kind,"gun");}}cache;
  size_t monitorCapacity()const{return 800;}
  ${block('String relaySnapshot() const')}

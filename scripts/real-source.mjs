@@ -1,5 +1,7 @@
 import {decodeMonitor,MONITOR_MIME} from './monitor-wire.mjs';
 import {CONTROL_MIME,ACK_MIME,decodeCommand,decodeAck,ACK_MESSAGES} from '../web/control-wire.mjs';
+import {BUILDS_MIME,decodeBuilds} from './build-wire.mjs';
+import {request as httpRequest} from 'node:http';
 
 export class ConnectionError extends Error {
   constructor(code,message) { super(message); this.code=code; }
@@ -90,6 +92,20 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
     throw new ConnectionError('SOURCE_CHANGED','Main changed before dispatch; nothing was sent');
   const imageBegin=method==='POST'&&path==='/api/image'&&config.password&&new URLSearchParams(body).has('kind');
   const cacheWrite=method==='POST'&&config.password&&['/api/image','/api/chunk','/api/blob'].includes(path);
+  if(cacheWrite){
+    // One minimal, non-pooled TCP transaction per committed chunk. No chunked
+    // request framing, compression negotiation or implicit socket reuse.
+    const bytes=Buffer.isBuffer(body)?body:Buffer.from(body??'');
+    try{return await new Promise((resolve,reject)=>{
+      const request=httpRequest(config.origin+path,{method:'POST',agent:false,signal:AbortSignal.timeout(imageBegin?30000:12000),headers:{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64'),'X-LaserGame-Control':'1','Content-Type':'application/x-www-form-urlencoded',...headers,'Content-Length':String(bytes.length),Connection:'close'}},response=>{
+        const chunks=[];let length=0;
+        response.on('data',chunk=>{length+=chunk.length;if(length>65536){response.destroy();reject(new ConnectionError('RESPONSE_TOO_LARGE','Cache reply exceeds 64 KB'));return;}chunks.push(chunk);});
+        response.on('error',reject);response.on('aborted',()=>reject(new Error('Cache reply interrupted')));
+        response.on('end',()=>resolve({status:response.statusCode,text:Buffer.concat(chunks).toString('utf8')}));
+      });
+      request.on('socket',socket=>socket.setNoDelay(true));request.on('error',reject);request.end(bytes);
+    });}catch(error){if(imageBegin&&error.name==='AbortError')throw new ConnectionError('CACHE_TIMEOUT','Main cache initialization timed out; no request was repeated');throw transportError(error);}
+  }
   try {
     response=await fetch(config.origin+path,{method,redirect:'error',signal:AbortSignal.timeout(command?7000:imageBegin?30000:cacheWrite?12000:3000),headers:{...(config.password?{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64')}:{}),...(method==='POST'?{'Content-Type':command?CONTROL_MIME:'application/x-www-form-urlencoded','X-LaserGame-Control':'1'}:{}),...headers},body});
   } catch(error) {
@@ -102,6 +118,10 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
     let ack;try{ack=decodeAck(await readBoundedBytes(response),command.version);}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
     if(ack.requestId!==command.requestId||ack.status!==response.status)throw new ConnectionError('INVALID_RESPONSE','Command acknowledgement did not match the request');
     return {status:ack.status,text:JSON.stringify({...ack,...(ack.code?{error:{code:'ACK_'+ack.code,message:ACK_MESSAGES[ack.code]}}:{})})};
+  }
+  if((path==='/api/builds'||path.startsWith('/api/builds?'))&&method==='GET'&&response.status===200){
+    if((response.headers.get('Content-Type')??'').split(';')[0]!==BUILDS_MIME){await response.body?.cancel();throw new ConnectionError('INVALID_BUILD_REPORT','Wrong build report content type');}
+    return {status:200,text:JSON.stringify(decodeBuilds(await readBoundedBytes(response)))};
   }
   if((path==='/api/monitor'||path==='/api/result')&&method==='GET'&&response.status===200){
     const mime=(response.headers.get('Content-Type')??'').split(';')[0].trim().toLowerCase();

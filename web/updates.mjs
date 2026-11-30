@@ -13,10 +13,10 @@ export function updateMonitoringPaused(job,receivedAt,errorCode,now=Date.now()){
   return job.state==='caching'||job.state==='preparing'||activeUpdateDevices(job,receivedAt,now).some(d=>['uploading','verifying','restarting'].includes(d.state)&&(d.kind==='gun'&&d.id===job.hostPlayer?errorCode==='MAIN_UPDATING':errorCode==='RECEIVER_UPDATING'));
 }
 export function updateStatus(device,job){
-  const labels={queued:'Queued',preparing:'Preparing',uploading:'Uploading',verifying:'Verifying',restarting:'Reconnecting',complete:'Updated',failed:'Failed',simulated:'Demo preview'};
+  const labels={queued:'Queued',preparing:'Preparing',uploading:'Uploading',verifying:'Verifying',restarting:'Reconnecting',complete:'Updated',skipped:'Already current',failed:'Failed',simulated:'Demo preview'};
   const active=['preparing','uploading','verifying','restarting'].includes(device.state);
   const percent=device.state==='uploading'&&job.upload?.state==='uploading'?' · '+Math.max(0,Math.min(100,Math.round(job.upload.progress)))+'%':'';
-  return {label:(labels[device.state]??device.state)+percent,icon:active?'spinner':device.state==='complete'?'success':device.state==='failed'?'error':'queued',error:device.error??''};
+  return {label:(labels[device.state]??device.state)+percent,icon:active?'spinner':['complete','skipped'].includes(device.state)?'success':device.state==='failed'?'error':'queued',error:device.error??''};
 }
 export function canUpdate(device){
   return ['gun','target'].includes(device.kind)&&Number.isInteger(device.id)&&device.id>=1&&device.id<=(device.kind==='gun'?9:254)&&device.online&&device.protocol===5&&device.statusFresh!==false&&device.updateReady===true&&device.sharedUpdateReady===true&&device.controlReady!==false;

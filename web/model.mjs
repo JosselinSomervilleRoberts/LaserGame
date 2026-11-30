@@ -32,7 +32,7 @@ export function rankPlayers(devices,match=activeMatch(devices)) {
   });
 }
 export function deviceState(d) {
-  if (d.receivingFirmware) return 'Receiving firmware'+(Number.isFinite(d.uploadProgress)?' · '+d.uploadProgress+'%':'');
+  if (d.receivingFirmware) return 'Caching image on Main'+(Number.isFinite(d.uploadProgress)?' · '+d.uploadProgress+'%':'');
   if (d.verifyingFirmware) return 'Verifying';
   if (d.updating) return 'Updating';
   if (d.monitoringPaused) return 'Monitoring paused';

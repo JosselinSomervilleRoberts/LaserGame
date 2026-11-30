@@ -187,6 +187,7 @@ within 20 seconds. Partial failure retains applied teams without rollback.
 | 125 / 129..132 | Saved-default revision / bounded default-rule transaction |
 | 133..138 | Stable game descriptor begin/chunks/CRC/ACK/request, including terminal/policy flags |
 | 139 / 140 / 141 | Revision-fenced team assignment / persisted ACK / setup request-ID/progress report |
+| 142 / 143 | Optional read-only gun build reply / Main-scoped identity probe |
 
 Target state: hue bits 0..7; team-chosen/alive/playing/lights bits 8..11;
 team ID bits 12..14. Gun telemetry: hue 0..7, front/back 8/9, playing/alive/lights
@@ -205,6 +206,14 @@ reports without that metadata use a two-second online settlement interval.
 Telemetry is paced, not replicated to every gun by unicast. Presence and
 measurements expire after four seconds. Registry limit 40, RX queue 31 usable
 entries, registered TX peers 16. Missing data is unknown, never a fake zero.
+
+Build probes are requested only for update preflight/verification, not broadcast
+heartbeats. 143 uses session zero, a nonzero u16 nonce in value, and current Main
+generation in term. A gun accepts only its current Main, replying with 142:
+nonce in session and the first eight MD5 bytes packed into value/term. Main binds
+sender, nonce, firmware and generation, expires probes after three seconds, and
+does not refresh presence from these replies. Unknown builds never skip; full
+MD5 still verifies the authenticated image. Older peers safely ignore both IDs.
 
 Relay capability is bit 3 of message 77. Requests pin Main, channel, receiver,
 role image and 24-bit job token. Receivers stop local gameplay/ESP-NOW, pull from

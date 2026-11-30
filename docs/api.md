@@ -25,6 +25,7 @@ HTTP/ESP-NOW are not internet-facing security protocols.
 | GET /api/devices | — | Page 0: metadata, trace and at most eight devices |
 | GET /api/devices/1..4 | — | Readable diagnostic pages; follow the returned `pages` count |
 | GET /api/relay | — | Small Main/job/receiver status for upload progress and verified reboot |
+| GET /api/builds | Optional private nonce query | CRC-protected LGB1 gun-build report; 16-byte header, 16-byte records, four-byte CRC, max 164 bytes |
 | POST /api/command | Scoped LGC3 binary frame | LGA3 request/status/revision acknowledgement |
 | POST /api/control | retired form | 409; use scoped packed controls |
 | POST /api/match | retired form | 409; use scoped packed controls |
@@ -123,6 +124,20 @@ uses receiver recovery bypasses. Success still requires the full fresh feed.
 When the new memory measurements are available, verification also requires
 11,510 free heap bytes and a 5,254-byte contiguous block for the maximum feed,
 not merely enough memory for the currently small fleet.
+
+Build-aware Main advertises `buildIdentity`, `buildNonce`, `runningImageRelay`
+and `runningImage:{size,md5}|null`. Exact running-image MD5/size can serve gun
+jobs directly from sketch flash; it cannot serve target images. A current Main
+self-image is never dispatched through this shortcut. `/api/builds?nonce=N`
+requires the private password and stopped games, queues bounded identity probes
+in the loop, and returns unknown fingerprints until replies arrive. LGB1 binds
+host/Main/generation and nonce; old or mismatched results cannot skip a gun.
+USB uses the same frame as bounded `buildsWire` hex inside LG1.
+Cache replacements retain old verified images during the copy. Commit removes
+the old manifest before replacing image/manifest, so interruption never labels
+new bytes with an old digest. Failed cache copies identify the cache phase, not
+a receiver flash failure. `probeCache:true` is a diagnostic cache-only job:
+`cache-ready` is terminal and explicitly does not mean equipment was flashed.
 
 `/api/ports` lists USB without opening it. `/api/usb/record` stores an operator's
 inspected board/progress observation, tied to the current devfs plug; it does not

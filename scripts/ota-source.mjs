@@ -20,7 +20,7 @@ export function firmwareImage(kind){
     if(policy.version!==1)throw new Error('Invalid policy');
     verifyFirmwareBudget(JSON.parse(readFileSync(path.replace(/firmware\.bin$/,'firmware-budget.json'),'utf8')),role,image,readFileSync(path.replace(/\.bin$/,'.elf')),policy.environments[role]);
   }catch(error){if(error.code==='FIRMWARE_BUDGET')throw error;throw new ConnectionError('FIRMWARE_BUDGET','Firmware memory check is missing or unreadable. Rebuild before uploading.');}
-  return {path,role,bytes:image.length,firmwareCode,sha256:createHash('sha256').update(image).digest('hex')};
+  return {path,role,bytes:image.length,firmwareCode,sha256:createHash('sha256').update(image).digest('hex'),buildIdentity:kind==='gun'&&image.includes(Buffer.from('/api/builds'))};
 }
 export function configuredPassword(){
   try{const text=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=text.match(/^\s*#define\s+LASERGAME_PASSWORD\s+("(?:[^"\\]|\\.)*")/m);if(match)return JSON.parse(match[1]);}catch{}

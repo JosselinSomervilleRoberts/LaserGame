@@ -531,13 +531,13 @@ test('caching Main is receiving images while other equipment status is unknown, 
   const p=page(async()=>good?{ok:true,json:async()=>({demo:false,hostPlayer:9,devices:[main,target]})}:{ok:false,status:503,text:async()=>JSON.stringify({error:{code:'CACHE_RECEIVING',message:'Main is receiving firmware images'}})},false,Clock);
   await p.run('poll()');p.run('otaJob={state:"caching",hostPlayer:9,devices:[{kind:"gun",id:9,state:"queued"}]};otaLastReportAt=Date.now();selected=9');
   good=false;now+=100;await p.run('poll()');
-  assert.match(p.elements.get('equipment').innerHTML,/Receiving firmware/);assert.match(p.elements.get('targets').innerHTML,/Monitoring paused/);
+  assert.match(p.elements.get('equipment').innerHTML,/Caching image/);assert.match(p.elements.get('targets').innerHTML,/Monitoring paused/);
   assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Offline/);assert.doesNotMatch(p.elements.get('targets').innerHTML,/Offline/);
   assert.match(p.elements.get('playerOverview').innerHTML,/signal off[^]*Back 18[^]*Unknown/);
   assert.equal(p.elements.get('feed').textContent,'Real · monitoring paused');assert.equal(p.elements.get('hostLabel').textContent,'Gun 09');
   assert.equal(p.elements.get('gunsCount').textContent,'—');assert.equal(p.elements.get('targetsCount').textContent,'—');assert.equal(p.elements.get('killCount').textContent,'—');assert.equal(p.elements.get('matchButton').disabled,true);
   assert.doesNotMatch(p.elements.get('playerDetail').innerHTML,/last seen/);assert.match(p.elements.get('equipment').innerHTML,/4\.0 · last known/);
-  now=11100;p.run('render()');assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Receiving firmware|Monitoring paused/);assert.equal(p.elements.get('feed').textContent,'Real · unavailable');
+  now=11100;p.run('render()');assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Caching image|Monitoring paused/);assert.equal(p.elements.get('feed').textContent,'Real · unavailable');
 });
 test('Main commit suppresses offline claims but real device-offline reports remain offline',async()=>{
   let error='MAIN_UPDATING';
@@ -557,7 +557,7 @@ test('receiver streaming restores only stale kit topology and stops additional m
   const targets=[17,18].map(id=>({kind:'target',protocol:5,id,gun:9,position:id===17?'Front':'Back',finalized:true,linked:true,online:false,statusFresh:false,scoreFresh:false,firmwareCode:400}));
   const p=page(async path=>{if(path==='/api/devices')calls++;return {ok:true,json:async()=>({demo:false,devices:[]})};},false,Clock);
   p.run('otaJob='+JSON.stringify({state:'uploading',hostPlayer:9,index:0,devices:[{kind:'target',id:17,state:'uploading'}],lastKnownDevices:[main,...targets]})+';otaLastReportAt=Date.now();feedErrorCode="RECEIVER_UPDATING";render()');
-  assert.equal(p.elements.get('hostMode').textContent,'Streaming firmware');
+  assert.equal(p.elements.get('hostMode').textContent,'Streaming firmware to receiver');
   assert.match(p.elements.get('playerOverview').innerHTML,/Front 17[^]*Updating[^]*Back 18[^]*Unknown/);
   assert.match(p.elements.get('equipment').innerHTML,/Gun 09[^]*Monitoring paused/);assert.equal(p.elements.get('targetsCount').textContent,'—');assert.equal(p.elements.get('killCount').textContent,'—');
   assert.equal((p.elements.get('targets').innerHTML.match(/<tr>/g)??[]).length,2);
@@ -650,7 +650,7 @@ test('cache copy makes only Main blue and preserves ordinary player backgrounds 
   const main={...gun,id:9,hue:160,online:false,statusFresh:false,scoreFresh:false};
   const target={kind:'target',protocol:5,id:18,gun:9,position:'Back',finalized:true,online:false};
   const p=page(undefined,false,Clock);p.run('devices='+JSON.stringify([main,target])+';otaJob={state:"caching",hostPlayer:9,cache:{progress:42},devices:[{kind:"gun",id:9,state:"queued"}]};otaLastReportAt=Date.now();render()');
-  assert.match(p.elements.get('playerOverview').innerHTML,/equipment-card [^"]*transferring[^]*signal transfer[^]*Receiving firmware · 42%/);
+  assert.match(p.elements.get('playerOverview').innerHTML,/equipment-card [^"]*transferring[^]*signal transfer[^]*Caching image on Main · 42%/);
   assert.match(p.elements.get('playerOverview').innerHTML,/signal off[^]*Back 18[^]*Unknown/);
   assert.equal(p.elements.get('gunsCount').textContent,'—');assert.equal(p.elements.get('targetsCount').textContent,'—');assert.equal(p.run('devices[0].online'),false);
   assert.match(p.elements.get('equipment').innerHTML,/status-dot transfer/);

@@ -160,6 +160,11 @@ complete the gun/front/back rollout before playing a 4.3 game.
 No per-device laptop Wi-Fi switching. Failures stop the queue and have
 clickable error details.
 The Android app controls games; firmware-file uploads run on the laptop.
+Guns skip only after a fresh, matching version/build fingerprint; the 4.3 label
+alone cannot distinguish older hotfixes. Main relays its exact running gun image
+directly when it matches, or reuses a verified role cache across batches.
+The console separates cache copying from flashing and reports KB/s and remaining
+time. Older Main builds need one selected Main upgrade to enable these checks.
 Configuration is protected by board-bound A/B records; an EEPROM-only restore
 is not authoritative. See the recovery instructions before changing flash sectors.
 
