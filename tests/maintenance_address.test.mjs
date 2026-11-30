@@ -18,11 +18,13 @@ test('actual maintenance allocator excludes associated and failed clients and re
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:`
 #include <cassert>
+#define F(value) value
 #include <string>
 #include <vector>
 #include <type_traits>
 #include "fleet.h"
 #include "update_mode.h"
+#include "local_api.h"
 using namespace lasergame;
 struct String:std::string {
   using std::string::string;String(const std::string& text):std::string(text){}
@@ -47,7 +49,7 @@ struct ArpEntry{bool valid=false;ip4_addr_t address;netif network;eth_addr hardw
 int etharp_get_entry(size_t index,ip4_addr_t** address,netif** network,eth_addr** hardware){++arpReads;assert(index<ARP_TABLE_SIZE);auto& entry=arpEntries[index];if(!entry.valid)return 0;*address=&entry.address;*network=&entry.network;*hardware=&entry.hardware;return 1;}
 void learn(const Mac& client,uint8_t address,size_t index=0,bool home=false){auto& entry=arpEntries[index];entry.valid=true;entry.address.addr=ip(address);entry.network.address.addr=home?ip(1)-(3u<<16):ip(1);memcpy(entry.hardware.addr,client.bytes,6);}
 void reset(){stations=nullptr;stationCount=0;sdkReads=frees=numCalls=arpReads=0;changed=false;for(auto& entry:arpEntries)entry=ArpEntry();}
-struct ImageMeta{uint32_t bytes=4096;};
+struct ImageMeta{uint32_t bytes=4096;char md5[33]="0123456789abcdef0123456789abcdef";};
 struct ImageCache{static bool kindValid(const char* kind){return kind&&(!strcmp(kind,"gun")||!strcmp(kind,"target"));}};
 int opens=0,writes=0;
 struct File{explicit operator bool()const{return true;}size_t write(const uint8_t*,size_t size){++writes;return size;}void close(){}};
@@ -60,6 +62,7 @@ struct Context {
   uint32_t relayToken=0,relayAt=0,relayTransferred=0,relayBytes=0;Mac relayDevice;uint8_t relayState=0;bool relaySelf=false;const char* relayError="";int32_t relayFailureCode=0;
   Mac updateDevice;uint32_t updateToken=0,updateAt=0;uint8_t updateStatus=0;bool updateShared=false;
   int commands=0;uint32_t lastCommand=0;
+  void setRelayError43(const char* value){relayError=value;}
   bool pendingGameCommand=false,commandExecuting41=false;bool commandPending41()const{return pendingGameCommand;}
   ApiResult apiError(uint16_t status,const char* message){return {status,message};}
   bool queueDevice(const Mac&,Packet packet,uint32_t){++commands;lastCommand=packet.value;return true;}
@@ -72,6 +75,9 @@ struct Context {
   Context(){auto& device=fleet.devices[32];device.mac=gunMac(18);device.mac.bytes[4]=0x50;device.seen=device.hasStatus=true;device.lastSeen=device.statusAt=device.capabilitiesAt=10000;device.onlineSince=8000;device.protocol=5;device.capabilities=15;}
 };
 int main(){
+  for(int mismatch=0;mismatch<3;++mismatch){reset();opens=writes=0;Context context;
+    const auto result=context.dispatchAction("target","18",false,mismatch==1?"fedcba9876543210fedcba9876543210":"0123456789abcdef0123456789abcdef",mismatch==0?"8192":mismatch==2?nullptr:"4096");
+    assert(result.status>=400&&opens==0&&writes==0&&context.commands==0&&sdkReads==0);}
   for(bool maintenance:{false,true}){reset();opens=writes=0;Context context;context.teamSetup=true;
     const auto result=maintenance?context.maintenanceAction("target","18"):context.dispatchAction("target","18");
     assert(result.status==409&&context.setupChecks==1&&opens==0&&writes==0&&context.commands==0&&sdkReads==0&&frees==0);}

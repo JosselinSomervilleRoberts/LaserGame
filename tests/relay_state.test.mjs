@@ -27,6 +27,7 @@ test('actual relay receipt/timeout logic keeps terminal jobs terminal and requir
   const receipt=blockAt('if (event.packet.idMessage == FlashResult');
   compileRun('test_relay_state',`
 #include <cassert>
+#define F(value) value
 #include <cstring>
 #include <initializer_list>
 #include "fleet.h"
@@ -35,9 +36,11 @@ struct Received {Mac from;Packet packet;};
 struct Context {
   Fleet fleet;Mac relayDevice=gunMac(2);uint32_t relayToken=0x123416,relayAt=100;
   uint8_t relayState=1;const char* relayError="";
+  void setRelayError43(const char* value){relayError=value;}
   unsigned resultServices=0;uint32_t resultServiceAt=0,resultTokenAt=0,committedResult=0x112233;
   uint8_t resultStateAt=0;
   void serviceResult42(uint32_t now){++resultServices;resultServiceAt=now;resultTokenAt=relayToken;resultStateAt=relayState;}
+  void serviceVerifiedSelfJob43(){}
   ${service}
   void checkedService(uint32_t now){const unsigned before=resultServices;const uint8_t state=relayState;const uint32_t token=relayToken;
     serviceRelay(now);assert(resultServices==before+1&&resultServiceAt==now&&resultStateAt==state&&resultTokenAt==token&&committedResult==0x112233);}
@@ -83,6 +86,7 @@ test('actual dispatch nonce selection cannot reuse the receiver or self-flash to
   const select=source.slice(start,end);
   compileRun('test_relay_nonce',`
 #include <cassert>
+#define F(value) value
 #include <initializer_list>
 #include <vector>
 #include "fleet.h"
@@ -106,6 +110,7 @@ test('duplicate pairing echoes are coalesced without hiding a new transaction',(
   const dedup=blockAt('if (event.packet.idMessage == KillCredit').replaceAll('return;','return true;');
   compileRun('test_pair_trace_dedup',`
 #include <cassert>
+#define F(value) value
 #include "protocol.h"
 using namespace lasergame;
 struct Received{Mac from;Packet packet;};
@@ -126,10 +131,12 @@ test('receiver failure reports are token-bound and cannot regress successful job
   const failure=blockAt('if (event.packet.idMessage == FlashFailure');
   compileRun('test_relay_failure',`
 #include <cassert>
+#define F(value) value
 #include "protocol.h"
 using namespace lasergame;
 struct Received{Mac from;Packet packet;};
 struct Context{Mac relayDevice=gunMac(2);uint32_t relayToken=123;uint8_t relayState=2;int32_t relayFailureCode=0;const char* relayError="";
+ void setRelayError43(const char* value){relayError=value;}
  void receive(const Received& event){${failure}}
 };
 int main(){Context c;Packet p(FlashFailure,123);p.term=uint32_t(-11);

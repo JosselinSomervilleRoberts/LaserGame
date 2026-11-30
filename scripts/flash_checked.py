@@ -10,6 +10,7 @@ import sys
 import time
 from types import SimpleNamespace
 import urllib.request
+from firmware_budget import verify_build
 
 EEPROM_ADDRESS = 0x3fb000
 EEPROM_BYTES = 4096
@@ -150,7 +151,7 @@ def main():
     path = ROOT / ".pio/build" / environment / "firmware.bin"
     if Path(str(path) + ".signed").exists():
         raise ValueError("Signed images are not supported by this uploader")
-    image = path.read_bytes()
+    image = verify_build(path, environment)
     validate_image(image, args.role)
     connection = serial.Serial(port=None, baudrate=115200, timeout=.1, write_timeout=3)
     connection.dtr = connection.rts = False

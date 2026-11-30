@@ -52,11 +52,16 @@ inline bool parseLocalRequest(char* line, LocalRequest& result) {
   return true;
 }
 struct FormFields {
-  char keys[3][12] = {}, values[3][193] = {};
-  uint8_t count = 0;
+  char storage[257]={};uint16_t keys[5]={},values[5]={},used=0;
+  uint8_t count=0;
   const char* get(const char* key) const {
-    for (uint8_t i = 0; i < count; ++i) if (!strcmp(keys[i], key)) return values[i];
+    for (uint8_t i = 0; i < count; ++i) if (!strcmp(storage+keys[i], key)) return storage+values[i];
     return nullptr;
+  }
+  bool add(const char* key,const char* value){
+    if(!key||!value||count>=5||!strlen(key)||strlen(key)>11||!strlen(value)||strlen(value)>192||get(key))return false;
+    const size_t needed=strlen(key)+strlen(value)+2;if(needed>sizeof(storage)-used)return false;
+    keys[count]=used;strcpy(storage+used,key);used+=strlen(key)+1;values[count]=used;strcpy(storage+used,value);used+=strlen(value)+1;++count;return true;
   }
 };
 inline bool decodeForm(const char* start, size_t length, char* output, size_t capacity) {
@@ -77,17 +82,17 @@ inline bool decodeForm(const char* start, size_t length, char* output, size_t ca
 }
 inline bool parseForm(const char* body, FormFields& form) {
   if (!body || !*body || strlen(body) > 256) return false;
+  FormFields next;
   while (*body) {
-    if (form.count == 3) return false;
+    if (next.count == 5) return false;
     const char* end = strchr(body, '&'); if (!end) end = body + strlen(body);
     const char* equal = static_cast<const char*>(memchr(body, '=', size_t(end - body)));
-    if (!equal || !decodeForm(body, size_t(equal - body), form.keys[form.count], 12) ||
-        !decodeForm(equal + 1, size_t(end - equal - 1), form.values[form.count], 193)) return false;
-    for (uint8_t i = 0; i < form.count; ++i) if (!strcmp(form.keys[i], form.keys[form.count])) return false;
-    ++form.count;
+    char key[12],value[193];
+    if (!equal || !decodeForm(body, size_t(equal - body), key, sizeof(key)) ||
+        !decodeForm(equal + 1, size_t(end - equal - 1), value, sizeof(value))||!next.add(key,value)) return false;
     if (*end && !end[1]) return false;
     body = *end ? end + 1 : end;
   }
-  return true;
+  form=next;return true;
 }
 } // namespace lasergame

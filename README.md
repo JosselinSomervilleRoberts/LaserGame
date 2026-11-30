@@ -149,14 +149,16 @@ EEPROM read afterward. [Upload and recovery instructions](docs/maintenance.md).
 After that, use **Device debug → Wi-Fi updates** on the laptop. Connect to Main
 by USB, its AP, or home LAN; stop games and select guns, targets or both.
 The laptop caches role images on Main once. Receivers pull them sequentially
-from Main's AP, then reboot; Main updates itself last. For the initial upgrade
-from a pre-4.3 Main, update Main alone first, reconnect, then update the receivers.
+from Main's AP, then reboot; a compatible Main updates itself last. For an older
+Main, include it in the selection: the batch upgrades Main first, verifies its
+reboot and full monitoring feed, then continues the originally selected receivers.
+Receiver-only selection cannot bootstrap an older Main; include Main explicitly.
 The first policy migration advances Main's generation once. Success requires
 the same host, matching flash/job token and expected firmware; an unrelated
 Main change is not accepted. IR version 2 deliberately rejects older shots, so
 complete the gun/front/back rollout before playing a 4.3 game.
-No per-device laptop
-Wi-Fi switching. Failures stop the queue and have clickable error details.
+No per-device laptop Wi-Fi switching. Failures stop the queue and have
+clickable error details.
 The Android app controls games; firmware-file uploads run on the laptop.
 Configuration is protected by board-bound A/B records; an EEPROM-only restore
 is not authoritative. See the recovery instructions before changing flash sectors.
@@ -258,6 +260,15 @@ conflicts, clock recovery, scoring, USB framing and dashboard/update failures.
 Build all five firmware environments. Android:
 `./android/gradlew -p android testDebugUnitTest lintDebug assembleDebug`
 with JDK 17 and SDK 35.
+
+Every firmware build enforces [config/firmware-budgets.json](config/firmware-budgets.json):
+56 KiB fixed DRAM for guns, 48 KiB for other environments, and 900,000-byte images.
+DRAM includes data, read-only literals, BSS and no-init sections. The gun limit
+leaves 24 KiB before SDK/runtime allocations; it is not proof of runtime heap health.
+Reports bind measurements to the exact binary and ELF SHA256. Wi-Fi and checked
+USB uploads refuse missing, stale or failed reports. Do not relax a limit to pass
+a regression or lower the 6,000-byte network reserve. Main OTA success also
+requires its fresh full feed, not just a small reboot/status reply.
 
 GitHub Actions runs the same host regressions, all five ESP8266 environments
 without credentials and with public dummy configuration, and Android unit

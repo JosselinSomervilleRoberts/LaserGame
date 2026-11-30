@@ -172,6 +172,7 @@ bool applyCheats41(bool invincibleValue, bool unlimitedValue, bool rapidValue);
 void queueSound41(lasergame::SoundEvent41 event, uint32_t key = 0);
 void combatNotice41(bool outgoing, bool killed, uint8_t side, uint8_t other, bool friendly = false);
 void error41(const char* code, const char* text, bool unsafe = false);
+void error41(const __FlashStringHelper* code, const __FlashStringHelper* text, bool unsafe = false);
 void serviceDisplay41();
 void serviceSound41();
 void showUploadProgress(uint32_t done, uint32_t total);
@@ -189,6 +190,13 @@ void error41(const char* code, const char* text, bool unsafe) {
     queueSound41(lasergame::SoundEvent41::Error);
   }
   needRefreshAll = true;
+}
+// Constant error text belongs in flash; copy only the two visible LCD lines.
+void error41(const __FlashStringHelper* code, const __FlashStringHelper* text, bool unsafe) {
+  char codeLine[17] = {}, textLine[17] = {};
+  strncpy_P(codeLine, reinterpret_cast<PGM_P>(code), 16);
+  strncpy_P(textLine, reinterpret_cast<PGM_P>(text), 16);
+  error41(codeLine, textLine, unsafe);
 }
 void combatNotice41(bool outgoing, bool killed, uint8_t side, uint8_t other, bool friendly) {
   display41.notice(outgoing, killed, side, other, friendly, millis());
@@ -352,7 +360,7 @@ void deconnecter() {
   EEPROM.write(624, 0);
   game42.encode(EEPROM.getDataPtr(), EEPROM.length(), millis());
   if (!lasergame::commitStorage()) {
-    error41("Storage error", "Disconnect failed", true);
+    error41(F("Storage error"), F("Disconnect failed"), true);
     return;
   }
   savedCommitToken = 0;
@@ -378,7 +386,7 @@ bool saveCommittedKit() {
   if (!lasergame::commitStorage()) {
     radio.ready = false;
     connection.out.count = 0;
-    error41("Storage error", "Kit not saved", true);
+    error41(F("Storage error"), F("Kit not saved"), true);
     return false;
   }
   savedTargets[0] = connection.peers[0].mac;
@@ -457,7 +465,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     game42.cheats = myData.value & 7;
     game42.encode(EEPROM.getDataPtr(), EEPROM.length(), millis());
     if (!lasergame::commitStorage()) {
-      error41("Storage error", "Cheats blocked", true);
+      error41(F("Storage error"), F("Cheats blocked"), true);
       return;
     }
     invincible = myData.value & 1;
@@ -469,7 +477,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     if (started && roundClock.adjustment(event.from, myData, fieldConsole.role.id,
                                          fieldConsole.role.generation, scores.match, millis())) {
       persistScores();
-      if (!lasergame::commitStorage()) error41("Storage error", "Clock blocked", true);
+      if (!lasergame::commitStorage()) error41(F("Storage error"), F("Clock blocked"), true);
     }
     return;
   }
@@ -505,7 +513,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     auto nextLedger = scoreLedger41;
     if (!nextLedger.award(shot.player, target, killing, friendly, fieldConsole.arena.rules()) ||
         !nextLedger.death(target, fieldConsole.arena.rules())) {
-      error41("Score limit", "Event rejected");
+      error41(F("Score limit"), F("Event rejected"));
       return;
     }
     scoreLedger41 = nextLedger;
@@ -531,7 +539,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     if (lasergame::isGun(event.from) && event.from != lasergame::Mac(addressSelf) &&
         scoreLedger41.receive(event.from.bytes[5], player, myData)) {
       persistScores();
-      if (!lasergame::commitStorage()) error41("Storage error", "Score blocked", true);
+      if (!lasergame::commitStorage()) error41(F("Storage error"), F("Score blocked"), true);
     }
   } else if (myData.idMessage == lasergame::AcceptedNotice) {
     lasergame::AcceptedNoticeValue notice;
@@ -599,7 +607,7 @@ void startGame(uint16_t match, uint32_t baseline) {
   shotDedup41.reset();
   memset(noticeRevision41, 0, sizeof(noticeRevision41));
   fieldConsole.lastMatch = match;
-  if (!usbConsole.writing()) Serial.printf("Match %04x started\n", match);
+  if (!usbConsole.writing()) Serial.printf_P(PSTR("Match %04x started\n"), match);
   display41.closeMenu();
   display41.teamRequired = false;
   inAdminMenu = inCodeMenu = enteringCodeMenu = false;
@@ -617,7 +625,7 @@ void startGame(uint16_t match, uint32_t baseline) {
   EEPROM.write(199, respawnsRestants);
   persistScores();
   if (!lasergame::commitStorage()) {
-    error41("Storage error", "Start blocked", true);
+    error41(F("Storage error"), F("Start blocked"), true);
     return;
   }
   soundQueue41 = lasergame::SoundEvents41();
@@ -663,7 +671,7 @@ void init_df_player() {
   const uint8_t savedMode = EEPROM.read(229), mode = savedMode == 255 ? 0 : savedMode;
   if (!soundTracks41.load(tracks) || mode > 1) {
     soundTracks41.valid = false;
-    error41("AudioError", "Check SD mapping");
+    error41(F("AudioError"), F("Check SD mapping"));
   } else if (mode == 1)
     soundTracks41.filenameMode(true);
 }
@@ -735,14 +743,14 @@ void init_player() {
        !memcmp(EEPROM.getConstDataPtr() + 640, "ST43", 4)) &&
       !game42.decode(EEPROM.getConstDataPtr(), EEPROM.length(), fieldConsole.arena.rules(),
                      millis())) {
-    error41("State error", "USB repair needed", true);
+    error41(F("State error"), F("USB repair needed"), true);
     return;
   }
   if (started || legacyActiveStopped43) game42.shotsKnown = false;
   if ((!memcmp(EEPROM.getConstDataPtr() + 680, "GM42", 4) ||
        !memcmp(EEPROM.getConstDataPtr() + 680, "GM43", 4)) &&
       !fieldConsole.descriptor42.decode(EEPROM.getConstDataPtr(), EEPROM.length()))
-    error41("Match error", "USB repair needed", true);
+    error41(F("Match error"), F("USB repair needed"), true);
   fieldConsole.globalKnown42 = true;
   fieldConsole.globalRevision42 = game42.globalRevision;
   fieldConsole.globalPaused42 = game42.globalPaused;
@@ -758,7 +766,7 @@ void setup() {
   irsend.begin();
   init_lcd();
   if (!lasergame::recoverStorage()) {
-    error41("Storage error", "USB repair needed", true);
+    error41(F("Storage error"), F("USB repair needed"), true);
     return;
   }
   // Maintenance is requested through the console; normal boots start gameplay
@@ -767,14 +775,14 @@ void setup() {
   init_df_player();
   init_data();
   if (!radio.ready) {
-    error41("Config/RF error", "USB repair needed", true);
+    error41(F("Config/RF error"), F("USB repair needed"), true);
     return;
   }
   const bool extensionAbsent =
       lasergame::ArenaSettings::persistentAbsent(EEPROM.getConstDataPtr(), EEPROM.length());
   if (!loadExtension41()) {
     radio.ready = false;
-    error41("Profile error", "USB repair needed", true);
+    error41(F("Profile error"), F("USB repair needed"), true);
     return;
   }
   if (extensionAbsent && started) {
@@ -789,7 +797,7 @@ void setup() {
     // health and score storage; only release its incompatible running flag.
     started = false;
     EEPROM.write(100, 0);
-    Serial.println("Legacy round stopped for protocol migration");
+    Serial.println(F("Legacy round stopped for protocol migration"));
   }
   uint8_t commitRecord[6];
   for (uint8_t i = 0; i < 6; ++i) commitRecord[i] = EEPROM.read(18 + i);
@@ -800,24 +808,24 @@ void setup() {
   // Kind and pairing metadata must become durable in the same checkpoint.
   if (!lasergame::migrateIdentity(lasergame::Mac(addressSelf), lasergame::GunKind)) {
     radio.ready = false;
-    error41("Identity error", "USB repair needed", true);
+    error41(F("Identity error"), F("USB repair needed"), true);
     return;
   }
   if (extensionAbsent && !lasergame::commitStorage()) {
     radio.ready = false;
-    error41("Storage error", "Migration failed", true);
+    error41(F("Storage error"), F("Migration failed"), true);
     return;
   }
   if (!lasergame::decodeGunCommit(commitRecord, savedCommitToken)) {
     radio.ready = false;
-    error41("Pair data error", "USB repair needed", true);
+    error41(F("Pair data error"), F("USB repair needed"), true);
     return;
   }
   connection.restoreCommitToken(savedCommitToken);
   lasergame::loadRole(fieldConsole.role);
   if (policyMigration43) {
     if (player == fieldConsole.role.id && !fieldConsole.role.claim(player)) {
-      error41("Main epoch full", "USB repair needed", true);
+      error41(F("Main epoch full"), F("USB repair needed"), true);
       radio.ready = false;
       return;
     }
@@ -827,7 +835,7 @@ void setup() {
     setupJournal43.phase = 0;
     setupJournal43.encode(EEPROM.getDataPtr(), EEPROM.length());
     if (!lasergame::commitStorage()) {
-      error41("Storage error", "Policy not saved", true);
+      error41(F("Storage error"), F("Policy not saved"), true);
       radio.ready = false;
       return;
     }
@@ -836,7 +844,7 @@ void setup() {
   lasergame::saveRole(fieldConsole.role);
   if (lasergame::storageGuard().failed) {
     radio.ready = false;
-    error41("Storage error", "USB repair needed", true);
+    error41(F("Storage error"), F("USB repair needed"), true);
     return;
   }
   admin = player == fieldConsole.role.id;
@@ -865,7 +873,7 @@ void setup() {
   fieldConsole.setupMain43 = fieldConsole.role.id;
   fieldConsole.setupGeneration43 = fieldConsole.role.generation;
   fieldConsole.commandRadio41(radio);
-  Serial.printf("%s ID=%u main=%u\n", imageIdentity, player, fieldConsole.role.id);
+  Serial.printf_P(PSTR("%s ID=%u main=%u\n"), imageIdentity, player, fieldConsole.role.id);
   if (radio.ready) fieldConsole.begin(lasergame::Mac(addressSelf));
   networkRoutes.begin(player);
   initDisplay41();
@@ -879,13 +887,13 @@ void sendParametersCibles() {
 
 void chooseRules() {
   if (!admin) {
-    error41("Main only", "Rules rejected");
+    error41(F("Main only"), F("Rules rejected"));
     return;
   }
   int32_t values[lasergame::DisplayState41::ruleCount];
   getRules41(values);
   if (!display41.openRules(values, millis())) {
-    error41("Rule error", "Invalid settings");
+    error41(F("Rule error"), F("Invalid settings"));
     return;
   }
   menuMain41 = fieldConsole.role.id;
@@ -1000,7 +1008,7 @@ void estTouche(uint8_t playerShoot, uint8_t weaponShoot, uint8_t roleShoot, uint
 
     mourir(playerShoot, typeCibleShoot, equipeShoot == teamId, roleShoot);
   } else if (!usbConsole.writing())
-    Serial.println("Tir sur soi meme");
+    Serial.println(F("Tir sur soi meme"));
 }
 
 void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint8_t roleShoot) {
@@ -1023,7 +1031,7 @@ void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint
   if (respawnsRestants > 0) {
     EEPROM.write(198, 0);
     if (!lasergame::commitStorage()) {
-      error41("Storage error", "Death not saved", true);
+      error41(F("Storage error"), F("Death not saved"), true);
       return;
     }
     queueSound41(lasergame::SoundEvent41::Death);
@@ -1031,7 +1039,7 @@ void mourir(uint8_t playerShoot, uint8_t typeCibleShoot, bool shooterAllie, uint
     EEPROM.write(199, 0);
     EEPROM.write(198, 0);
     if (!lasergame::commitStorage()) {
-      error41("Storage error", "Death not saved", true);
+      error41(F("Storage error"), F("Death not saved"), true);
       return;
     }
     queueSound41(lasergame::SoundEvent41::Out);
@@ -1200,7 +1208,7 @@ void verifierConnexion() {
     radio.ready = false;
     connection.out.count = 0;
     servicingNetwork = false;
-    error41("Storage error", "Game state blocked", true);
+    error41(F("Storage error"), F("Game state blocked"), true);
     return;
   }
   if (lastService) maxServiceGap = max(maxServiceGap, uint32_t(now - lastService));
@@ -1266,7 +1274,7 @@ void verifierConnexion() {
       radio.ready = false;
       connection.out.count = 0;
       servicingNetwork = false;
-      error41("Storage error", "Game state blocked", true);
+      error41(F("Storage error"), F("Game state blocked"), true);
       return;
     }
   }
@@ -1292,7 +1300,7 @@ void verifierConnexion() {
   if (connectedCibleAvant != frontReady || connectedCibleArriere != backReady) {
     needRefreshAll = true;
     if (!usbConsole.writing())
-      Serial.printf("Links: front=%u rear=%u\n", connection.peers[0].online,
+      Serial.printf_P(PSTR("Links: front=%u rear=%u\n"), connection.peers[0].online,
                     connection.peers[1].online);
   }
   connectedCibleAvant = frontReady;
@@ -1526,7 +1534,7 @@ bool handleMainControls() {
   }
   if (display41.menu != lasergame::Menu41::Team &&
       (menuMain41 != fieldConsole.role.id || menuTerm41 != fieldConsole.role.generation)) {
-    error41("Main changed", "Reopen the menu");
+    error41(F("Main changed"), F("Reopen the menu"));
     serviceDisplay41();
     return true;
   }
@@ -1546,7 +1554,7 @@ bool handleMainControls() {
           needTeamSelection41 = false;
         }
       } else
-        error41("Team rejected", "Check connection");
+        error41(F("Team rejected"), F("Check connection"));
     }
   } else if (display41.menu == lasergame::Menu41::RuleValue) {
     if (blue)
@@ -1556,7 +1564,7 @@ bool handleMainControls() {
     if (trigger || red) display41.finishRuleEdit(trigger, now);
   } else if (display41.menu == lasergame::Menu41::Rules) {
     if (!admin) {
-      error41("Main only", "Rules rejected");
+      error41(F("Main only"), F("Rules rejected"));
     } else {
       if (blue)
         display41.browse(1, lasergame::DisplayState41::ruleCount + 2, now);
@@ -1569,7 +1577,7 @@ bool handleMainControls() {
           if (applyRules41(display41.rules))
             display41.closeMenu();
           else
-            error41("Rules rejected", "Check Main/state");
+            error41(F("Rules rejected"), F("Check Main/state"));
         } else {
           display41.openMenu(now);
           display41.selection = 3;
@@ -1582,7 +1590,7 @@ bool handleMainControls() {
     }
   } else if (display41.menu == lasergame::Menu41::Cheats) {
     if (!admin) {
-      error41("Main only", "Cheats rejected");
+      error41(F("Main only"), F("Cheats rejected"));
     } else {
       if (blue)
         display41.browse(1, 5, now);
@@ -1595,7 +1603,7 @@ bool handleMainControls() {
           if (applyCheats41(display41.cheats[0], display41.cheats[1], display41.cheats[2]))
             display41.closeMenu();
           else
-            error41("Cheats rejected", "Check Main/state");
+            error41(F("Cheats rejected"), F("Check Main/state"));
         } else {
           display41.openMenu(now);
           display41.selection = 4;
@@ -1630,13 +1638,13 @@ bool handleMainControls() {
           if (fieldConsole.requestMatch("start").status == 202)
             display41.closeMenu();
           else
-            error41("Start blocked", "Check ready kits");
+            error41(F("Start blocked"), F("Check ready kits"));
           break;
         case lasergame::MenuAction41::Stop:
           if (fieldConsole.requestMatch("stop").status == 202)
             display41.closeMenu();
           else
-            error41("Stop blocked", "Check Main/state");
+            error41(F("Stop blocked"), F("Check Main/state"));
           break;
         case lasergame::MenuAction41::Rules:
           chooseRules();
@@ -1649,7 +1657,7 @@ bool handleMainControls() {
           if (setGlobalAdmin42(action == lasergame::MenuAction41::Pause, false))
             display41.closeMenu();
           else
-            error41("Pause blocked", "Check Main/state");
+            error41(F("Pause blocked"), F("Check Main/state"));
           break;
         default:
           display41.closeMenu();
@@ -1700,7 +1708,7 @@ bool serviceMainFlash() {
       fieldConsole.relayState = 4;
       fieldConsole.relayError = "Flash initialization failed";
       failed = true;
-      error41("Update failed", "USB repair needed", true);
+      error41(F("Update failed"), F("USB repair needed"), true);
       serviceDisplay41();
       return true;
     }
@@ -1717,7 +1725,7 @@ bool serviceMainFlash() {
     failed = true;
     fieldConsole.relayState = 4;
     fieldConsole.relayError = "Flash write failed";
-    error41("Update failed", "USB repair needed", true);
+    error41(F("Update failed"), F("USB repair needed"), true);
     serviceDisplay41();
     return true;
   }
@@ -1731,7 +1739,7 @@ bool serviceMainFlash() {
       fieldConsole.relayError = "Flash verification failed";
     failed = true;
     fieldConsole.relayState = 4;
-    error41("Update failed", "USB repair needed", true);
+    error41(F("Update failed"), F("USB repair needed"), true);
     serviceDisplay41();
   }
   return true;
@@ -1755,17 +1763,17 @@ bool serviceReceiverUpdate() {
     connectedCibleAvant = connectedCibleArriere = false;
     if (radio.begin(self, OnDataRecv) && fieldConsole.resume(self)) {
       needRefreshAll = true;
-      error41("Update failed", "Old code restored");
+      error41(F("Update failed"), F("Old code restored"));
       relayReceiver.active = false;
       shown = false;
-      Serial.println("Update failed; previous firmware radio/API resumed without retry");
+      Serial.println(F("Update failed; previous firmware radio/API resumed without retry"));
     } else {
       radio.ready = false;
       fieldConsole.end();
     }
   }
   if (relayReceiver.failed && relayReceiver.active && !shown) {
-    error41("Update failed", "USB repair needed", true);
+    error41(F("Update failed"), F("USB repair needed"), true);
     shown = true;
   }
   if (relayReceiver.failed) serviceDisplay41();
@@ -1807,7 +1815,7 @@ void loop() {
     triggerGate42.block();
     radio.ready = false;
     digitalWrite(laser, LOW);
-    error41("Storage error", "USB repair needed", true);
+    error41(F("Storage error"), F("USB repair needed"), true);
     serviceDisplay41();
     serviceSound41();
     delay(4);
@@ -1861,13 +1869,13 @@ void menuCode() {
   if (checkButtonPress(0)) display41.appendCode(0, now);
   if (checkButtonPress(1)) {
     if (!display41.matches(code, sizeof(code)))
-      error41("Wrong code", "Try again");
+      error41(F("Wrong code"), F("Try again"));
     else if (!admin && !fieldConsole.role.claim(player))
-      error41("Main rejected", "Check generation");
+      error41(F("Main rejected"), F("Check generation"));
     else {
       lasergame::saveRole(fieldConsole.role);
       if (fieldConsole.role.dirty)
-        error41("Storage error", "Main not saved", true);
+        error41(F("Storage error"), F("Main not saved"), true);
       else {
         admin = player == fieldConsole.role.id;
         display41.openMenu(now);
@@ -1913,7 +1921,7 @@ void stopperPartie() {
 
 void chooseCheats() {
   if (!admin) {
-    error41("Main only", "Cheats rejected");
+    error41(F("Main only"), F("Cheats rejected"));
     return;
   }
   display41.openCheats(invincible, munitions_illim, rapidFire, millis());

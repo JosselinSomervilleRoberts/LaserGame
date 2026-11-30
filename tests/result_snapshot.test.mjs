@@ -7,6 +7,7 @@ function block(marker){const start=source.indexOf(marker);assert.ok(start>=0,mar
 test('stored result validator checks actual terminal LGM3 length, descriptor, profile and full CRC through bounded file reads',()=>{
   mkdirSync('.build',{recursive:true});const fixture=new URL('./fixtures/monitor-v3-40-score-fresh-ended.hex',import.meta.url).pathname;
   const cpp=`
+#define F(value) value
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -42,6 +43,7 @@ test('actual result cache freezes end settings, settles once, writes bounded chu
   mkdirSync('.build',{recursive:true});const fixture=new URL('./fixtures/monitor-v4-40-score-fresh-ended.hex',import.meta.url).pathname;
   const fields=source.slice(source.indexOf('  ArenaSettings resultArena42;'),source.indexOf('  void releaseResult42()'));
   const cpp=`
+#define F(value) value
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -76,6 +78,7 @@ struct Context{
  void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;bool httpWriteRunning=false;bool relayBusy()const{return false;}
  ${block('  class ResultPrint42:')};
  ${fields}
+ void setResultError43(const char* value){resultError42=value;}
  ${block('  void releaseResult42()')}
  ${block('  static bool validResult42(')}
  size_t monitorCapacity()const{return base.size();}

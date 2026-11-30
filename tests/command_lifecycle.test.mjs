@@ -12,6 +12,7 @@ test('actual Console commands own binary ACKs, fence admission/authority and exe
   const binary=fileURLToPath(new URL('../.build/test_command_lifecycle',import.meta.url));
   const fixture=`
 #include <algorithm>
+#define F(value) value
 #include <cassert>
 #include <cstdint>
 #include <cstring>

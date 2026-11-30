@@ -68,9 +68,10 @@ winner or poll forever. Historical reads never refresh live connection proof.
 
 ## Upgrade and acceptance
 
-With stopped games, stable power and explicit update authorization, bootstrap
-an older Main alone to 4.3, reconnect, then update receivers. Later batches keep
-Main last. The owned Main's one-time policy-generation advance is accepted only
+With stopped games, stable power and explicit update authorization, select an
+older Main with the receivers: one batch bootstraps Main and verifies full-feed
+recovery before continuing the original selection. Later batches keep Main last.
+The owned Main's one-time policy-generation advance is accepted only
 with the same host, expected recovered firmware and matching flash/job token.
 Arbitrary authority changes still fail closed. Unknown storage is never formatted.
 

@@ -10,6 +10,7 @@ test('actual lethal hit path deduplicates both targets and never confirms failed
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_hit_runtime41',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:String.raw`
+#define F(value) value
 #include <cassert>
 #include <cmath>
 #include <cstring>

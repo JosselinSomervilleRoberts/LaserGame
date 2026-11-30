@@ -26,13 +26,13 @@ test('relay verification adopts one migration generation only, and still rejects
   assert.equal(updater.job.term,12);
   value={...report(),mainPlayer:2};await assert.rejects(updater.relayReport(device()),{code:'SOURCE_CHANGED'});
 });
-test('new policy receivers require Main-only bootstrap before any image writes',async()=>{
+test('receiver-only policy selections require consent to include Main before any image writes',async()=>{
   const devices=[{kind:'gun',id:5,online:true,playing:false,protocol:5,updateReady:true,sharedUpdateReady:true,firmwareCode:402},
     {kind:'target',id:9,online:true,protocol:5,updateReady:true,sharedUpdateReady:true,firmwareCode:402}];
   let writes=0;const updater=new FleetUpdater({request:async(config,path,options)=>{
     if(options?.method==='POST'){writes++;assert.fail('No writes before bootstrap preflight');}
     return {status:200,text:JSON.stringify({hostPlayer:5,mainPlayer:5,mainTerm:11,devices})};
   },image:kind=>({path:kind,firmwareCode:403}),read:()=>Buffer.alloc(4096,233)});
-  await assert.rejects(updater.start({confirmed:true,keys:['gun:5','target:9'],password:'test'}),{code:'UPGRADE_MAIN_FIRST'});
+  await assert.rejects(updater.start({confirmed:true,keys:['target:9'],password:'test'}),{code:'UPGRADE_MAIN_FIRST'});
   assert.equal(writes,0);assert.equal(updater.job,null);
 });

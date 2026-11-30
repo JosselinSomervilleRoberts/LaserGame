@@ -169,10 +169,15 @@ Perform only with explicit update authorization, stopped games and stable power.
       flash space, digest verification and refusal to format unknown storage.
 - [ ] One receiver transfers/flashes/reboots at a time, Main last. Progress
       indicates its actual phase; only a fresh verified job/build report earns success.
-- [ ] Bootstrap a pre-4.3 Main alone first, then update receivers through the new
-      4.3 Main. Verify its one-time generation advance using the same host,
+- [ ] Select a pre-4.3 Main and receivers in one batch: Main upgrades first;
+      its fresh full feed must recover before the original receivers continue.
+      A missing full feed must fail the batch, even if the reboot token matches.
+      Verify the original receiver selection is unchanged. Verify Main's
+      one-time generation advance using the same host,
       matching job/flash token and expected recovered firmware. Other Main changes
       or a second advance must fail closed. Later batches keep Main last.
+- [ ] Confirm an oversized DRAM build, missing report or changed image/ELF hash
+      is refused before upload. Keep the 6,000-byte runtime network reserve.
 - [ ] Wrong role/password, failed chunks, missing receiver and interrupted transfer
       stop remaining jobs. Click the failed row for phase/error details.
 - [ ] Restart laptop/Main between phases: the interrupted job is not silently

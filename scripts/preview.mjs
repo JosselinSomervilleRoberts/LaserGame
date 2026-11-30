@@ -41,7 +41,11 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
   let lastValidated=null,lastCapturedAt=null,commandBusy=false;
   const debugEvents=[];
   let updateSource=null;
-  const updater=makeUpdater({binary:()=>updateSource?.transport==='wifi',request:async(config,path,options={})=>{
+  const updater=makeUpdater({binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
+    if(!updateSource||real!==updateSource||data.hostPlayer!==updateSource.player||data.mainPlayer!==data.hostPlayer)
+      throw new ConnectionError('SOURCE_CHANGED','Verified Main does not match the selected connection');
+    validateSnapshot(200,JSON.stringify(data));learn(data,updateSource);clearPoll();auto.noteVerifiedRoute();
+  },request:async(config,path,options={})=>{
     if(!updateSource||real!==updateSource)throw new ConnectionError('SOURCE_CHANGED','The update source changed; remaining devices were not updated');
     return updateSource.usb?updateSource.usb.request(path,options):requestHost({...updateSource,password:config.password??updateSource.password},path,options);
   }});
@@ -53,7 +57,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     port:real.usb?.port??null,hostPlayer:real.player??null,ssid:real.ssid??null}:null;
   const healthy=()=>!!real&&!real.usb?.closed&&(updater.active()||now()-(real.lastSeenAt??-Infinity)<5000);
   const learn=(data,source)=>{
-    source.controlVersion=[1,2,3].includes(data.controlVersion)?data.controlVersion:0;source.controlReady43=gameControlReady43(data);source.mainPlayer=data.mainPlayer;source.mainTerm=data.mainTerm;source.lastSeenAt=now();
+    source.controlVersion=[1,2,3].includes(data.controlVersion)?data.controlVersion:0;source.controlReady43=gameControlReady43(data);source.mainPlayer=data.mainPlayer;source.mainTerm=data.mainTerm;source.lastSeenAt=now();source.diagnosticOnly=false;source.monitoringError=null;
     source.ssid=source.kind==='home'&&data.home?.connected?data.home.ssid??null:source.kind==='gun'?data.ap?.ssid??null:null;
     lastValidated=structuredClone(data);lastCapturedAt=new Date().toISOString();
     for(const event of data.events??[]){const key=[event.from,event.id,event.match,event.at,event.term,event.value].join(':');
@@ -76,8 +80,30 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         if(modern&&input.mode==='home'&&kind==='gun')throw new ConnectionError('INVALID_ADDRESS','Home mode requires the private LAN address, not the gun AP address');
         candidate=real?.origin===origin&&!real.usb?real:{transport,kind,origin,password};reused=candidate===real;
       }
-      const result=candidate.usb?await candidate.usb.request('/api/devices',{connect:true}):await requestHost(candidate,'/api/devices');
-      let data=validateSnapshot(result.status,result.text);check();
+      let result,data;
+      try{
+        result=candidate.usb?await candidate.usb.request('/api/devices',{connect:true}):await requestHost(candidate,'/api/devices');
+        data=validateSnapshot(result.status,result.text);
+      }catch(error){
+        if(candidate.usb||error.code!=='HOST_BUSY')throw error;
+        // A discovered API can be alive while its large feed cannot allocate.
+        // Keep only a restricted, identity-proved Main connection for repair.
+        const expected=input.expectedHostPlayer??candidate.player??(await discover()).find(gun=>gun.origin===candidate.origin)?.player;check();
+        if(!Number.isInteger(expected)||expected<1||expected>9)throw error;
+        const reply=await requestHost(candidate,'/api/relay');check();
+        let small;try{small=JSON.parse(reply.text);}catch{throw error;}
+        const self=small.device,cache=small.cache,relay=small.relay;
+        if(reply.status!==200||small.mainPlayer!==expected||!Number.isInteger(small.mainTerm)||small.mainTerm<1||small.mainTerm>0xffffffff||
+          small.binaryCache!==true||self?.kind!=='gun'||self.id!==expected||self.online!==true||!Number.isInteger(self.firmwareCode)||self.firmwareCode<403||self.firmwareCode>65535||
+          !Number.isInteger(small.lastFlashToken)||small.lastFlashToken<1||small.lastFlashToken>0xffffff||self.lastFlashToken!==small.lastFlashToken||
+          cache?.receiving!==false||cache.initializing!==false||![0,4,5].includes(relay?.state))throw error;
+        candidate.player=expected;candidate.mainPlayer=expected;candidate.mainTerm=small.mainTerm;candidate.controlVersion=0;candidate.controlReady43=false;
+        candidate.diagnosticOnly=true;candidate.monitoringError={code:'HOST_MEMORY_LOW',message:'Main API is connected, but its monitoring feed has insufficient memory'};
+        candidate.lastSeenAt=now();candidate.ssid=null;
+        if(candidate!==real){real?.usb?.close();real=candidate;++connectionGeneration;clearPoll();}
+        return route();
+      }
+      check();
       if(modern&&(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9))throw new ConnectionError('INVALID_RESPONSE','Source did not report a valid gun identity');
       if(candidate.usb&&!candidate.claimedMain){
         data=await waitForUsbMain(candidate.usb,data,{active,timeoutMs:modern?8000:15000});check();
@@ -87,14 +113,15 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       }
       candidate.player=data.hostPlayer??hostPlayer;check();
       if(candidate!==real){real?.usb?.close();real=candidate;++connectionGeneration;clearPoll();}
-      learn(data,candidate);return route();
+      candidate.diagnosticOnly=false;candidate.monitoringError=null;learn(data,candidate);return route();
     }catch(error){if(!reused)candidate?.usb?.close();throw error;}
   };
   const auto=new AutoConnection({ports:()=>usbRecords.ports(),connect:establish,discover,getRoute:route,healthy,disconnect,
     ...(gunJoined?{gunJoined}:{}),locked:()=>updater.active()||commandBusy});
   const sourceInfo=()=>{const state=auto.snapshot();return {...state,preview:true,connected:state.status==='connected',
     transport:state.route?.transport??null,origin:state.route?.origin??null,port:state.route?.port??null,
-    hostPlayer:state.route?.hostPlayer??null,ssid:state.route?.ssid??null};};
+    hostPlayer:state.route?.hostPlayer??null,ssid:state.route?.ssid??null,diagnosticOnly:real?.diagnosticOnly===true,
+    monitoringError:real?.monitoringError??null};};
   const debug=()=>({version:1,capturedAt:lastCapturedAt,source:sourceInfo().route,
     inventory:(lastValidated?.devices??[]).map(device=>{const allowed=['kind','id','mac','factoryMac','sibling','position','online','statusFresh','firmwareCode','gun','paired','linked','finalized','rx','drops','heap','gap','uptime'];const item=Object.fromEntries(allowed.filter(key=>device[key]!==undefined).map(key=>[key,device[key]]));if(!healthy()||lastCapturedAt&&Date.now()-Date.parse(lastCapturedAt)>=4000){item.online=false;item.statusFresh=false;}return item;}),
     log:debugEvents.map(item=>item.event)});
@@ -211,7 +238,9 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       try{reply(200,JSON.stringify(await usbRecords.record(JSON.parse(body))),'application/json');}
       catch(error){failure(['USB_PORT_MISSING','USB_CHANGED'].includes(error.code)?409:400,error);}return;
     }
-    if(path==='/api/ota/fleet'&&modifying){try{if(commandBusy)throw new ConnectionError('COMMAND_PENDING','Finish the pending command before updating firmware');if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to the main gun first');if(!updater.active()){updateSource=real;clearPoll();}reply(202,JSON.stringify(await updater.start(JSON.parse(body))),'application/json');}catch(error){failure(502,error);}return;}
+    if(path==='/api/ota/fleet'&&modifying){try{if(commandBusy)throw new ConnectionError('COMMAND_PENDING','Finish the pending command before updating firmware');if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to the main gun first');const input=JSON.parse(body);
+      if(real.diagnosticOnly&&(input.repairMain!==true||input.expectedHostPlayer!==real.player||input.keys?.length!==1||input.keys[0]!=='gun:'+real.player))throw new ConnectionError('MONITORING_UNAVAILABLE','Only the identified Main can be repaired while its feed is unavailable');
+      if(!updater.active()){updateSource=real;clearPoll();}reply(202,JSON.stringify(await updater.start(input)),'application/json');}catch(error){failure(502,error);}return;}
     if(modifying&&updater.active()){failure(409,new ConnectionError('UPDATE_IN_PROGRESS','Finish the firmware update before changing connections or sending controls'));return;}
     if(path==='/api/refresh'&&modifying){try{const input=body?JSON.parse(body):{};reply(200,JSON.stringify(auto.configure({...auto.options,confirmReset:input.confirmReset??auto.options.confirmReset,refresh:true})),'application/json');}catch(error){failure(409,error);}return;}
     if(commandBusy&&modifying&&['/api/connect','/api/refresh','/api/disconnect','/api/control','/api/match'].includes(path)){failure(409,new ConnectionError('COMMAND_PENDING','Finish the pending command before changing source'));return;}

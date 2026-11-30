@@ -24,6 +24,7 @@ function compile(name,fixture){
 test('actual gun recovery makes one safe network attempt, preserves its kit and requires fresh target confirmation',()=>{
   const recovery=block(gun,'bool serviceReceiverUpdate(');
   compile('test_gun_receiver_recovery',`
+#define F(value) value
 #include <cassert>
 #include <cstdio>
 #include <cstring>

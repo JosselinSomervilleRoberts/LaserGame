@@ -35,7 +35,7 @@ HTTP/ESP-NOW are not internet-facing security protocols.
 | POST /api/blob | octet stream + X-LaserGame-Offset | Up to 1,024 bytes; confirms committed offset |
 | POST /api/image | action=finish | Verify digest and commit manifest |
 | POST /api/image | action=abort | Cancel an unfinished cache copy, never a programming job |
-| POST /api/dispatch | kind, id | Dispatch cached image to one receiver |
+| POST /api/dispatch | kind, id; optional size, md5 | Dispatch cached image to one receiver; guarded image identity must match |
 | GET /api/firmware | kind, id, token | Authenticated receiver pull for that job only |
 
 The legacy diagnostic team word has hue in bits 0..7 and team ID in bits 8..10.
@@ -104,10 +104,25 @@ snapshots return 503 while the receiver is updating; the laptop polls only
 `/api/relay`, keeps the last known kit layout dimmed, and never treats it as live.
 The small reply pins Main/generation, receiver kind/ID, job token, byte progress,
 firmware code and reboot token. Old Main firmware is rejected before dispatch.
-For a pre-4.3 Main, update Main alone first, then reconnect and update receivers.
+For a pre-4.3 Main included in the selection, the laptop bootstraps it first,
+verifies its fresh full feed, then continues the originally selected receivers.
 Its policy migration may advance generation exactly once. Only matching self host,
 job/flash token and expected recovered firmware permit that handoff; other Main
 changes still fail closed. Later batches keep Main last.
+
+The memory hotfix adds `/api/relay` fields `memory:{heap,maxBlock,monitorBytes}`,
+`dispatchImageGuard:true` and `cachedImages:{gun,target}`. Each cached image is
+null or `{size,md5}`. Exact manifest plus dispatch guards permit safe cache reuse
+after Main reboot. Memory errors remain 503; the 6,000-byte network reserve is
+not lowered. A reachable discovery/relay reply is diagnostic identity evidence,
+not proof the live feed or gameplay is healthy. The laptop may retain an
+identity-proved repair-only connection; controls and receiver dispatch stay blocked.
+An explicit `repairMain:true` job must select only the discovered Main with
+`expectedHostPlayer`, exact self/flash evidence and idle cache/relay. It never
+uses receiver recovery bypasses. Success still requires the full fresh feed.
+When the new memory measurements are available, verification also requires
+11,510 free heap bytes and a 5,254-byte contiguous block for the maximum feed,
+not merely enough memory for the currently small fleet.
 
 `/api/ports` lists USB without opening it. `/api/usb/record` stores an operator's
 inspected board/progress observation, tied to the current devfs plug; it does not

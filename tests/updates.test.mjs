@@ -40,6 +40,7 @@ test('cache reception and Main commit pause monitoring only for a fresh matching
 test('fleet plan keeps main last and excludes legacy/offline boards',()=>{
   const ds=[base,{...base,id:2},{...base,kind:'target',id:5}];
   assert.deepEqual(planUpdates(ds,['gun:5','target:5','gun:2'],5),[{kind:'target',id:5},{kind:'gun',id:2},{kind:'gun',id:5}]);
+  assert.deepEqual(planUpdates(ds,['gun:5','target:5','gun:2'],5,{mainFirst:true}),[{kind:'gun',id:5},{kind:'target',id:5},{kind:'gun',id:2}]);
   assert.equal(canUpdate({...base,sharedUpdateReady:false}),false);
   assert.equal(canUpdate({...base,controlReady:false}),false);
   assert.equal(canUpdate({...base,controlReady:true}),true);
@@ -172,7 +173,7 @@ test('only Main self-update bootstraps tiny status, without a large polling fall
   const {updater,gets,posts}=harness({relayMissing:'before-dispatch'});
   await updater.start({confirmed:true,keys:['gun:5'],password:'test'});await settle(updater);
   assert.equal(updater.status().state,'complete');assert.equal(posts.filter(p=>p.path==='/api/dispatch').length,1);
-  assert.deepEqual(gets,['/api/devices','/api/relay','/api/devices','/api/relay']);
+  assert.deepEqual(gets,['/api/devices','/api/relay','/api/devices','/api/relay','/api/devices']);
   const old=harness({relayMissing:true});await old.updater.start({confirmed:true,keys:['gun:5'],password:'test'});await settle(old.updater);
   assert.equal(old.updater.status().state,'failed');assert.match(old.updater.status().error,/Update Main firmware first/);
   assert.deepEqual(old.gets,['/api/devices','/api/relay','/api/devices','/api/relay']);

@@ -26,6 +26,7 @@ const console=readFileSync(new URL('../lib/LaserGame/console.h',import.meta.url)
 test('actual binary cache validates bounds, ordered offsets and image magic before writing',()=>{
   compile('test_binary_cache',`
 #include <cassert>
+#define F(value) value
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -61,6 +62,7 @@ test('actual blob handlers copy once, defer flash writes and cancel safely on di
   assert.doesNotMatch(body,/file\.write|cache\.|hash\.|EEPROM|malloc|new /);
   compile('test_blob_handlers',`
 #include <cassert>
+#define F(value) value
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -100,7 +102,7 @@ struct Context{
  bool privateAuthorize(AsyncWebServerRequest* r){if(!r->auth||!r->allowed){r->send(r->auth?403:401,"","");return false;}return true;}
  bool relayBusy(){return false;}static uint32_t millis(){return 100;}
  ApiResult apiError(uint16_t s,const char* b){return {s,b};}
- ApiResult imageAction(const FormFields&){return {200,"{}"};}ApiResult chunkAction(const FormFields&){return {200,"{}"};}ApiResult dispatchAction(const char*,const char*,bool){return {202,"{}"};}
+ ApiResult imageAction(const FormFields&){return {200,"{}"};}ApiResult chunkAction(const FormFields&){return {200,"{}"};}ApiResult dispatchAction(const char*,const char*,bool,const char*,const char*){return {202,"{}"};}
  ${methods}
 };
 int main(){

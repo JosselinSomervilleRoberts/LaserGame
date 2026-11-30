@@ -1,9 +1,11 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 spec = importlib.util.spec_from_file_location("flash_checked", Path(__file__).parents[1] / "scripts/flash_checked.py")
 uploader = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(uploader)

@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {requestHost,validateHost,ConnectionError} from './real-source.mjs';
+import {verifyFirmwareBudget} from './firmware-budget.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export function firmwareImage(kind){
   if(!['gun','target'].includes(kind))throw new ConnectionError('INVALID_DEVICE','Choose gun or target firmware.');
@@ -14,6 +15,11 @@ export function firmwareImage(kind){
   const firmwareCode=marker?Number(marker[1])*100+Number(marker[2]):0;
   if(image.length<4096||image.length>900000||image[0]!==0xe9||firmwareCode<400||firmwareCode>65535||existsSync(path+'.signed'))throw new ConnectionError('INVALID_FIRMWARE','The role image is invalid, outdated or exceeds the cache limit. Rebuild it.');
   if(kind==='gun'&&!image.includes(Buffer.from('/api/relay')))throw new ConnectionError('INVALID_FIRMWARE','Main image lacks lightweight relay status. Rebuild current gun firmware before updating.');
+  try{
+    const policy=JSON.parse(readFileSync(new URL('../config/firmware-budgets.json',import.meta.url),'utf8'));
+    if(policy.version!==1)throw new Error('Invalid policy');
+    verifyFirmwareBudget(JSON.parse(readFileSync(path.replace(/firmware\.bin$/,'firmware-budget.json'),'utf8')),role,image,readFileSync(path.replace(/\.bin$/,'.elf')),policy.environments[role]);
+  }catch(error){if(error.code==='FIRMWARE_BUDGET')throw error;throw new ConnectionError('FIRMWARE_BUDGET','Firmware memory check is missing or unreadable. Rebuild before uploading.');}
   return {path,role,bytes:image.length,firmwareCode,sha256:createHash('sha256').update(image).digest('hex')};
 }
 export function configuredPassword(){

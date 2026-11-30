@@ -10,6 +10,7 @@ test('only the first protocol migration releases an incompatible saved round',()
   const end=source.indexOf('\n  uint8_t commitRecord',start);
   assert.ok(start>0&&end>start);
   const body=`
+#define F(value) value
 #include <cassert>
 #include <cstdint>
 #include <cstring>

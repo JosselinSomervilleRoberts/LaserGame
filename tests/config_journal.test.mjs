@@ -150,6 +150,7 @@ test('actual legacy migration commits kind and valid pairing metadata together w
   const binary=fileURLToPath(new URL('../.build/test_atomic_config_migration',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:`
+#define F(value) value
 #include <cassert>
 #include <cstring>
 #include <initializer_list>

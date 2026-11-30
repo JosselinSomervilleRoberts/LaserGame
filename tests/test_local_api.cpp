@@ -39,7 +39,10 @@ int main() {
   assert(!strcmp(form.get("player"),"5"));
   assert(!strcmp(form.get("action"),"lights-off"));
   assert(!form.get("unknown"));
-  for (const auto& text : {"", "player=1&player=2", "action=%", "action=%00", "action=%GG", "action=stop&", "action=", "player=1&action=stop&x=1&y=2"}) { FormFields invalid; assert(!parseForm(text,invalid)); }
+  for (const auto& text : {"", "player=1&player=2", "action=%", "action=%00", "action=%GG", "action=stop&", "action=", "a=1&b=2&c=3&d=4&e=5&f=6"}) { FormFields invalid; assert(!parseForm(text,invalid)); }
+  FormFields pinned;assert(parseForm("kind=gun&id=2&md5=0123456789abcdef0123456789abcdef&size=4096&recovery=1",pinned));
+  FormFields copied=pinned;assert(!strcmp(copied.get("md5"),"0123456789abcdef0123456789abcdef")&&!strcmp(copied.get("size"),"4096"));
+  assert(sizeof(FormFields)<320); // One bounded pool, not five 193-byte value arrays.
   uint8_t bytes[148],rules[32];GameRules defaults;encodeRules41(rules,defaults);ControlView41 command;
   size_t count=encodeControl43(bytes,sizeof(bytes),UINT32_MAX,SaveDefaults42,0,7,rules,sizeof(rules),1,7);
   assert(count==57&&decodeControl43(bytes,count,command)&&command.request==UINT32_MAX&&command.expectedMain==1&&command.expectedMainTerm==7&&

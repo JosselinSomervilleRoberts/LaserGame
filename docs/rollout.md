@@ -1,5 +1,45 @@
 # Deployment checks
 
+## 4.3 Main recovery investigation · 2026-11-30
+
+The operator installed the original 403 gun image on Main Gun 2. Discovery and
+`/api/relay` identify Gun 2 on home LAN at `192.168.1.19`, Main generation 7,
+flash token 4679937. Full `/api/monitor` and readable device pages return
+`503 Host memory low`. This is a runtime-memory failure, not evidence that its
+Wi-Fi settings or identity were erased. The earlier updater incorrectly called
+the self-update complete from its small relay reply without full-feed acceptance.
+
+The original image below uses 63,040 fixed DRAM bytes including `.noinit` and
+is rejected by the new 57,344-byte gun budget. Its earlier successful builds
+and host tests were insufficient runtime acceptance. Do not deploy that image.
+The repair keeps the 6,000-byte network reserve and configuration intact;
+new-build measurements and hardware recovery must be recorded separately.
+
+Hotfix checks: nine C++ suites, 20 Python tests, 366 JavaScript tests and all
+five ESP8266 environments pass. The new gun uses 56,560 fixed DRAM bytes,
+saving 6,480 bytes without feature removal. The 6,000-byte network reserve is
+unchanged. `config/firmware-budgets.json` limits guns to 57,344 fixed bytes,
+others to 49,152, and images to 900,000 bytes. CI enforces those limits and
+keeps numeric reports; Wi-Fi and checked USB uploads require exact image/ELF
+hashes and a passing report. Both the old image and the first 58,100-byte
+hotfix were experimentally rejected before upload.
+
+Prepared gun hotfix 403: 549,248 bytes; SHA256
+`1fc01239f7058cdead90fe258dda71959b06c10d12bc9fea04a45a5c28372d80`.
+Target image remains 437,504 bytes with the original 403 hash below.
+The laptop updater now bootstraps a selected older Main inside the same batch,
+requires full-feed recovery, then continues only the original selection.
+This does not establish physical RF/IR, audio, fleet load or power-cut acceptance.
+
+Live repair attempt: the authenticated Main-2-only cache copy reached 358,400
+of 549,248 bytes (65%) before its API timed out. The batch failed in `caching`,
+before `/api/dispatch`; it did not program an application image or any receiver.
+Fresh reads still identify Main 2/generation 7/old flash token 4679937, with
+idle cache and the old 403 relay response, while all tested full-feed routes
+remain 503. No USB port is present. The hotfix is build-ready but not installed;
+Main Gun 2 requires operator-connected checked USB recovery. No automatic
+ambiguous chunk, dispatch, serial-open or firmware retry was performed.
+
 ## Software 4.3 / console 1.8 · prepared, not deployed
 
 Verified on 2026-11-30: all nine C++ suites, 2,638 protocol checks, 18 Python

@@ -82,13 +82,16 @@ board requires separate, explicitly authorized identity provisioning.
 4. The laptop sends each role image once to Main's flash cache.
 5. Each receiver joins Main's AP, pulls its authenticated job image into OTA
    staging, verifies its digest and reboots. Main goes last after bootstrap.
-6. Fresh firmware/job reports confirm success. A failure stops remaining jobs;
+6. Fresh firmware/job reports confirm success; Main also needs a fresh full feed.
+   A failure stops remaining jobs;
    click the failed row for details. Do not retry an ambiguous upload blindly.
 
 No buttons, exposed GPIO or per-target laptop Wi-Fi switching are needed.
-For a 4.0 Main, update Main alone to 4.1 first, reconnect, then run the receiver
-batch. Its old recovery verifier expects code 400, so do not dispatch 401 images
-through it before that bootstrap. Future batches keep Main last.
+For a pre-4.3 Main, include Main in the selection. The batch upgrades Main first,
+verifies its exact token/firmware and full-feed recovery, then continues the
+original receivers. It never adds an unselected Main. Future compatible batches
+keep Main last. A passing SHA-bound memory-budget report is required before
+Wi-Fi or checked USB uploads; rebuilding cannot bypass the static DRAM limit.
 The phone app handles games; builds/image uploads run on the laptop.
 During a Wi-Fi transfer, the receiver's blue connection LED blinks. Main shows
 `Receive`, `Send T<ID>` or `Reboot T<ID>` with progress on its LCD. USB bootloader

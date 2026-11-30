@@ -71,6 +71,7 @@ class Console {
   bool (*reserveTicket43)(uint32_t minimum,uint32_t& ticket)=nullptr;
   SetupState43 setup43;uint8_t setupMain43=0;uint32_t setupGeneration43=0;
   bool policyMigrated43=false;
+  bool pendingSelfJobCommit43=false;uint32_t pendingSelfToken43=0,pendingSelfGeneration43=0;
   SetupState43 currentSetup43(uint32_t now)const{
     if(setupMain43!=role.id||setupGeneration43!=role.generation||(selfId!=role.id&&elapsed(now,setup43.at,4000)))return SetupState43();return setup43;
   }
@@ -279,6 +280,8 @@ class Console {
   int32_t relayFailureCode = 0;
   bool relaySelf = false;
   const char* relayError = "";
+  char relayErrorStorage43[96]={};
+  void setRelayError43(const __FlashStringHelper* message){strncpy_P(relayErrorStorage43,reinterpret_cast<PGM_P>(message),sizeof(relayErrorStorage43)-1);relayErrorStorage43[sizeof(relayErrorStorage43)-1]=0;relayError=relayErrorStorage43;}
   Fleet fleet;
   CommandQueue commands;
   bool enabled = false;
@@ -324,7 +327,7 @@ class Console {
         : pendingHttpRoute == 2
             ? dispatchAction(pendingHttpFields.get("kind"), pendingHttpFields.get("id"),
                              pendingHttpFields.get("recovery") &&
-                                 !strcmp(pendingHttpFields.get("recovery"), "1"))
+                                 !strcmp(pendingHttpFields.get("recovery"), "1"),pendingHttpFields.get("md5"),pendingHttpFields.get("size"))
             : blobAction();
     if (pendingHttpWrite == response) response->complete(result.status, result.body);
     // A disconnect may have deleted the request while flash or TCP yielded.
@@ -338,18 +341,18 @@ class Console {
     localEnabled = isGun(self) && passwordConfigured();
   }
   ApiResult localRequest(const LocalRequest& request) {
-    if (!localEnabled) return apiError(503, "USB API disabled on this gun");
+    if (!localEnabled) return apiError(503, F("USB API disabled on this gun"));
     if (strcmp(request.password, LASERGAME_PASSWORD))
-      return apiError(401, "Incorrect API password");
+      return apiError(401, F("Incorrect API password"));
     if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/relay") && !*request.body)
       return {200, relaySnapshot()};
     if(!strcmp(request.method,"GET")&&!strcmp(request.path,"/api/result")&&!*request.body){
       if(!cache.mounted||resultPending42)return apiError(503,resultError42);
-      File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file))return apiError(404,"No valid completed result captured");
-      const size_t size=file.size();if(ESP.getFreeHeap()<size*2+6032)return apiError(503,"Result memory unavailable");
-      StreamString output;if(!output.reserve(size*2+32))return apiError(503,"Result memory unavailable");output.print("{\"monitor\":\"");HexMonitorPrint41 hex(output);uint8_t bytes[512];size_t left=size;
-      while(left){const size_t count=min(left,sizeof(bytes));if(file.read(bytes,count)!=count||hex.write(bytes,count)!=count)return apiError(503,"Result read failed");left-=count;}
-      if(!hex.good||output.print("\"}")!=2)return apiError(503,"Result read failed");return {200,std::move(static_cast<String&>(output))};
+      File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file))return apiError(404,F("No valid completed result captured"));
+      const size_t size=file.size();if(ESP.getFreeHeap()<size*2+6032)return apiError(503,F("Result memory unavailable"));
+      StreamString output;if(!output.reserve(size*2+32))return apiError(503,F("Result memory unavailable"));output.print("{\"monitor\":\"");HexMonitorPrint41 hex(output);uint8_t bytes[512];size_t left=size;
+      while(left){const size_t count=min(left,sizeof(bytes));if(file.read(bytes,count)!=count||hex.write(bytes,count)!=count)return apiError(503,F("Result read failed"));left-=count;}
+      if(!hex.good||output.print("\"}")!=2)return apiError(503,F("Result read failed"));return {200,std::move(static_cast<String&>(output))};
     }
     if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/monitor") && !*request.body) {
       if (cache.busy())
@@ -362,64 +365,64 @@ class Console {
                 "progress; use /api/relay\"}}"};
       const size_t capacity = monitorCapacity();
       if (!capacity || ESP.getFreeHeap() < capacity * 2 + 32 + 6000)
-        return apiError(503, "Host memory low");
+        return apiError(503, F("Host memory low"));
       StreamString output;
-      if (!output.reserve(capacity * 2 + 32)) return apiError(503, "Host memory low");
+      if (!output.reserve(capacity * 2 + 32)) return apiError(503, F("Host memory low"));
       output.print("{\"monitor\":\"");
       HexMonitorPrint41 hex(output);
-      if (!writeMonitor(hex) || !hex.good) return apiError(503, "Monitor write failed");
-      if (output.print("\"}") != 2) return apiError(503, "Monitor write failed");
+      if (!writeMonitor(hex) || !hex.good) return apiError(503, F("Monitor write failed"));
+      if (output.print("\"}") != 2) return apiError(503, F("Monitor write failed"));
       return {200, std::move(static_cast<String&>(output))};
     }
     uint8_t page = 0;
     if (!strcmp(request.method, "GET") && snapshotPage(request.path, page) && !*request.body) {
       const uint32_t capacity = snapshotCapacity(page);
-      if (cache.busy()) return apiError(503, "Image cache busy; use /api/relay");
-      if (ESP.getFreeHeap() < capacity + 6000) return apiError(503, "Host memory low");
+      if (cache.busy()) return apiError(503, F("Image cache busy; use /api/relay"));
+      if (ESP.getFreeHeap() < capacity + 6000) return apiError(503, F("Host memory low"));
       if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf)
-        return apiError(503, "Firmware stream in progress; use /api/relay");
+        return apiError(503, F("Firmware stream in progress; use /api/relay"));
       StreamString output;
-      if (!output.reserve(capacity)) return apiError(503, "Host memory low");
+      if (!output.reserve(capacity)) return apiError(503, F("Host memory low"));
       writeSnapshot(output, page);
       return {200, output};
     }
-    if (strcmp(request.method, "POST")) return apiError(404, "Not found");
+    if (strcmp(request.method, "POST")) return apiError(404, F("Not found"));
     if (!strcmp(request.path, "/api/command")) {
       const size_t length = strlen(request.body);
       uint8_t bytes[kControlMaxBytes41];
       if (length < 40 || length % 2 || length > sizeof(bytes) * 2)
-        return apiError(400, "Invalid packed command");
+        return apiError(400, F("Invalid packed command"));
       for (size_t i = 0; i < length; i += 2) {
         const int a = hexDigit(request.body[i]), b = hexDigit(request.body[i + 1]);
-        if (a < 0 || b < 0) return apiError(400, "Invalid packed command");
+        if (a < 0 || b < 0) return apiError(400, F("Invalid packed command"));
         bytes[i / 2] = uint8_t(a * 16 + b);
       }
       ControlView41 command;
       if (!decodeControl43(bytes, length / 2, command))
-        return apiError(400, "Invalid packed command");
-      if (selfId != role.id) return apiError(409, "Select this USB gun as Main first");
-      if (cache.busy() || relayBusy()) return apiError(409, "Firmware operation in progress");
+        return apiError(400, F("Invalid packed command"));
+      if (selfId != role.id) return apiError(409, F("Select this USB gun as Main first"));
+      if (cache.busy() || relayBusy()) return apiError(409, F("Firmware operation in progress"));
       const auto result = executeCommand41(selfId, bytes, length / 2, millis());
       return {result.status, String("{\"request\":") + String(command.request) + ",\"status\":" +
                                  String(result.status) + ",\"code\":" + String(result.code) +
                                  ",\"revision\":" + String(result.revision) + "}"};
     }
     FormFields fields;
-    if (!parseForm(request.body, fields)) return apiError(400, "Invalid request");
+    if (!parseForm(request.body, fields)) return apiError(400, F("Invalid request"));
     if ((pendingBlobRequest || pendingHttpWrite || httpWriteRunning) &&
         (!strcmp(request.path, "/api/image") || !strcmp(request.path, "/api/chunk") ||
          !strcmp(request.path, "/api/dispatch")))
-      return apiError(503, "A cache write is pending");
-    if (!strcmp(request.path, "/api/control")||!strcmp(request.path,"/api/match"))return apiError(409,"Use scoped LGC3 controls");
+      return apiError(503, F("A cache write is pending"));
+    if (!strcmp(request.path, "/api/control")||!strcmp(request.path,"/api/match"))return apiError(409,F("Use scoped LGC3 controls"));
     if (!strcmp(request.path, "/api/maintenance"))
       return maintenanceAction(fields.get("kind"), fields.get("id"));
     if (!strcmp(request.path, "/api/session")) {
       if (relayBusy() || cache.busy())
-        return apiError(409, "Finish the update before changing main");
-      if (!mainReady) return apiError(409, "Main/channel discovery in progress");
+        return apiError(409, F("Finish the update before changing main"));
+      if (!mainReady) return apiError(409, F("Main/channel discovery in progress"));
       if (strcmp(fields.get("action") ? fields.get("action") : "", "main"))
-        return apiError(400, "Invalid session action");
-      if (!role.claim(selfId)) return apiError(409, "Main generation exhausted");
+        return apiError(400, F("Invalid session action"));
+      if (!role.claim(selfId)) return apiError(409, F("Main generation exhausted"));
       return {202, "{\"queued\":true}"};
     }
     if (!strcmp(request.path, "/api/config"))
@@ -428,8 +431,8 @@ class Console {
     if (!strcmp(request.path, "/api/chunk")) return chunkAction(fields);
     if (!strcmp(request.path, "/api/dispatch"))
       return dispatchAction(fields.get("kind"), fields.get("id"),
-                            fields.get("recovery") && !strcmp(fields.get("recovery"), "1"));
-    return apiError(404, "Not found");
+                            fields.get("recovery") && !strcmp(fields.get("recovery"), "1"),fields.get("md5"),fields.get("size"));
+    return apiError(404, F("Not found"));
   }
   void end() {
     releaseResult42();
@@ -509,7 +512,7 @@ class Console {
       if (!relayToken || relayState != 1 || token != String(relayToken) ||
           id != String(relayDevice.bytes[5]) || kind != (isGun(relayDevice) ? "gun" : "target") ||
           !cache.metadata(kind.c_str(), meta)) {
-        request->send(409, "text/plain", "No matching update job");
+        request->send(409, "text/plain", F("No matching update job"));
         return;
       }
       relayState = 2;
@@ -533,14 +536,12 @@ class Console {
             verifiedSelfJob43(relayDevice==host,role.id==selfId,relayToken,lastFlashResult(),record[1],role.generation,policyMigrated43)
                 ? 5
                 : 4;
-        relayError =
-            relayState == 4
-                ? "Main restarted during a previous update; inspect the receiver before retrying"
-                : "";
+        setRelayError43(relayState==4?F("Main restarted during a previous update; inspect the receiver before retrying"):F(""));
+        if(relayState==5&&role.generation!=record[1]){pendingSelfJobCommit43=true;pendingSelfToken43=relayToken;pendingSelfGeneration43=role.generation;}
       }
     }
     server.onNotFound([this](AsyncWebServerRequest* request) {
-      if (authorize(request)) request->send(404, "text/plain", "Not found");
+      if (authorize(request)) request->send(404, "text/plain", F("Not found"));
     });
     server.begin();
     enabled = true;
@@ -558,7 +559,7 @@ class Console {
         relayState >= 1 && relayState <= 2) {
       relayState = 4;
       relayFailureCode = int32_t(event.packet.term);
-      relayError = "Receiver transfer failed; previous firmware resumed";
+      setRelayError43(F("Receiver transfer failed; previous firmware resumed"));
     }
     if (event.packet.idMessage == FlashResult && event.packet.reserved[0] == kProtocolVersion &&
         event.packet.value && event.packet.value <= 0xffffff) {
@@ -639,15 +640,25 @@ class Console {
     return currentMatch;
   }
   void serviceRelay(uint32_t now) {
+    serviceVerifiedSelfJob43();
     serviceResult42(now);
     if (relayToken && relayState >= 1 && relayState <= 3 && elapsed(now, relayAt, 180000)) {
       relayState = 4;
-      relayError = "No verified firmware recovery; remaining devices were not updated";
+      setRelayError43(F("No verified firmware recovery; remaining devices were not updated"));
     }
     if (relayToken && relayState == 3) {
       const auto* device = fleet.find(relayDevice);
       if (device && device->online(now) && device->firmware >= 400) relayState = 5;
     }
+  }
+  void serviceVerifiedSelfJob43(){
+    if(!pendingSelfJobCommit43)return;pendingSelfJobCommit43=false;
+    if(!cache.mounted||relayState!=5||relayDevice!=host||role.id!=selfId||role.generation!=pendingSelfGeneration43||relayToken!=pendingSelfToken43||lastFlashResult()!=relayToken)return;
+    const uint32_t record[3]={relayToken,role.generation,selfId};File staged=LittleFS.open("/lg-job.tmp","w");
+    if(!staged||staged.write(reinterpret_cast<const uint8_t*>(record),sizeof(record))!=sizeof(record)){setRelayError43(F("Verified recovery; job checkpoint write failed"));return;}staged.close();
+    uint32_t checked[3]={};File verify=LittleFS.open("/lg-job.tmp","r");
+    if(!verify||verify.read(reinterpret_cast<uint8_t*>(checked),sizeof(checked))!=sizeof(checked)||memcmp(record,checked,sizeof(record))){setRelayError43(F("Verified recovery; job checkpoint verification failed"));return;}verify.close();
+    if(!LittleFS.rename("/lg-job.tmp","/lg-job.bin"))setRelayError43(F("Verified recovery; job checkpoint commit failed"));
   }
   void metrics(const Radio& radio, uint32_t gap) {
     rx = radio.received;
@@ -667,7 +678,7 @@ class Console {
     for(uint8_t id=1;id<=kPlayers;++id)if(descriptor42.participants&(uint16_t(1)<<(id-1))){
       const auto* d=fleet.find(gunMac(id));if(d&&d->hasStatus){resultTeams42[id-1]=(d->status>>13)&7;resultTeamsKnown42|=uint16_t(1)<<(id-1);}
     }
-    resultPending42=true;resultError42="Result settling";
+    resultPending42=true;setResultError43(F("Result settling"));
   }
   void serviceResult42(uint32_t now) {
     if(descriptor42.valid()&&descriptor42.allTeams&&!descriptor42.ended)resultObservedId42=descriptor42.id;
@@ -675,23 +686,23 @@ class Console {
     if(!resultPending42||!elapsed(now,resultAt42,2000))return;
     if(cache.busy()||relayBusy()||pendingHttpWrite||httpWriteRunning||pendingBlobRequest)return;
     if(!resultBuffer42){
-      if(!cache.mounted){resultError42="Result storage is unavailable";resultPending42=false;return;}
+      if(!cache.mounted){setResultError43(F("Result storage is unavailable"));resultPending42=false;return;}
       const size_t capacity=monitorCapacity();
-      if(!capacity||capacity>4998||ESP.getFreeHeap()<capacity+8000){resultError42="Result memory unavailable";resultPending42=false;return;}
-      FSInfo info{};if(!LittleFS.info(info)||info.usedBytes>info.totalBytes||info.totalBytes-info.usedBytes<capacity+4096){resultError42="Result storage is full";resultPending42=false;return;}
-      resultBuffer42=new(std::nothrow) uint8_t[capacity];if(!resultBuffer42){resultError42="Result memory unavailable";resultPending42=false;return;}
+      if(!capacity||capacity>4998||ESP.getFreeHeap()<capacity+8000){setResultError43(F("Result memory unavailable"));resultPending42=false;return;}
+      FSInfo info{};if(!LittleFS.info(info)||info.usedBytes>info.totalBytes||info.totalBytes-info.usedBytes<capacity+4096){setResultError43(F("Result storage is full"));resultPending42=false;return;}
+      resultBuffer42=new(std::nothrow) uint8_t[capacity];if(!resultBuffer42){setResultError43(F("Result memory unavailable"));resultPending42=false;return;}
       ResultPrint42 output(resultBuffer42,capacity);
-      if(!writeMonitor(output,&resultArena42,&resultDescriptor42,resultTeams42,resultTeamsKnown42)||output.used!=capacity){resultError42="Result serialization failed";releaseResult42();return;}
+      if(!writeMonitor(output,&resultArena42,&resultDescriptor42,resultTeams42,resultTeamsKnown42)||output.used!=capacity){setResultError43(F("Result serialization failed"));releaseResult42();return;}
       resultSize42=capacity;resultOffset42=0;resultFile42=LittleFS.open("/lg-result.tmp","w");
-      if(!resultFile42){resultError42="Cannot stage result";releaseResult42();return;}
+      if(!resultFile42){setResultError43(F("Cannot stage result"));releaseResult42();return;}
     }
     const size_t count=min(size_t(512),resultSize42-resultOffset42);
-    if(count&&resultFile42.write(resultBuffer42+resultOffset42,count)!=count){resultError42="Result write failed";releaseResult42();return;}
+    if(count&&resultFile42.write(resultBuffer42+resultOffset42,count)!=count){setResultError43(F("Result write failed"));releaseResult42();return;}
     resultOffset42+=count;if(resultOffset42!=resultSize42)return;
     resultFile42.close();File verify=LittleFS.open("/lg-result.tmp","r");
-    if(!validResult42(verify)){resultError42="Result verification failed";releaseResult42();return;}
-    verify.close();if(!LittleFS.rename("/lg-result.tmp","/lg-result.bin")){resultError42="Result commit failed";releaseResult42();return;}
-    resultError42="";releaseResult42();
+    if(!validResult42(verify)){setResultError43(F("Result verification failed"));releaseResult42();return;}
+    verify.close();if(!LittleFS.rename("/lg-result.tmp","/lg-result.bin")){setResultError43(F("Result commit failed"));releaseResult42();return;}
+    setResultError43(F(""));releaseResult42();
   }
   ApiResult requestMatch(const char* action) { return matchAction(action); }
   ApiResult requestPlayer(uint8_t player, const char* action) {
@@ -716,8 +727,10 @@ class Console {
   size_t resultSize42=0,resultOffset42=0;
   bool resultPending42=false;
   const char* resultError42="No completed result captured";
+  char resultErrorStorage43[80]={};
   File resultFile42;
   void releaseResult42(){resultFile42.close();delete[] resultBuffer42;resultBuffer42=nullptr;resultSize42=resultOffset42=0;resultPending42=false;}
+  void setResultError43(const __FlashStringHelper* message){strncpy_P(resultErrorStorage43,reinterpret_cast<PGM_P>(message),sizeof(resultErrorStorage43)-1);resultErrorStorage43[sizeof(resultErrorStorage43)-1]=0;resultError42=resultErrorStorage43;}
   static bool validResult42(File& file){
     const size_t size=file?file.size():0;if(size<416||size>4998||!file.seek(0))return false;
     uint8_t h[168]={};if(file.read(h,164)!=164||memcmp(h,"LGM",3)||(h[3]!=3&&h[3]!=4))return false;const bool modern=h[3]==4;const size_t header=modern?168:164;if(modern&&file.read(h+164,4)!=4)return false;
@@ -733,11 +746,11 @@ class Console {
   }
   void httpResult42(AsyncWebServerRequest* request){
     if(!authorize(request))return;if(!cache.mounted||resultPending42){request->send(503,"text/plain",resultError42);return;}
-    File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file)){request->send(404,"text/plain","No valid completed result captured");return;}
-    const size_t size=file.size();if(ESP.getFreeHeap()<size+6000){request->send(503,"text/plain","Result memory unavailable");return;}
-    auto* response=new(std::nothrow) SnapshotResponse(size,kMonitorMime);if(!response||!response->valid()){delete response;request->send(503,"text/plain","Result memory unavailable");return;}
-    uint8_t bytes[512];size_t left=size;while(left){const size_t count=min(left,sizeof(bytes));if(file.read(bytes,count)!=count||response->write(bytes,count)!=count){delete response;request->send(503,"text/plain","Result read failed");return;}left-=count;}
-    if(!response->complete()){delete response;request->send(503,"text/plain","Result read failed");return;}response->addHeader("Cache-Control","no-store");response->addHeader("Connection","close");request->send(response);
+    File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file)){request->send(404,"text/plain",F("No valid completed result captured"));return;}
+    const size_t size=file.size();if(ESP.getFreeHeap()<size+6000){request->send(503,"text/plain",F("Result memory unavailable"));return;}
+    auto* response=new(std::nothrow) SnapshotResponse(size,kMonitorMime);if(!response||!response->valid()){delete response;request->send(503,"text/plain",F("Result memory unavailable"));return;}
+    uint8_t bytes[512];size_t left=size;while(left){const size_t count=min(left,sizeof(bytes));if(file.read(bytes,count)!=count||response->write(bytes,count)!=count){delete response;request->send(503,"text/plain",F("Result read failed"));return;}left-=count;}
+    if(!response->complete()){delete response;request->send(503,"text/plain",F("Result read failed"));return;}response->addHeader("Cache-Control","no-store");response->addHeader("Connection","close");request->send(response);
   }
   class HexMonitorPrint41 : public Print {
    public:
@@ -978,13 +991,13 @@ class Console {
     }
     if (!request->hasHeader("X-LaserGame-Control") ||
         request->getHeader("X-LaserGame-Control")->value() != "1") {
-      request->send(403, "text/plain", "Missing control header");
+      request->send(403, "text/plain", F("Missing control header"));
       if (commandOwner41 == request) cancelCommand41();
       return;
     }
     ControlView41 command;
     if (commandOwner41 != request) {
-      request->send(503, "text/plain", "Command slot unavailable");
+      request->send(503, "text/plain", F("Command slot unavailable"));
       return;
     }
     if (!commandBodyValid41 || commandUsed41 != commandSize41 ||
@@ -992,14 +1005,14 @@ class Console {
         commandTerm41 != role.generation ||
         !decodeControl43(commandBytes41, commandSize41, command)) {
       cancelCommand41();
-      request->send(400, "text/plain", "Invalid or expired packed command");
+      request->send(400, "text/plain", F("Invalid or expired packed command"));
       return;
     }
     auto* response = new (std::nothrow) CommandResponse41();
     if (!response || !response->valid()) {
       delete response;
       cancelCommand41();
-      request->send(503, "text/plain", "No command response memory");
+      request->send(503, "text/plain", F("No command response memory"));
       return;
     }
     commandRequest41 = command.request;
@@ -1040,7 +1053,7 @@ class Console {
         (uint32_t(peer) & uint32_t(WiFi.subnetMask())) ==
             (uint32_t(WiFi.localIP()) & uint32_t(WiFi.subnetMask())))
       return true;
-    request->send(403, "text/plain", "Join the host gun Wi-Fi first");
+    request->send(403, "text/plain", F("Join the host gun Wi-Fi first"));
     return false;
   }
   bool privateAuthorize(AsyncWebServerRequest* request) {
@@ -1087,37 +1100,37 @@ class Console {
     if (!authorize(request)) return;
     if (cache.busy()) {
       request->send(503, "application/json",
-                    "{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
-                    "/api/relay for progress\"}}");
+                    F("{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
+                    "/api/relay for progress\"}}"));
       return;
     }
     if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf) {
       request->send(503, "application/json",
-                    "{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
-                    "progress; use /api/relay for progress\"}}");
+                    F("{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
+                    "progress; use /api/relay for progress\"}}"));
       return;
     }
     SnapshotCount count(snapshotCapacity(page));
     writeSnapshot(count, page);
     const size_t capacity = count.size() + 64;
     if (!count.valid()) {
-      request->send(503, "text/plain", "Snapshot too large");
+      request->send(503, "text/plain", F("Snapshot too large"));
       return;
     }
     if (ESP.getFreeHeap() < capacity + 6000) {
-      request->send(503, "text/plain", "Host memory low");
+      request->send(503, "text/plain", F("Host memory low"));
       return;
     }
     auto* response = new (std::nothrow) SnapshotResponse(capacity);
     if (!response || !response->valid()) {
       delete response;
-      request->send(503, "text/plain", "Host memory low");
+      request->send(503, "text/plain", F("Host memory low"));
       return;
     }
     writeSnapshot(*response, page);
     if (!response->complete()) {
       delete response;
-      request->send(503, "text/plain", "Snapshot write failed");
+      request->send(503, "text/plain", F("Snapshot write failed"));
       return;
     }
     response->addHeader("Cache-Control", "no-store");
@@ -1159,34 +1172,34 @@ class Console {
     if (!authorize(request)) return;
     if (cache.busy()) {
       request->send(503, "application/json",
-                    "{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
-                    "/api/relay for progress\"}}");
+                    F("{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
+                    "/api/relay for progress\"}}"));
       return;
     }
     if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf) {
       request->send(503, "application/json",
-                    "{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
-                    "progress; use /api/relay for progress\"}}");
+                    F("{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
+                    "progress; use /api/relay for progress\"}}"));
       return;
     }
     const size_t capacity = monitorCapacity();
     if (!capacity) {
-      request->send(503, "text/plain", "Monitor state unavailable");
+      request->send(503, "text/plain", F("Monitor state unavailable"));
       return;
     }
     if (ESP.getFreeHeap() < capacity + 6000) {
-      request->send(503, "text/plain", "Host memory low");
+      request->send(503, "text/plain", F("Host memory low"));
       return;
     }
     auto* response = new (std::nothrow) SnapshotResponse(capacity, kMonitorMime);
     if (!response || !response->valid()) {
       delete response;
-      request->send(503, "text/plain", "Host memory low");
+      request->send(503, "text/plain", F("Host memory low"));
       return;
     }
     if (!writeMonitor(*response) || !response->complete()) {
       delete response;
-      request->send(503, "text/plain", "Monitor write failed");
+      request->send(503, "text/plain", F("Monitor write failed"));
       return;
     }
     response->addHeader("Cache-Control", "no-store");
@@ -1368,7 +1381,7 @@ class Console {
     wire.u32(wire.checksum());
     return wire.complete();
   }
-  static ApiResult apiError(uint16_t status, const char* message) {
+  static ApiResult apiError(uint16_t status, const String& message) {
     return {status, String("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"") + message + "\"}}"};
   }
   static String macString(const Mac& mac) {
@@ -1379,135 +1392,141 @@ class Console {
   }
   String relaySnapshot() const {
     const auto* device = fleet.find(relayDevice);
-    String result = "{\"binaryCache\":true,\"cache\":{\"receiving\":" +
-                    String(cache.receiving ? "true" : "false") +
-                    ",\"initializing\":" + String(cache.initializing ? "true" : "false") +
-                    ",\"total\":" + String(cache.expected) +
-                    ",\"received\":" + String(cache.received) + ",\"error\":\"" +
-                    String(cache.error) + "\"},\"mainPlayer\":" + String(role.id) +
-                    ",\"mainTerm\":" + String(role.generation) +
-                    ",\"lastFlashToken\":" + String(lastFlashResult()) +
-                    ",\"relay\":{\"token\":" + String(relayToken) +
-                    ",\"state\":" + String(relayState) + ",\"sent\":" + String(relayTransferred) +
-                    ",\"bytes\":" + String(relayBytes) + ",\"error\":\"" + String(relayError) +
-                    "\",\"failureCode\":" + String(relayFailureCode) + "},\"device\":";
-    if (!device) return result + "null}";
-    result += "{\"kind\":\"" + String(isGun(relayDevice) ? "gun" : "target") +
-              "\",\"id\":" + String(relayDevice.bytes[5]) +
-              ",\"online\":" + String(device->online(millis()) ? "true" : "false") +
-              ",\"firmwareCode\":" + String(device->firmware) + ",\"lastFlashToken\":" +
-              String(relayDevice == host ? lastFlashResult() : device->lastFlashToken) + "}}";
+    const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
+    String result = F("{\"binaryCache\":true,\"cache\":{\"receiving\":") +
+                    String(cache.receiving ? F("true") : F("false")) +
+                    F(",\"initializing\":") + String(cache.initializing ? F("true") : F("false")) +
+                    F(",\"total\":") + String(cache.expected) +
+                    F(",\"received\":") + String(cache.received) + F(",\"error\":\"") +
+                    String(cache.error) + F("\"},\"mainPlayer\":") + String(role.id) +
+                    F(",\"mainTerm\":") + String(role.generation) +
+                    F(",\"lastFlashToken\":") + String(lastFlashResult()) +
+                    F(",\"relay\":{\"token\":") + String(relayToken) +
+                    F(",\"state\":") + String(relayState) + F(",\"sent\":") + String(relayTransferred) +
+                    F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
+                    F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
+    result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("},\"device\":");
+    if(!device)return result+F("null}");
+    result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
+              F("\",\"id\":") + String(relayDevice.bytes[5]) +
+              F(",\"online\":") + String(device->online(millis()) ? F("true") : F("false")) +
+              F(",\"firmwareCode\":") + String(device->firmware) + F(",\"lastFlashToken\":") +
+              String(relayDevice == host ? lastFlashResult() : device->lastFlashToken) + F("}}");
     return result;
+  }
+  String cachedManifest43(const char* kind)const{
+    ImageMeta meta;if(!cache.metadata(kind,meta))return String(F("null"));for(uint8_t i=0;i<32;++i)if(hexDigit(meta.md5[i])<0)return String(F("null"));
+    return F("{\"size\":")+String(meta.bytes)+F(",\"md5\":\"")+String(meta.md5)+F("\"}");
   }
   static void writeJsonString42(Print& json, const String& text) {
     json.print('"');
     for (size_t i=0;i<text.length();++i) {
       const uint8_t c=uint8_t(text[i]);
       if(c=='"'||c=='\\'){json.print('\\');json.print(char(c));}
-      else if(c<32){char escaped[7];snprintf(escaped,sizeof(escaped),"\\u%04x",c);json.print(escaped);}
+      else if(c<32){char escaped[7];snprintf_P(escaped,sizeof(escaped),PSTR("\\u%04x"),c);json.print(escaped);}
       else json.print(char(c));
     }
     json.print('"');
   }
   void writeSnapshot(Print& json, uint8_t page = 0) const {
     const uint32_t now=millis();
-    json.print("{\"apiVersion\":1,\"compactMonitor\":true,\"controlVersion\":3,\"firmware\":\"" LASERGAME_FIRMWARE_VERSION "\"");
-    json.print(",\"demo\":false,\"hostPlayer\":"+String(selfId)+",\"mainPlayer\":"+String(role.id)+",\"mainTerm\":"+String(role.generation));
-    const auto* clockSelf=fleet.find(host);json.print(",\"clockEpoch\":"+String(clockSelf?clockSelf->clockEpoch:0));
-    json.print(",\"page\":"+String(page)+",\"pages\":"+String(pageCount())+",\"protocol\":5,\"channel\":"+String(wifi_get_channel()));
-    json.print(",\"radioIdentity\":{\"transportRole\":"+String(esp_now_get_self_role())+",\"station\":");writeJsonString42(json,WiFi.macAddress());
-    json.print(",\"ap\":");writeJsonString42(json,WiFi.softAPmacAddress());json.print("}");
-    json.print(",\"httpEnabled\":"+String(enabled?"true":"false")+",\"httpRequests\":"+String(httpRequests)+",\"httpReplies\":"+String(httpReplies));
-    json.print(",\"mainReady\":"+String(mainReady?"true":"false")+",\"lastFlashToken\":"+String(lastFlashResult()));
-    json.print(",\"home\":{\"connected\":"+String(WiFi.status()==WL_CONNECTED?"true":"false")+",\"ip\":");writeJsonString42(json,WiFi.localIP().toString());
-    json.print(",\"ssid\":");const String home=homeSsid42();if(home.length())writeJsonString42(json,home);else json.print("null");json.print("}");
-    json.print(",\"ap\":{\"ip\":");writeJsonString42(json,WiFi.softAPIP().toString());json.print(",\"dhcp\":"+String(WiFi.softAPDhcpServer().isRunning()?"true":"false")+",\"clients\":"+String(WiFi.softAPgetStationNum())+",\"ssid\":");
-    const String ap=arenaSsid42();if(ap.length())writeJsonString42(json,ap);else json.print("null");json.print("},\"authMode\":\"wifi\",\"usbApiVersion\":1");
-    json.print(",\"relay\":{\"token\":"+String(relayToken)+",\"state\":"+String(relayState)+",\"sent\":"+String(relayTransferred)+",\"bytes\":"+String(relayBytes)+",\"error\":");writeJsonString42(json,String(relayError));json.print("}");
-    json.print(",\"cache\":{\"receiving\":"+String(cache.receiving?"true":"false")+",\"initializing\":"+String(cache.initializing?"true":"false")+",\"received\":"+String(cache.received)+",\"total\":"+String(cache.expected)+",\"error\":");writeJsonString42(json,String(cache.error));json.print("}");
+    json.print(F("{\"apiVersion\":1,\"compactMonitor\":true,\"controlVersion\":3,\"firmware\":\"" LASERGAME_FIRMWARE_VERSION "\""));
+    json.print(F(",\"demo\":false,\"hostPlayer\":")+String(selfId)+F(",\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation));
+    const auto* clockSelf=fleet.find(host);json.print(F(",\"clockEpoch\":")+String(clockSelf?clockSelf->clockEpoch:0));
+    json.print(F(",\"page\":")+String(page)+F(",\"pages\":")+String(pageCount())+F(",\"protocol\":5,\"channel\":")+String(wifi_get_channel()));
+    json.print(F(",\"radioIdentity\":{\"transportRole\":")+String(esp_now_get_self_role())+F(",\"station\":"));writeJsonString42(json,WiFi.macAddress());
+    json.print(F(",\"ap\":"));writeJsonString42(json,WiFi.softAPmacAddress());json.print(F("}"));
+    json.print(F(",\"httpEnabled\":")+String(enabled?F("true"):F("false"))+F(",\"httpRequests\":")+String(httpRequests)+F(",\"httpReplies\":")+String(httpReplies));
+    json.print(F(",\"mainReady\":")+String(mainReady?F("true"):F("false"))+F(",\"lastFlashToken\":")+String(lastFlashResult()));
+    json.print(F(",\"home\":{\"connected\":")+String(WiFi.status()==WL_CONNECTED?F("true"):F("false"))+F(",\"ip\":"));writeJsonString42(json,WiFi.localIP().toString());
+    json.print(F(",\"ssid\":"));const String home=homeSsid42();if(home.length())writeJsonString42(json,home);else json.print(F("null"));json.print(F("}"));
+    json.print(F(",\"ap\":{\"ip\":"));writeJsonString42(json,WiFi.softAPIP().toString());json.print(F(",\"dhcp\":")+String(WiFi.softAPDhcpServer().isRunning()?F("true"):F("false"))+F(",\"clients\":")+String(WiFi.softAPgetStationNum())+F(",\"ssid\":"));
+    const String ap=arenaSsid42();if(ap.length())writeJsonString42(json,ap);else json.print(F("null"));json.print(F("},\"authMode\":\"wifi\",\"usbApiVersion\":1"));
+    json.print(F(",\"relay\":{\"token\":")+String(relayToken)+F(",\"state\":")+String(relayState)+F(",\"sent\":")+String(relayTransferred)+F(",\"bytes\":")+String(relayBytes)+F(",\"error\":"));writeJsonString42(json,String(relayError));json.print(F("}"));
+    json.print(F(",\"cache\":{\"receiving\":")+String(cache.receiving?F("true"):F("false"))+F(",\"initializing\":")+String(cache.initializing?F("true"):F("false"))+F(",\"received\":")+String(cache.received)+F(",\"total\":")+String(cache.expected)+F(",\"error\":"));writeJsonString42(json,String(cache.error));json.print(F("}"));
     const bool descriptorKnown=descriptor42.valid();
-    json.print(",\"match\":"+String(descriptorKnown?descriptor42.match:fleet.runningMatch(now)?fleet.runningMatch(now):lastMatch));
-    json.print(",\"meta\":{\"descriptorKnown\":"+String(descriptorKnown?"true":"false")+",\"gameId\":");
-    if(descriptorKnown){char id[17];snprintf(id,sizeof(id),"%08lx%08lx",static_cast<unsigned long>(descriptor42.id>>32),static_cast<unsigned long>(uint32_t(descriptor42.id)));writeJsonString42(json,String(id));}else json.print("null");
-    json.print(",\"gameEnded\":");json.print(descriptorKnown?descriptor42.ended?"true":"false":"null");
-    json.print(",\"participantMask\":");json.print(descriptorKnown?String(descriptor42.participants):String("null"));
-    json.print(",\"mode\":");json.print(descriptorKnown?descriptor42.mode?"\"lives\"":"\"score\"":"null");
-    json.print(",\"teamPolicy\":");json.print(descriptorKnown?descriptor42.allTeams?"\"all-teams\"":"\"zero-is-solo\"":"null");
-    json.print(",\"rulesRevision\":"+String(arena.rulesRevision())+"}");
-    json.print(",\"globalAdmin\":{\"known\":"+String(globalKnown42?"true":"false")+",\"revision\":");json.print(globalKnown42?String(globalRevision42):String("null"));
-    json.print(",\"paused\":");json.print(globalKnown42?globalPaused42?"true":"false":"null");json.print("}");
-    const auto setup=currentSetup43(now);json.print(",\"setup\":{\"known\":"+String(setup.known?"true":"false")+",\"busy\":");json.print(!setup.known?"null":setup.busy?"true":"false");json.print(",\"failed\":");json.print(!setup.known?"null":setup.failed?"true":"false");json.print(",\"errorCode\":");json.print(setup.known?String(setup.errorCode):String("null"));json.print(",\"mask\":");json.print(setup.known?String(setup.mask):String("null"));json.print(",\"requestId\":");json.print(setup.known?String(setup.requestId):String("null"));json.print('}');
-    json.print(",\"uptime\":"+String(now/1000)+",\"heap\":"+String(ESP.getFreeHeap())+",\"rx\":"+String(rx)+",\"queued\":"+String(queued)+",\"delivered\":"+String(delivered)+",\"sendErrors\":"+String(sendErrors)+",\"deliveryErrors\":"+String(deliveryErrors)+",\"malformed\":"+String(invalid)+",\"overflow\":"+String(overflow)+",\"serviceGap\":"+String(serviceGap)+",\"registryDrops\":"+String(fleet.dropped)+",\"devices\":[");
+    json.print(F(",\"match\":")+String(descriptorKnown?descriptor42.match:fleet.runningMatch(now)?fleet.runningMatch(now):lastMatch));
+    json.print(F(",\"meta\":{\"descriptorKnown\":")+String(descriptorKnown?F("true"):F("false"))+F(",\"gameId\":"));
+    if(descriptorKnown){char id[17];snprintf_P(id,sizeof(id),PSTR("%08lx%08lx"),static_cast<unsigned long>(descriptor42.id>>32),static_cast<unsigned long>(uint32_t(descriptor42.id)));writeJsonString42(json,String(id));}else json.print(F("null"));
+    json.print(F(",\"gameEnded\":"));json.print(descriptorKnown?descriptor42.ended?F("true"):F("false"):F("null"));
+    json.print(F(",\"participantMask\":"));json.print(descriptorKnown?String(descriptor42.participants):String(F("null")));
+    json.print(F(",\"mode\":"));json.print(descriptorKnown?descriptor42.mode?F("\"lives\""):F("\"score\""):F("null"));
+    json.print(F(",\"teamPolicy\":"));json.print(descriptorKnown?descriptor42.allTeams?F("\"all-teams\""):F("\"zero-is-solo\""):F("null"));
+    json.print(F(",\"rulesRevision\":")+String(arena.rulesRevision())+F("}"));
+    json.print(F(",\"globalAdmin\":{\"known\":")+String(globalKnown42?F("true"):F("false"))+F(",\"revision\":"));json.print(globalKnown42?String(globalRevision42):String(F("null")));
+    json.print(F(",\"paused\":"));json.print(globalKnown42?globalPaused42?F("true"):F("false"):F("null"));json.print(F("}"));
+    const auto setup=currentSetup43(now);json.print(F(",\"setup\":{\"known\":")+String(setup.known?F("true"):F("false"))+F(",\"busy\":"));json.print(!setup.known?F("null"):setup.busy?F("true"):F("false"));json.print(F(",\"failed\":"));json.print(!setup.known?F("null"):setup.failed?F("true"):F("false"));json.print(F(",\"errorCode\":"));json.print(setup.known?String(setup.errorCode):String(F("null")));json.print(F(",\"mask\":"));json.print(setup.known?String(setup.mask):String(F("null")));json.print(F(",\"requestId\":"));json.print(setup.known?String(setup.requestId):String(F("null")));json.print('}');
+    json.print(F(",\"uptime\":")+String(now/1000)+F(",\"heap\":")+String(ESP.getFreeHeap())+F(",\"rx\":")+String(rx)+F(",\"queued\":")+String(queued)+F(",\"delivered\":")+String(delivered)+F(",\"sendErrors\":")+String(sendErrors)+F(",\"deliveryErrors\":")+String(deliveryErrors)+F(",\"malformed\":")+String(invalid)+F(",\"overflow\":")+String(overflow)+F(",\"serviceGap\":")+String(serviceGap)+F(",\"registryDrops\":")+String(fleet.dropped)+F(",\"devices\":["));
     bool first=true;uint8_t index=0;
     for(const auto& device:fleet.devices){
       if(!device.seen||index++/8!=page)continue;if(!first)json.print(',');first=false;
       const bool gun=isGun(device.mac),fresh=device.statusFresh(now),actionFresh=device.hasAction&&!elapsed(now,device.actionAt,4000),score=device.scoreKnown();
       const bool clock=device.hasClock&&!elapsed(now,device.clockAt,4000),shots=device.shotsKnown&&fresh&&!elapsed(now,device.shotsAt,4000);
       const bool metadata=device.metadata.value.known&&device.metadata.value.valid(device.mac);const uint32_t value=device.status;
-      json.print("{\"mac\":");writeJsonString42(json,macString(device.mac));json.print(",\"kind\":"+String(gun?"\"gun\"":"\"target\"")+",\"id\":"+String(device.mac.bytes[5])+",\"online\":"+String(device.online(now)?"true":"false"));
-      json.print(",\"age\":");json.print(device.hasStatus?String(uint32_t(now-device.lastSeen)/1000):String("null"));
-      json.print(",\"hue\":"+String(uint8_t(value))+",\"protocol\":"+String(device.protocol)+",\"match\":"+String(device.match)+",\"statusFresh\":"+String(fresh?"true":"false"));
-      json.print(",\"updateReady\":"+String((device.capabilities&3)==3&&!elapsed(now,device.capabilitiesAt,4000)?"true":"false")+",\"sharedUpdateReady\":"+String((device.capabilities&8)&&!elapsed(now,device.capabilitiesAt,4000)?"true":"false")+",\"controlReady\":"+String(device.readyForMain(role.id,role.generation,now)?"true":"false")+",\"firmwareCode\":"+String(device.firmware));
-      json.print(",\"uptime\":");json.print(device.hasUptime&&!elapsed(now,device.uptimeAt,4000)?String(device.uptime):String("null"));
-      json.print(",\"rx\":");json.print(device.hasDiagnostics&&!elapsed(now,device.diagnosticsAt,4000)?String(device.rx):String("null"));
-      json.print(",\"drops\":");json.print(device.hasDiagnostics&&!elapsed(now,device.diagnosticsAt,4000)?String(device.drops):String("null"));
-      json.print(",\"heap\":");json.print(device.hasResources&&!elapsed(now,device.resourcesAt,4000)?String(device.heap):String("null"));
-      json.print(",\"gap\":");json.print(device.hasResources&&!elapsed(now,device.resourcesAt,4000)?String(device.gap):String("null"));
-      json.print(",\"factoryMac\":");if(metadata){char factory[18];const auto& m=device.metadata.value.factory;snprintf(factory,sizeof(factory),"%02X:%02X:%02X:%02X:%02X:%02X",m.bytes[0],m.bytes[1],m.bytes[2],m.bytes[3],m.bytes[4],m.bytes[5]);writeJsonString42(json,String(factory));}else json.print("null");
-      json.print(",\"sibling\":");json.print(!gun&&metadata?String(device.metadata.value.sibling):String("null"));
+      json.print(F("{\"mac\":"));writeJsonString42(json,macString(device.mac));json.print(F(",\"kind\":")+String(gun?F("\"gun\""):F("\"target\""))+F(",\"id\":")+String(device.mac.bytes[5])+F(",\"online\":")+String(device.online(now)?F("true"):F("false")));
+      json.print(F(",\"age\":"));json.print(device.hasStatus?String(uint32_t(now-device.lastSeen)/1000):String(F("null")));
+      json.print(F(",\"hue\":")+String(uint8_t(value))+F(",\"protocol\":")+String(device.protocol)+F(",\"match\":")+String(device.match)+F(",\"statusFresh\":")+String(fresh?F("true"):F("false")));
+      json.print(F(",\"updateReady\":")+String((device.capabilities&3)==3&&!elapsed(now,device.capabilitiesAt,4000)?F("true"):F("false"))+F(",\"sharedUpdateReady\":")+String((device.capabilities&8)&&!elapsed(now,device.capabilitiesAt,4000)?F("true"):F("false"))+F(",\"controlReady\":")+String(device.readyForMain(role.id,role.generation,now)?F("true"):F("false"))+F(",\"firmwareCode\":")+String(device.firmware));
+      json.print(F(",\"uptime\":"));json.print(device.hasUptime&&!elapsed(now,device.uptimeAt,4000)?String(device.uptime):String(F("null")));
+      json.print(F(",\"rx\":"));json.print(device.hasDiagnostics&&!elapsed(now,device.diagnosticsAt,4000)?String(device.rx):String(F("null")));
+      json.print(F(",\"drops\":"));json.print(device.hasDiagnostics&&!elapsed(now,device.diagnosticsAt,4000)?String(device.drops):String(F("null")));
+      json.print(F(",\"heap\":"));json.print(device.hasResources&&!elapsed(now,device.resourcesAt,4000)?String(device.heap):String(F("null")));
+      json.print(F(",\"gap\":"));json.print(device.hasResources&&!elapsed(now,device.resourcesAt,4000)?String(device.gap):String(F("null")));
+      json.print(F(",\"factoryMac\":"));if(metadata){char factory[18];const auto& m=device.metadata.value.factory;snprintf_P(factory,sizeof(factory),PSTR("%02X:%02X:%02X:%02X:%02X:%02X"),m.bytes[0],m.bytes[1],m.bytes[2],m.bytes[3],m.bytes[4],m.bytes[5]);writeJsonString42(json,String(factory));}else json.print(F("null"));
+      json.print(F(",\"sibling\":"));json.print(!gun&&metadata?String(device.metadata.value.sibling):String(F("null")));
       if(gun){
-        const auto* team=arena.team((value>>13)&7);json.print(",\"name\":");writeJsonString42(json,String(arena.playerName(device.mac.bytes[5])));
-        json.print(",\"teamName\":");if(device.hasStatus)writeJsonString42(json,String(team->name));else json.print("null");char color[8];snprintf(color,sizeof(color),"#%06lx",static_cast<unsigned long>(team->color()));json.print(",\"color\":");if(device.hasStatus)writeJsonString42(json,String(color));else json.print("null");
-        json.print(",\"actionKnown\":"+String(device.hasAction?"true":"false")+",\"actionFresh\":"+String(actionFresh?"true":"false"));
-        json.print(",\"teamConfirmed\":");json.print(!device.hasAction?"null":device.actionFlags&ActionTeamConfirmed41?"true":"false");
-        json.print(",\"hasSavedKit\":");json.print(!device.hasAction?"null":device.actionFlags&ActionHasSavedKit41?"true":"false");
-        json.print(",\"ammoMax\":");json.print(actionFresh?String(device.capacity):String("null"));
-        json.print(",\"actionMs\":");json.print(actionFresh?String(device.disabled||device.adminPaused||device.globalPaused?device.actionRemaining:device.actionRemaining>uint32_t(now-device.actionAt)?device.actionRemaining-uint32_t(now-device.actionAt):0):String("null"));
-        json.print(",\"reloading\":"+String(actionFresh&&(device.actionFlags&ActionReloading41)?"true":"false")+",\"clockEpoch\":"+String(device.clockEpoch));
-        json.print(",\"setupRevs\":{\"names\":"+String(device.namesRevision)+",\"teams\":"+String(device.teamsRevision)+",\"rules\":"+String(device.rulesRevision)+",\"defaults\":"+String(device.defaultsRevision)+"}");
-        json.print(",\"team\":");json.print(device.hasStatus?String((value>>13)&7):String("null"));json.print(",\"remainingMs\":");json.print(clock?String(device.globalPaused?device.remaining:device.remaining>uint32_t(now-device.clockAt)?device.remaining-uint32_t(now-device.clockAt):0):String("null"));
-        json.print(",\"front\":"+String(fresh&&bool(value&256)?1:0)+",\"back\":"+String(fresh&&bool(value&512)?1:0)+",\"playing\":");json.print(fresh?String(bool(value&1024)) :String("null"));
-        json.print(",\"alive\":");json.print(fresh?String(bool(value&2048)):String("null"));json.print(",\"lights\":"+String(bool(value&4096))+",\"ammo\":");json.print(fresh?String((value>>16)&255):String("null"));
+        const auto* team=arena.team((value>>13)&7);json.print(F(",\"name\":"));writeJsonString42(json,String(arena.playerName(device.mac.bytes[5])));
+        json.print(F(",\"teamName\":"));if(device.hasStatus)writeJsonString42(json,String(team->name));else json.print(F("null"));char color[8];snprintf_P(color,sizeof(color),PSTR("#%06lx"),static_cast<unsigned long>(team->color()));json.print(F(",\"color\":"));if(device.hasStatus)writeJsonString42(json,String(color));else json.print(F("null"));
+        json.print(F(",\"actionKnown\":")+String(device.hasAction?F("true"):F("false"))+F(",\"actionFresh\":")+String(actionFresh?F("true"):F("false")));
+        json.print(F(",\"teamConfirmed\":"));json.print(!device.hasAction?F("null"):device.actionFlags&ActionTeamConfirmed41?F("true"):F("false"));
+        json.print(F(",\"hasSavedKit\":"));json.print(!device.hasAction?F("null"):device.actionFlags&ActionHasSavedKit41?F("true"):F("false"));
+        json.print(F(",\"ammoMax\":"));json.print(actionFresh?String(device.capacity):String(F("null")));
+        json.print(F(",\"actionMs\":"));json.print(actionFresh?String(device.disabled||device.adminPaused||device.globalPaused?device.actionRemaining:device.actionRemaining>uint32_t(now-device.actionAt)?device.actionRemaining-uint32_t(now-device.actionAt):0):String(F("null")));
+        json.print(F(",\"reloading\":")+String(actionFresh&&(device.actionFlags&ActionReloading41)?F("true"):F("false"))+F(",\"clockEpoch\":")+String(device.clockEpoch));
+        json.print(F(",\"setupRevs\":{\"names\":")+String(device.namesRevision)+F(",\"teams\":")+String(device.teamsRevision)+F(",\"rules\":")+String(device.rulesRevision)+F(",\"defaults\":")+String(device.defaultsRevision)+F("}"));
+        json.print(F(",\"team\":"));json.print(device.hasStatus?String((value>>13)&7):String(F("null")));json.print(F(",\"remainingMs\":"));json.print(clock?String(device.globalPaused?device.remaining:device.remaining>uint32_t(now-device.clockAt)?device.remaining-uint32_t(now-device.clockAt):0):String(F("null")));
+        json.print(F(",\"front\":")+String(fresh&&bool(value&256)?1:0)+F(",\"back\":")+String(fresh&&bool(value&512)?1:0)+F(",\"playing\":"));json.print(fresh?String(bool(value&1024)) :String(F("null")));
+        json.print(F(",\"alive\":"));json.print(fresh?String(bool(value&2048)):String(F("null")));json.print(F(",\"lights\":")+String(bool(value&4096))+F(",\"ammo\":"));json.print(fresh?String((value>>16)&255):String(F("null")));
         const bool sameGame=descriptorKnown&&device.match==descriptor42.match;
-        json.print(",\"respawns\":");json.print(fresh&&sameGame&&!descriptor42.mode?String(value>>24):String("null"));json.print(",\"respawnsUnlimited\":");json.print(!fresh||!sameGame?"null":!descriptor42.mode&&(value>>24)==255?"true":"false");
-        json.print(",\"lives\":");json.print(fresh&&sameGame&&descriptor42.mode?String((value>>24)+uint32_t(bool(value&2048))):String("null"));
-        json.print(",\"score\":");json.print(score?String(device.score):String("null"));json.print(",\"kills\":");json.print(score?String(device.kills):String("null"));json.print(",\"deaths\":");json.print(score?String(device.deaths):String("null"));json.print(",\"scoreFresh\":"+String(device.scoreFresh(now)?"true":"false"));
-        json.print(",\"adminRevision\":");json.print(device.hasAction?String(device.adminRevision):String("null"));
-        json.print(",\"cheats\":");json.print(device.hasAction?String(device.cheats):String("null"));
-        json.print(",\"disabled\":");json.print(!device.hasAction?"null":device.disabled?"true":"false");json.print(",\"enabled\":");json.print(!device.hasAction?"null":device.disabled?"false":"true");
-        json.print(",\"paused\":");json.print(!device.hasAction?"null":device.adminPaused?"true":"false");json.print(",\"shotsKnown\":"+String(shots?"true":"false")+",\"shots\":");json.print(shots?String(device.shots):String("null"));
+        json.print(F(",\"respawns\":"));json.print(fresh&&sameGame&&!descriptor42.mode?String(value>>24):String(F("null")));json.print(F(",\"respawnsUnlimited\":"));json.print(!fresh||!sameGame?F("null"):!descriptor42.mode&&(value>>24)==255?F("true"):F("false"));
+        json.print(F(",\"lives\":"));json.print(fresh&&sameGame&&descriptor42.mode?String((value>>24)+uint32_t(bool(value&2048))):String(F("null")));
+        json.print(F(",\"score\":"));json.print(score?String(device.score):String(F("null")));json.print(F(",\"kills\":"));json.print(score?String(device.kills):String(F("null")));json.print(F(",\"deaths\":"));json.print(score?String(device.deaths):String(F("null")));json.print(F(",\"scoreFresh\":")+String(device.scoreFresh(now)?F("true"):F("false")));
+        json.print(F(",\"adminRevision\":"));json.print(device.hasAction?String(device.adminRevision):String(F("null")));
+        json.print(F(",\"cheats\":"));json.print(device.hasAction?String(device.cheats):String(F("null")));
+        json.print(F(",\"disabled\":"));json.print(!device.hasAction?F("null"):device.disabled?F("true"):F("false"));json.print(F(",\"enabled\":"));json.print(!device.hasAction?F("null"):device.disabled?F("false"):F("true"));
+        json.print(F(",\"paused\":"));json.print(!device.hasAction?F("null"):device.adminPaused?F("true"):F("false"));json.print(F(",\"shotsKnown\":")+String(shots?F("true"):F("false"))+F(",\"shots\":"));json.print(shots?String(device.shots):String(F("null")));
       }else{
-        json.print(",\"actionKnown\":false,\"actionFresh\":false,\"ammoMax\":null,\"actionMs\":null,\"reloading\":false,\"teamConfirmed\":null,\"hasSavedKit\":null,\"clockEpoch\":"+String(device.clockEpoch));
-        json.print(",\"setupRevs\":{\"names\":"+String(device.namesRevision)+",\"teams\":"+String(device.teamsRevision)+",\"rules\":"+String(device.rulesRevision)+",\"defaults\":"+String(device.defaultsRevision)+"}");
-        json.print(",\"cheats\":null,\"disabled\":null,\"paused\":null,\"enabled\":null,\"adminRevision\":null,\"shotsKnown\":false,\"shots\":null");
-        json.print(",\"finalized\":");json.print(!device.hasStatus?"null":value&2048?"true":"false");json.print(",\"linked\":"+String(fresh&&bool(value&256)?1:0)+",\"paired\":");json.print(device.hasStatus?String(bool(value&1024)):String("null"));json.print(",\"gun\":");json.print(device.hasStatus?String((value>>16)&255):String("null"));json.print(",\"position\":");
-        if(metadata)json.print(device.metadata.value.position==2?"\"Back\"":"\"Front\"");else json.print("null");
+        json.print(F(",\"actionKnown\":false,\"actionFresh\":false,\"ammoMax\":null,\"actionMs\":null,\"reloading\":false,\"teamConfirmed\":null,\"hasSavedKit\":null,\"clockEpoch\":")+String(device.clockEpoch));
+        json.print(F(",\"setupRevs\":{\"names\":")+String(device.namesRevision)+F(",\"teams\":")+String(device.teamsRevision)+F(",\"rules\":")+String(device.rulesRevision)+F(",\"defaults\":")+String(device.defaultsRevision)+F("}"));
+        json.print(F(",\"cheats\":null,\"disabled\":null,\"paused\":null,\"enabled\":null,\"adminRevision\":null,\"shotsKnown\":false,\"shots\":null"));
+        json.print(F(",\"finalized\":"));json.print(!device.hasStatus?F("null"):value&2048?F("true"):F("false"));json.print(F(",\"linked\":")+String(fresh&&bool(value&256)?1:0)+F(",\"paired\":"));json.print(device.hasStatus?String(bool(value&1024)):String(F("null")));json.print(F(",\"gun\":"));json.print(device.hasStatus?String((value>>16)&255):String(F("null")));json.print(F(",\"position\":"));
+        if(metadata)json.print(device.metadata.value.position==2?F("\"Back\""):F("\"Front\""));else json.print(F("null"));
       }
       json.print('}');
     }
-    json.print("],\"events\":[");for(uint8_t i=0;i<(page?0:eventCount);++i){if(i)json.print(',');const auto& event=events[(eventHead+19-i)%20];json.print("{\"at\":"+String(event.at)+",\"from\":");writeJsonString42(json,macString(event.from));json.print(",\"id\":"+String(event.id)+",\"match\":"+String(event.match)+",\"value\":"+String(event.value)+",\"term\":"+String(event.term)+"}");}
-    json.print("],\"arena\":");writeArena41(json);json.print(",\"update\":");
-    if(updateToken){const char* state=updateStatus==UpdateAccepted?"accepted":updateStatus==UpdateBusy?"busy":updateStatus==UpdateDisabled?"disabled":elapsed(now,updateAt,6000)?"timeout":"queued";json.print("{\"token\":"+String(updateToken)+",\"state\":");writeJsonString42(json,String(state));json.print(",\"kind\":"+String(isGun(updateDevice)?"\"gun\"":"\"target\"")+",\"id\":"+String(updateDevice.bytes[5])+",\"ap\":\"lasergame-"+String(isGun(updateDevice)?"gun":"target")+"-"+String(updateDevice.bytes[5])+"\"}");}else json.print("null");json.print('}');
+    json.print(F("],\"events\":["));for(uint8_t i=0;i<(page?0:eventCount);++i){if(i)json.print(',');const auto& event=events[(eventHead+19-i)%20];json.print(F("{\"at\":")+String(event.at)+F(",\"from\":"));writeJsonString42(json,macString(event.from));json.print(F(",\"id\":")+String(event.id)+F(",\"match\":")+String(event.match)+F(",\"value\":")+String(event.value)+F(",\"term\":")+String(event.term)+F("}"));}
+    json.print(F("],\"arena\":"));writeArena41(json);json.print(F(",\"update\":"));
+    if(updateToken){String state=updateStatus==UpdateAccepted?F("accepted"):updateStatus==UpdateBusy?F("busy"):updateStatus==UpdateDisabled?F("disabled"):elapsed(now,updateAt,6000)?F("timeout"):F("queued");json.print(F("{\"token\":")+String(updateToken)+F(",\"state\":"));writeJsonString42(json,String(state));json.print(F(",\"kind\":")+String(isGun(updateDevice)?F("\"gun\""):F("\"target\""))+F(",\"id\":")+String(updateDevice.bytes[5])+F(",\"ap\":\"lasergame-")+String(isGun(updateDevice)?F("gun"):F("target"))+F("-")+String(updateDevice.bytes[5])+F("\"}"));}else json.print(F("null"));json.print('}');
   }
   static void writeRules42(Print& json,const GameRules& r){
-    json.print("{\"mode\":"+String(r.livesMode()?"\"lives\"":"\"score\"")+",\"respawnMs\":"+String(r.respawnMs)+",\"reloadMs\":"+String(r.reloadMs)+",\"fireIntervalMs\":"+String(r.fireIntervalMs)+",\"ammoMax\":"+String(r.ammoMax)+",\"lives\":"+String(r.lives)+",\"minutes\":"+String(r.minutes)+",\"lights\":"+String(r.lights()?"true":"false")+",\"friendlyFire\":"+String(r.friendlyFire()?"true":"false")+",\"ammoUnlimited\":"+String(r.unlimitedAmmo()?"true":"false")+",\"holdToFire\":"+String(r.holdToFire()?"true":"false")+",\"disableShootingSound\":"+String(r.disableShootingSound()?"true":"false")+",\"disableKillConfirmationSound\":"+String(r.disableKillConfirmationSound()?"true":"false")+",\"killFront\":"+String(r.killFront)+",\"killBack\":"+String(r.killBack)+",\"deathFront\":"+String(r.deathFront)+",\"deathBack\":"+String(r.deathBack)+"}");
+    json.print(F("{\"mode\":")+String(r.livesMode()?F("\"lives\""):F("\"score\""))+F(",\"respawnMs\":")+String(r.respawnMs)+F(",\"reloadMs\":")+String(r.reloadMs)+F(",\"fireIntervalMs\":")+String(r.fireIntervalMs)+F(",\"ammoMax\":")+String(r.ammoMax)+F(",\"lives\":")+String(r.lives)+F(",\"minutes\":")+String(r.minutes)+F(",\"lights\":")+String(r.lights()?F("true"):F("false"))+F(",\"friendlyFire\":")+String(r.friendlyFire()?F("true"):F("false"))+F(",\"ammoUnlimited\":")+String(r.unlimitedAmmo()?F("true"):F("false"))+F(",\"holdToFire\":")+String(r.holdToFire()?F("true"):F("false"))+F(",\"disableShootingSound\":")+String(r.disableShootingSound()?F("true"):F("false"))+F(",\"disableKillConfirmationSound\":")+String(r.disableKillConfirmationSound()?F("true"):F("false"))+F(",\"killFront\":")+String(r.killFront)+F(",\"killBack\":")+String(r.killBack)+F(",\"deathFront\":")+String(r.deathFront)+F(",\"deathBack\":")+String(r.deathBack)+F("}"));
   }
   void writeArena41(Print& json) const {
-    json.print("{\"teamPolicy\":\"all-teams\",\"names\":[");for(uint8_t i=1;i<=9;++i){if(i>1)json.print(',');writeJsonString42(json,String(arena.playerName(i)));}
-    json.print("],\"teams\":[");for(uint8_t i=0;i<8;++i){if(i)json.print(',');const auto* t=arena.team(i);char color[8];snprintf(color,sizeof(color),"#%06lx",static_cast<unsigned long>(t->color()));json.print("{\"id\":"+String(i)+",\"name\":");writeJsonString42(json,String(t->name));json.print(",\"color\":");writeJsonString42(json,String(color));json.print(",\"lightsOff\":"+String(t->lightsOff()?"true":"false")+"}");}
-    json.print("],\"rules\":");writeRules42(json,arena.rules());json.print(",\"defaults\":");writeRules42(json,arena.defaults());
-    json.print(",\"revisions\":{\"names\":"+String(arena.namesRevision())+",\"teams\":"+String(arena.teamsRevision())+",\"rules\":"+String(arena.rulesRevision())+",\"defaults\":"+String(arena.defaultsRevision())+"}}");
+    json.print(F("{\"teamPolicy\":\"all-teams\",\"names\":["));for(uint8_t i=1;i<=9;++i){if(i>1)json.print(',');writeJsonString42(json,String(arena.playerName(i)));}
+    json.print(F("],\"teams\":["));for(uint8_t i=0;i<8;++i){if(i)json.print(',');const auto* t=arena.team(i);char color[8];snprintf_P(color,sizeof(color),PSTR("#%06lx"),static_cast<unsigned long>(t->color()));json.print(F("{\"id\":")+String(i)+F(",\"name\":"));writeJsonString42(json,String(t->name));json.print(F(",\"color\":"));writeJsonString42(json,String(color));json.print(F(",\"lightsOff\":")+String(t->lightsOff()?F("true"):F("false"))+F("}"));}
+    json.print(F("],\"rules\":"));writeRules42(json,arena.rules());json.print(F(",\"defaults\":"));writeRules42(json,arena.defaults());
+    json.print(F(",\"revisions\":{\"names\":")+String(arena.namesRevision())+F(",\"teams\":")+String(arena.teamsRevision())+F(",\"rules\":")+String(arena.rulesRevision())+F(",\"defaults\":")+String(arena.defaultsRevision())+F("}}"));
   }
   void httpControl(AsyncWebServerRequest* request, uint8_t route) {
     if (!authorize(request)) return;
-    if(route<=1){request->send(409,"text/plain","Use scoped LGC3 controls");return;}
+    if(route<=1){request->send(409,"text/plain",F("Use scoped LGC3 controls"));return;}
     if (!request->hasHeader("X-LaserGame-Control") ||
         request->getHeader("X-LaserGame-Control")->value() != "1") {
-      request->send(403, "text/plain", "Missing control header");
+      request->send(403, "text/plain", F("Missing control header"));
       return;
     }
     if (request->contentLength() > 256) {
-      request->send(400, "text/plain", "Invalid request");
+      request->send(400, "text/plain", F("Invalid request"));
       return;
     }
     const auto param = [request](const char* key) -> String {
@@ -1527,22 +1546,20 @@ class Console {
     if (!request->hasHeader("X-LaserGame-Control") ||
         request->getHeader("X-LaserGame-Control")->value() != "1" ||
         request->contentLength() > 256) {
-      request->send(400, "text/plain", "Invalid image request");
+      request->send(400, "text/plain", F("Invalid image request"));
       return;
     }
     FormFields fields;
     for (size_t i = 0; i < request->params(); ++i) {
       auto* p = request->getParam(i);
       if (!p->isPost() || p->isFile()) continue;
-      if (fields.count == 3 || p->name().length() > 11 || p->value().length() > 192) {
-        request->send(400, "text/plain", "Invalid fields");
+      if (!fields.add(p->name().c_str(),p->value().c_str())) {
+        request->send(400, "text/plain", F("Invalid fields"));
         return;
       }
-      strcpy(fields.keys[fields.count], p->name().c_str());
-      strcpy(fields.values[fields.count++], p->value().c_str());
     }
     if (pendingHttpWrite || httpWriteRunning || pendingBlobRequest) {
-      request->send(503, "text/plain", "A flash write is pending");
+      request->send(503, "text/plain", F("A flash write is pending"));
       return;
     }
     auto* response = new DeferredApiResponse();
@@ -1592,7 +1609,7 @@ class Console {
     pendingBlobUsed += length;
   }
   void httpBlob(AsyncWebServerRequest* request) {
-    if(setupBusy43()){request->send(409,"text/plain","Team setup in progress");return;}
+    if(setupBusy43()){request->send(409,"text/plain",F("Team setup in progress"));return;}
     if (!privateAuthorize(request)) {
       if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
       return;
@@ -1603,11 +1620,11 @@ class Console {
          (!pendingBlobValid || pendingBlobUsed != pendingBlobSize ||
           offset != pendingBlobOffset))) {
       if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
-      request->send(400, "text/plain", "Invalid binary image chunk");
+      request->send(400, "text/plain", F("Invalid binary image chunk"));
       return;
     }
     if (pendingBlobRequest != request || pendingHttpWrite || httpWriteRunning) {
-      request->send(503, "text/plain", "A binary cache write is pending");
+      request->send(503, "text/plain", F("A binary cache write is pending"));
       return;
     }
     auto* response = new DeferredApiResponse();
@@ -1621,7 +1638,7 @@ class Console {
   }
   ApiResult blobAction() {
     if (selfId != role.id || fleet.anyPlaying(millis()) || relayBusy())
-      return apiError(409, "Image upload is unavailable");
+      return apiError(409, F("Image upload is unavailable"));
     if (!cache.chunkBytes(pendingBlobOffset, pendingBlobBytes, pendingBlobSize))
       return apiError(409, cache.error);
     return {200, "{\"received\":" + String(cache.received) + "}"};
@@ -1697,18 +1714,18 @@ class Console {
     return verified ? maintenanceAddress(slot, false, occupied) : 0;
   }
   ApiResult imageAction(const FormFields& fields) {
-    if(setupBusy43())return apiError(409,"Team setup in progress");
+    if(setupBusy43())return apiError(409,F("Team setup in progress"));
     if (commandPending41() || commandExecuting41)
-      return apiError(409, "Finish the pending game command first");
-    if (selfId != role.id) return apiError(409, "Connect to the main gun for firmware dispatch");
+      return apiError(409, F("Finish the pending game command first"));
+    if (selfId != role.id) return apiError(409, F("Connect to the main gun for firmware dispatch"));
     const char* action = fields.get("action");
     if (action && !strcmp(action, "abort")) {
-      if (relayBusy()) return apiError(409, "Programming cannot be cancelled blindly");
+      if (relayBusy()) return apiError(409, F("Programming cannot be cancelled blindly"));
       cache.cancel();
       return {200, "{\"cancelled\":true}"};
     }
     if (fleet.anyPlaying(millis()) || relayBusy())
-      return apiError(409, "Stop games and finish the current update first");
+      return apiError(409, F("Stop games and finish the current update first"));
     const bool okay = action && !strcmp(action, "finish")
                           ? cache.finish()
                           : cache.start(fields.get("kind"), fields.get("size"), fields.get("md5"));
@@ -1719,35 +1736,42 @@ class Console {
   }
   ApiResult chunkAction(const FormFields& fields) {
     if (commandPending41() || commandExecuting41)
-      return apiError(409, "Finish the pending game command first");
+      return apiError(409, F("Finish the pending game command first"));
     if (selfId != role.id || fleet.anyPlaying(millis()) || relayBusy())
-      return apiError(409, "Image upload is unavailable");
+      return apiError(409, F("Image upload is unavailable"));
     if (!cache.chunk(fields.get("offset"), fields.get("data"))) return apiError(409, cache.error);
     return {200, "{\"received\":" + String(cache.received) + "}"};
   }
-  ApiResult dispatchAction(const char* kind, const char* idText, bool recovery = false) {
-    if(setupBusy43())return apiError(409,"Team setup in progress");
+  ApiResult dispatchAction(const char* kind, const char* idText, bool recovery = false,const char* expectedMd5=nullptr,const char* expectedSize=nullptr) {
+    if(setupBusy43())return apiError(409,F("Team setup in progress"));
     if (commandPending41() || commandExecuting41)
-      return apiError(409, "Finish the pending game command first");
+      return apiError(409, F("Finish the pending game command first"));
     if (storageGuard().failed)
-      return apiError(503, "Identity/storage verification failed; inspect before updating");
+      return apiError(503, F("Identity/storage verification failed; inspect before updating"));
     if (selfId != role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy())
-      return apiError(409, "Firmware dispatch is unavailable");
+      return apiError(409, F("Firmware dispatch is unavailable"));
     uint8_t id;
     ImageMeta image;
     if (!ImageCache::kindValid(kind) || !parseDeviceId(idText, id) ||
         (!strcmp(kind, "gun") && id > kPlayers) || !cache.metadata(kind, image))
-      return apiError(400, "No verified role image or invalid identity");
+      return apiError(400, F("No verified role image or invalid identity"));
+    if(bool(expectedMd5)!=bool(expectedSize))return apiError(400,F("Both image size and digest are required"));
+    if(expectedMd5){
+      uint32_t bytes;if(!requestId(expectedSize,bytes)||strlen(expectedMd5)!=32)return apiError(400,F("Invalid expected image manifest"));
+      for(uint8_t i=0;i<32;++i)if(hexDigit(expectedMd5[i])<0)return apiError(400,F("Invalid expected image digest"));
+      bool same=bytes==image.bytes;for(uint8_t i=0;i<32&&same;++i)same=hexDigit(expectedMd5[i])==hexDigit(image.md5[i]);
+      if(!same)return apiError(409,F("Cached image does not match the requested size/digest"));
+    }
     Mac target = gunMac(id);
     if (!strcmp(kind, "target")) target.bytes[4] = 0x50;
     const auto* device = fleet.find(target);
     if (recovery && (!isGun(target) || target == host))
-      return apiError(400, "Recovery is only for a known other gun station ID");
+      return apiError(400, F("Recovery is only for a known other gun station ID"));
     if (!recovery && (!device || !device->online(millis()) ||
                       device->protocol != kProtocolVersion || !(device->capabilities & 8)))
-      return apiError(409, "Install relay firmware on this device by USB first");
+      return apiError(409, F("Install relay firmware on this device by USB first"));
     if (!recovery && !device->readyForMain(role.id, role.generation, millis()))
-      return apiError(409, "Waiting for the device to synchronize Main");
+      return apiError(409, F("Waiting for the device to synchronize Main"));
     // Explicit authenticated bootstrap only: old AP+STA COMBO guns report
     // from their AP MAC, so they cannot enter the station-identity registry.
     // No firmware is served until the selected ID pulls its bound job token.
@@ -1755,7 +1779,7 @@ class Console {
         recovery ? 31 : uint8_t(device - fleet.devices), target == host, target);
     if (!address)
       return apiError(409,
-                      "No verified free maintenance address; disconnect stale AP clients first");
+                      F("No verified free maintenance address; disconnect stale AP clients first"));
     uint32_t token;
     do {
       token = (os_random() & 0xffff00) | address;
@@ -1766,15 +1790,15 @@ class Console {
     File journal = LittleFS.open("/lg-job.bin", "w");
     if (!journal ||
         journal.write(reinterpret_cast<const uint8_t*>(record), sizeof(record)) != sizeof(record))
-      return apiError(503, "Cannot journal update job");
+      return apiError(503, F("Cannot journal update job"));
     journal.close();
     if (!queueDevice(target, Packet(RelayUpdate, token), millis()))
-      return apiError(409, "Command pending");
+      return apiError(409, F("Command pending"));
     relayDevice = target;
     relayToken = token;
     relayAt = millis();
     relayState = 1;
-    relayError = "";
+    setRelayError43(F(""));
     relaySelf = target == host;
     relayTransferred = 0;
     relayBytes = image.bytes;
@@ -1784,47 +1808,47 @@ class Console {
   }
   ApiResult configAction(const char*, const char*, const char*) {
     return apiError(409,
-                    "Use firmware 4.3 packed settings; legacy per-gun rules would diverge from the "
-                    "arena profile");
+                    F("Use firmware 4.3 packed settings; legacy per-gun rules would diverge from the "
+                    "arena profile"));
   }
   ApiResult maintenanceAction(const char* kindText, const char* idText) {
-    if(setupBusy43())return apiError(409,"Team setup in progress");
+    if(setupBusy43())return apiError(409,F("Team setup in progress"));
     if (commandPending41() || commandExecuting41)
-      return apiError(409, "Finish the pending game command first");
+      return apiError(409, F("Finish the pending game command first"));
     if (selfId != role.id || cache.busy() || relayBusy())
-      return apiError(409, "Use the current Main and finish other updates first");
-    if (!kindText || !idText) return apiError(400, "Invalid device");
+      return apiError(409, F("Use the current Main and finish other updates first"));
+    if (!kindText || !idText) return apiError(400, F("Invalid device"));
     uint8_t id;
     const String kind = kindText;
     if (!parseDeviceId(idText, id) || (kind != "gun" && kind != "target") ||
         (kind == "gun" && id > kPlayers)) {
-      return apiError(400, "Invalid device");
+      return apiError(400, F("Invalid device"));
     }
     Mac mac = gunMac(id);
     if (kind == "target") mac.bytes[4] = 0x50;
     const auto* device = fleet.find(mac);
     if (!device || !device->online(millis()) || device->protocol != kProtocolVersion) {
-      return apiError(409, "Device offline or outdated");
+      return apiError(409, F("Device offline or outdated"));
     }
     if ((device->capabilities & 3) != 3 || elapsed(millis(), device->capabilitiesAt, 4000)) {
       return apiError(409,
-                      "Remote update unavailable: install current firmware and configure its OTA "
-                      "password first");
+                      F("Remote update unavailable: install current firmware and configure its OTA "
+                      "password first"));
     }
-    if (fleet.anyPlaying(millis())) return apiError(409, "Stop the match before updating");
+    if (fleet.anyPlaying(millis())) return apiError(409, F("Stop the match before updating"));
     if (updateToken && !updateStatus && !elapsed(millis(), updateAt, 6000)) {
-      return apiError(409, "Update request pending");
+      return apiError(409, F("Update request pending"));
     }
     const bool shared = device->capabilities & 4;
     const uint8_t address =
         shared ? availableMaintenanceAddress(uint8_t(device - fleet.devices), mac == host, mac) : 1;
     if (!address)
       return apiError(409,
-                      "No verified free maintenance address; disconnect stale AP clients first");
+                      F("No verified free maintenance address; disconnect stale AP clients first"));
     const uint32_t token =
         shared ? ((os_random() & 0xffff00) | address) : ((os_random() & 0xffffff) | 1);
     if (!queueDevice(mac, Packet(EnterMaintenance, token), millis())) {
-      return apiError(409, "Command pending");
+      return apiError(409, F("Command pending"));
     }
     updateDevice = mac;
     updateToken = token;
@@ -1839,16 +1863,16 @@ class Console {
                 "\"}"};
   }
   ApiResult controlAction(const char* playerText, const char* actionText) {
-    if (!playerText || !actionText) return apiError(400, "Invalid request");
+    if (!playerText || !actionText) return apiError(400, F("Invalid request"));
     uint8_t player;
-    if (!parsePlayer(playerText, player)) return apiError(400, "Invalid player");
+    if (!parsePlayer(playerText, player)) return apiError(400, F("Invalid player"));
     const String action = actionText;
     const bool start = action == "start";
-    if(setupBusy43())return apiError(409,"Team setup in progress");
-    if(start&&resultPending42)return apiError(409,"Final result is being captured");
+    if(setupBusy43())return apiError(409,F("Team setup in progress"));
+    if(start&&resultPending42)return apiError(409,F("Final result is being captured"));
     if (start && (updateTransition() || relayBusy() || cache.busy()))
-      return apiError(409, "Firmware update in progress");
-    if (start && (networkBusy || !mainReady)) return apiError(409, "Channel discovery in progress");
+      return apiError(409, F("Firmware update in progress"));
+    if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     Packet packet;
     if (start)
       packet = Packet(Game, 1).inSession(matchForStart(millis()));
@@ -1860,54 +1884,54 @@ class Console {
     else if (action == "lights-off")
       packet = Packet(LightsRule, 0);
     else
-      return apiError(400, "Unknown action");
+      return apiError(400, F("Unknown action"));
     if (!fleet.canControl(gunMac(player), millis(), start) ||
         (start && !readyToStart41(player, millis())))
-      return apiError(409, "Gun/kit/settings not ready for 4.3");
-    const auto* controlled=fleet.find(gunMac(player));if(!controlled||controlled->firmware<403)return apiError(409,"Firmware 4.3 required");
+      return apiError(409, F("Gun/kit/settings not ready for 4.3"));
+    const auto* controlled=fleet.find(gunMac(player));if(!controlled||controlled->firmware<403)return apiError(409,F("Firmware 4.3 required"));
     uint32_t ticket=0;
     if(action=="stop"&&!(controlled->status&(1u<<10)))return {200,"{\"queued\":false}"};
     if(start&&descriptor42.valid()&&!descriptor42.ended){
-      if(!descriptor42.allTeams||!(descriptor42.participants&(uint16_t(1)<<(player-1))))return apiError(409,"Player is not in this game");
-      if(!globalKnown42)return apiError(409,"Game clock policy unavailable");ticket=globalRevision42;
-    }else if(!reserveTicket43||!reserveTicket43(controlled->adminRevision>controlled->globalRevision?controlled->adminRevision:controlled->globalRevision,ticket))return apiError(409,"Administration ticket unavailable");
+      if(!descriptor42.allTeams||!(descriptor42.participants&(uint16_t(1)<<(player-1))))return apiError(409,F("Player is not in this game"));
+      if(!globalKnown42)return apiError(409,F("Game clock policy unavailable"));ticket=globalRevision42;
+    }else if(!reserveTicket43||!reserveTicket43(controlled->adminRevision>controlled->globalRevision?controlled->adminRevision:controlled->globalRevision,ticket))return apiError(409,F("Administration ticket unavailable"));
     packet.value=(ticket<<8)|128|(action=="stop"?2:action=="lights-off"?0:1);
     if(action.startsWith("lights-"))packet.inSession(controlled->status&(1u<<10)?controlled->match:0);
-    if(start){if(selfId!=role.id||!descriptorAction42)return apiError(409,"Main descriptor unavailable");
-      if(descriptor42.valid()&&!descriptor42.ended&&!(descriptor42.participants&(uint16_t(1)<<(player-1))))return apiError(409,"Player is not in this game");
-      if(!descriptorAction42(true,packet.session(),descriptor42.valid()&&!descriptor42.ended?descriptor42.participants:uint16_t(1)<<(player-1)))return apiError(409,"Game descriptor not saved");}
-    if (!queueCommand(player, packet, millis())) return apiError(409, "Command pending");
+    if(start){if(selfId!=role.id||!descriptorAction42)return apiError(409,F("Main descriptor unavailable"));
+      if(descriptor42.valid()&&!descriptor42.ended&&!(descriptor42.participants&(uint16_t(1)<<(player-1))))return apiError(409,F("Player is not in this game"));
+      if(!descriptorAction42(true,packet.session(),descriptor42.valid()&&!descriptor42.ended?descriptor42.participants:uint16_t(1)<<(player-1)))return apiError(409,F("Game descriptor not saved"));}
+    if (!queueCommand(player, packet, millis())) return apiError(409, F("Command pending"));
     return {202, "{\"queued\":true,\"player\":" + String(player) + ",\"action\":\"" + action +
                      "\",\"match\":" + String(packet.session()) +
                      "}"};
   }
   ApiResult matchAction(const char* actionText) {
-    if (!actionText) return apiError(400, "Invalid request");
+    if (!actionText) return apiError(400, F("Invalid request"));
     const String action = actionText;
     const bool start = action == "start";
-    if(setupBusy43())return apiError(409,"Team setup in progress");
-    if(start&&resultPending42)return apiError(409,"Final result is being captured");
+    if(setupBusy43())return apiError(409,F("Team setup in progress"));
+    if(start&&resultPending42)return apiError(409,F("Final result is being captured"));
     if (start && (updateTransition() || relayBusy() || cache.busy()))
-      return apiError(409, "Firmware update in progress");
-    if (start && (networkBusy || !mainReady)) return apiError(409, "Channel discovery in progress");
-    if (!start && action != "stop") return apiError(400, "Unknown action");
-    if (start && (fleet.runningMatch(millis())||(descriptor42.valid()&&!descriptor42.ended))) return apiError(409, "Stop the current match first");
+      return apiError(409, F("Firmware update in progress"));
+    if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
+    if (!start && action != "stop") return apiError(400, F("Unknown action"));
+    if (start && (fleet.runningMatch(millis())||(descriptor42.valid()&&!descriptor42.ended))) return apiError(409, F("Stop the current match first"));
     uint8_t selected[kPlayers], count = 0;
     for (uint8_t player = 1; player <= kPlayers; ++player) {
       const auto* device = fleet.find(gunMac(player));
       if (!device || device->firmware<403||!fleet.canControl(gunMac(player), millis(), start) ||
           (start && !readyToStart41(player, millis())) || (!start && !(device->status & (1 << 10))))
         continue;
-      if (commands.items[player - 1].remaining) return apiError(409, "Command pending");
+      if (commands.items[player - 1].remaining) return apiError(409, F("Command pending"));
       selected[count++] = player;
     }
-    if (!count&&(start||!descriptor42.valid())) return apiError(409, "No eligible guns");
+    if (!count&&(start||!descriptor42.valid())) return apiError(409, F("No eligible guns"));
     if (start) currentMatch = 0;
     const uint16_t session = start ? matchForStart(millis()) : descriptor42.valid()?descriptor42.match:fleet.runningMatch(millis());
     uint16_t participants=0;for(uint8_t i=0;i<count;++i)participants|=uint16_t(1)<<(selected[i]-1);
     uint32_t minimum=globalRevision42,ticket;for(uint8_t i=0;i<count;++i){const auto* d=fleet.find(gunMac(selected[i]));if(d->adminRevision>minimum)minimum=d->adminRevision;if(d->globalRevision>minimum)minimum=d->globalRevision;}
-    if(!reserveTicket43||!reserveTicket43(minimum,ticket))return apiError(409,"Administration ticket unavailable");
-    if(selfId!=role.id||!descriptorAction42||!descriptorAction42(start,session,start?participants:descriptor42.valid()?descriptor42.participants:participants))return apiError(409,"Game descriptor not saved");
+    if(!reserveTicket43||!reserveTicket43(minimum,ticket))return apiError(409,F("Administration ticket unavailable"));
+    if(selfId!=role.id||!descriptorAction42||!descriptorAction42(start,session,start?participants:descriptor42.valid()?descriptor42.participants:participants))return apiError(409,F("Game descriptor not saved"));
     if(!start&&descriptor42.allTeams)captureResult42(millis());
     if(start){globalRevision42=ticket;globalKnown42=true;globalPaused42=false;}
     String ids = "[";

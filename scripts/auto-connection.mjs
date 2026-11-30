@@ -27,6 +27,9 @@ export class AutoConnection {
       needsConsent: this.needsConsent, route: route && this.healthy() ? route : null,
       error: this.error};
   }
+  noteVerifiedRoute(){
+    if(this.getRoute()&&this.healthy()){this.state='connected';this.error=null;}
+  }
   configure(input = {}) {
     if (!CONNECTION_MODES.includes(input.mode ?? 'auto')) throw failure('INVALID_MODE', 'Choose Auto, USB, Gun Wi-Fi or Home Wi-Fi');
     if (this.locked()) throw failure('UPDATE_IN_PROGRESS', 'Finish the current command/update before changing source');
@@ -124,7 +127,7 @@ export class AutoConnection {
       if (this.getRoute()?.kind === 'home' && this.healthy()) return;
       if (options.origin && await attempt({mode: 'home', origin: options.origin})) return;
       const discovered = await this.discover(); check();
-      for (const gun of discovered) if (await attempt({mode: 'home', origin: gun.origin})) return;
+      for (const gun of discovered) if (await attempt({mode: 'home', origin: gun.origin, expectedHostPlayer: gun.player})) return;
     }
     if (this.getRoute() && this.healthy()) return;
     throw lastError ?? failure(this.needsConsent ? 'USB_RESET_CONFIRMATION' : 'NOT_CONNECTED',

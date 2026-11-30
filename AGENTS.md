@@ -61,8 +61,9 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     AP and stop their gameplay/ESP-NOW during update. Authenticate images/jobs,
     require verified reboot/job reports before advancing, preserve pairings,
     journal interruption, and update Main last after its initial 4.3 bootstrap.
-    Bootstrap an older Main alone first; its one-time generation advance requires
-    exact host/token/firmware verification. Never format unknown storage.
+    If an older Main is selected, bootstrap it first within the same batch;
+    exact host/token/firmware and fresh full-feed recovery must precede the
+    originally selected receivers. Never add unselected Main or format storage.
 15. Score schema 4 is independent of radio v5. Gun EEPROM is 768 bytes; targets
     remain 256. Legacy 0..255 and tracks 201..228 do not move. Configuration uses
     factory-bound A/B banks at 0x3f8000/0x3fa000; preserve legacy 0x3f9000.
@@ -146,5 +147,9 @@ tests for fixes, especially lost/reordered packets, either device restarting,
 both targets dropping, stale heartbeats and malformed IR. Tests without
 hardware cannot prove range, wiring or timing: record those limitations and
 follow `docs/bench-tests.md` before calling firmware field-tested.
+All builds enforce `config/firmware-budgets.json` and create SHA-bound memory
+reports; checked USB and Wi-Fi uploads require a passing report. Preserve the
+56-KiB gun / 48-KiB other fixed-DRAM limits and the 6,000-byte networking reserve.
+Static fit is not runtime acceptance: verify fresh full monitoring after Main OTA.
 For Android changes, also run `./android/gradlew -p android testDebugUnitTest
 lintDebug assembleDebug` with JDK 17 and Android SDK 35.

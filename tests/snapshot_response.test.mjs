@@ -25,6 +25,9 @@ function compile(name,fixture){
   return execFileSync(binary,{encoding:'utf8',maxBuffer:16*1024*1024});
 }
 const stubs=`
+#define F(value) value
+#define PSTR(value) value
+#define snprintf_P snprintf
 #include <cassert>
 #include <cstdint>
 #include <cstring>

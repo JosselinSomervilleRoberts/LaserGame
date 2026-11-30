@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "environments": {
+    "gun": {"ramBytes": 57344, "flashBytes": 900000},
+    "plastron": {"ramBytes": 49152, "flashBytes": 900000},
+    "gun_init": {"ramBytes": 49152, "flashBytes": 900000},
+    "plastron_init": {"ramBytes": 49152, "flashBytes": 900000},
+    "check_new_mac": {"ramBytes": 49152, "flashBytes": 900000}
+  }
+}

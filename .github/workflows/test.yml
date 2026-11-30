@@ -77,6 +77,15 @@ jobs:
             -DLASERGAME_HOME_SSID=\"ci-test-network\"
             -DLASERGAME_HOME_PASSWORD=\"ci-test-home-only\"
 
+      - name: Keep firmware memory reports (never image binaries)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-budgets-${{ matrix.credentials }}
+          path: .pio/build/*/firmware-budget.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   android:
     name: Android tests, lint and APK
     runs-on: ubuntu-24.04

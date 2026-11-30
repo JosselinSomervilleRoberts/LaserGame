@@ -23,8 +23,9 @@ without reopening serial. An incompatible legacy gun round is stopped only on
 its first migration. Corrupt current records require validated recovery, not
 automatic reprovisioning. Successful flashing is separate from a completed
 pairing transaction and live gameplay acceptance.
-Upgrade Main alone to 4.3 first when crossing the policy boundary, then update
-receivers. Its one-time Main-generation advance fences old configuration packets;
+When crossing the policy boundary, explicitly select Main with the receivers.
+The batch upgrades Main first and verifies its full feed before continuing the
+original receiver selection. Its one-time generation advance fences old packets;
 accept it only with verified same-host/job-token/firmware recovery. Complete each
 gun/front/back kit before pairing or playing with IR version 2.
 
