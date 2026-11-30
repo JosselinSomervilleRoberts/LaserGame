@@ -1,34 +1,111 @@
-name: Firmware and host tests
-on: [push, pull_request]
+name: LaserGame CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  host-tests:
+    name: Host regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CXX: clang++
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - run: uv sync --locked
-      - run: make test SANITIZERS=address,undefined
-      - run: uv run pio run
-      - run: uv run pio run -e gun -e plastron
-        env:
-          PLATFORMIO_BUILD_FLAGS: '-I config -DLASERGAME_PASSWORD=\"ci-test-password-only\"'
-  android:
-    runs-on: ubuntu-latest
+      - name: Install locked tools
+        run: uv sync --locked
+      - name: Run C++, Python and JavaScript regressions
+        run: make test SANITIZERS=address,undefined
+
+  firmware:
+    name: ESP8266 builds (${{ matrix.credentials }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        credentials: [disabled, dummy]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini', 'uv.lock') }}
+      - run: uv sync --locked
+      - name: Build all five environments without credentials
+        if: matrix.credentials == 'disabled'
+        run: uv run --locked pio run
+      # Exercise API/OTA/home-network branches with public test constants only.
+      # Never publish firmware images: local deployments contain private secrets.
+      - name: Build all five environments with dummy network configuration
+        if: matrix.credentials == 'dummy'
+        run: uv run --locked pio run
+        env:
+          PLATFORMIO_BUILD_FLAGS: >-
+            -I config
+            -DLASERGAME_PASSWORD=\"ci-test-password-only\"
+            -DLASERGAME_WIFI_PASSWORD=\"ci-test-wifi-only\"
+            -DLASERGAME_HOME_SSID=\"ci-test-network\"
+            -DLASERGAME_HOME_PASSWORD=\"ci-test-home-only\"
+
+  android:
+    name: Android tests, lint and APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - run: ./android/gradlew -p android testDebugUnitTest lintDebug assembleDebug
+        with:
+          # The obsolete default 'tools' package was removed from Google's SDK.
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Run tests and lint, then build the shared dashboard APK
+        run: ./android/gradlew -p android --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-reports
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: lasergame-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
