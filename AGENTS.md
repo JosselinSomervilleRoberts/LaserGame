@@ -134,6 +134,8 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 - Invalid identity, role, record, hash or boot checks stop the batch. Do not
   guess IDs, erase flash, upload an initializer or repeat an uncertain write.
   Repair only from a validated checkpoint matching the physical factory MAC.
+- For recovery of a known board, pass `--expected-id ID`; a different stored
+  identity must stop before programming, not be renamed or reprovisioned.
 - On journal-enabled firmware, an EEPROM-only restore is not sufficient: a
   newer valid journal can replace it on boot. Inspect the board-bound A/B
   records before recovery; never blindly erase their sectors or legacy data.
@@ -153,3 +155,6 @@ reports; checked USB and Wi-Fi uploads require a passing report. Preserve the
 Static fit is not runtime acceptance: verify fresh full monitoring after Main OTA.
 For Android changes, also run `./android/gradlew -p android testDebugUnitTest
 lintDebug assembleDebug` with JDK 17 and Android SDK 35.
+Deliver APKs as `LaserGame-<versionName>.apk` using the app's Gradle version,
+not the firmware version or `app-debug.apk`. Preserve the signing key and
+verify the shared file's name and hash.

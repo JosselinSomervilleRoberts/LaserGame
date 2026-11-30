@@ -116,5 +116,14 @@ class FlashCheckedTests(unittest.TestCase):
             with self.assertRaises(ValueError): uploader.validate_image(data, "target")
         with self.assertRaises(ValueError): uploader.inspect_config(config(), "gun")
 
+    def test_expected_identity_rejects_another_board_before_any_write(self):
+        tool = FakeTool()
+        with self.assertRaisesRegex(ValueError, "Expected target 17, found 20"):
+            uploader.flash_session(tool, tool.link, "target", image(),
+                                   lambda *_: self.fail("must not checkpoint another board"),
+                                   lambda *_: self.fail("must not boot another board"), expected_id=17)
+        self.assertNotIn("program", tool.events)
+        self.assertNotIn("normal_boot", tool.events)
+
 
 if __name__ == "__main__": unittest.main()

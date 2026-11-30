@@ -95,7 +95,7 @@ def boot_check(output, identity, version):
         raise ValueError("Firmware reported a startup/storage error")
 
 
-def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800):
+def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800, expected_id=None):
     version = validate_image(image, role)
     device = tool.ESP8266ROM(connection, 115200)
     device.connect()
@@ -107,6 +107,8 @@ def flash_session(tool, connection, role, image, checkpoint, capture, notify=lam
     device.flash_set_parameters(0x400000)
     before = bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES))
     identity = inspect_config(before, role)
+    if expected_id is not None and identity["id"] != expected_id:
+        raise ValueError(f"Expected {role} {expected_id}, found {identity['id']}; no firmware written")
     checkpoint(before, factory, identity)
     print(json.dumps({"stage": "identified", "factory": factory, **identity}), flush=True)
     notify(identity, "uploading", None)
@@ -139,7 +141,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
     parser.add_argument("--role", choices=("gun", "target"), required=True)
+    parser.add_argument("--expected-id", type=int, help="Refuse to program a different stored device ID")
     args = parser.parse_args()
+    if args.expected_id is not None and not 1 <= args.expected_id <= (9 if args.role == "gun" else 254):
+        raise ValueError("Invalid expected device ID")
     import serial
     from serial.tools import list_ports
     if args.port not in {p.device for p in list_ports.comports() if p.vid is not None}:
@@ -198,7 +203,7 @@ def main():
             pass  # UI observation failure is not permission to repeat a flash.
 
     try:
-        flash_session(esptool, connection, args.role, image, checkpoint, capture, notify)
+        flash_session(esptool, connection, args.role, image, checkpoint, capture, notify, expected_id=args.expected_id)
     finally:
         connection.close()
 

@@ -189,7 +189,9 @@ the roster cannot silently hide a live player or change a game's participants.
 ### Android
 
 Download the latest LaserGame APK from the Slack self-DM and open it on your
-phone. If Android asks, allow **Install unknown apps** for Slack or your file
+phone. Shared releases are named `LaserGame-<app-version>.apk`, for example
+`LaserGame-1.8.apk`; this is the Android app version, not firmware 4.3.
+If Android asks, allow **Install unknown apps** for Slack or your file
 manager, then install over the previous LaserGame app. Use the laptop-signed APK
 for updates; CI APKs use disposable debug keys and are not upgrades to that app.
 Join a gun Wi-Fi network or the same home Wi-Fi as Main. Auto selects the joined

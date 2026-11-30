@@ -40,6 +40,21 @@ remain 503. No USB port is present. The hotfix is build-ready but not installed;
 Main Gun 2 requires operator-connected checked USB recovery. No automatic
 ambiguous chunk, dispatch, serial-open or firmware retry was performed.
 
+Subsequent checked USB recovery completed on Gun 2, factory MAC
+`f4:cf:a2:ef:e9:7f`, with the same 549,248-byte hotfix. The firmware hash and
+unchanged full EEPROM sector were verified before one normal boot, on the same
+serial handle. `stage: complete` and exit 0 were observed. The optional
+`--expected-id 2` guard refused any different identity before programming.
+
+Home discovery and the full feed now recover at `192.168.1.19` on `Somerville`,
+Main 2/generation 7. Names, saved-kit flag, factory identity and rules remain
+reported; only Gun 2 is currently online. The old failed Wi-Fi job remains
+historical, not an active transfer or a claim of successful Wi-Fi installation.
+Connection acceptance is incomplete: one 30-read run had 28 successes/two
+timeouts; a subsequent 15-read run had 14 successes/one `TIMEOUT` after 3,005 ms.
+No reboot was observed in those runs. Full-fleet memory/load and reliable OTA
+remain unverified; do not claim the connection is fully fixed.
+
 ## Software 4.3 / console 1.8 · prepared, not deployed
 
 Verified on 2026-11-30: all nine C++ suites, 2,638 protocol checks, 18 Python
