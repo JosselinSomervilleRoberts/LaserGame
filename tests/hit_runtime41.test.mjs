@@ -19,6 +19,7 @@ test('actual lethal hit path deduplicates both targets and never confirms failed
 #include "score_ledger.h"
 #include "sound_events.h"
 #include "runtime_state42.h"
+#include "game_descriptor42.h"
 using namespace lasergame;
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard guard;return guard;}}
 uint32_t now41=1000;uint32_t millis(){return now41;}const uint32_t TIME_IMMUNE=200;
@@ -30,7 +31,7 @@ namespace lasergame{bool commitStorage(){++commits;if(!commitOkay)storageGuard()
 struct{uint8_t bytes[256]={};void write(size_t index,uint8_t value){bytes[index]=value;}}EEPROM;
 struct{bool writing()const{return false;}}usbConsole;
 struct{void println(const char*){}}Serial;
-struct{ArenaSettings arena;}fieldConsole;
+struct{ArenaSettings arena;GameDescriptor42 descriptor42;}fieldConsole;
 struct Radio{std::vector<Packet> packets;void send(const Mac&,const Packet& packet){packets.push_back(packet);}}radio;
 GunConnection connection;HitReceiver hitReceiver;ShotDedup shotDedup41;ScoreLedger scoreLedger41;Scores scores;Packet myData;
 uint16_t noticeRevision41[9]={};
@@ -46,7 +47,7 @@ ${block(source,'void estTouche(')}
 void receive(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == 10)')}}
 void receiveNotice(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == lasergame::AcceptedNotice)')}}
 Mac target(uint8_t id){Mac mac=gunMac(id);mac.bytes[4]=0x50;return mac;}
-void reset(){connection=GunConnection();connection.restore(0,target(17));connection.restore(1,target(18));connection.restoreCommitToken(123);for(auto& peer:connection.peers)peer.online=peer.validated=peer.committed=true;scoreLedger41.reset(5);scores.reset(5);hitReceiver=HitReceiver();shotDedup41.reset();radio.packets.clear();vie=9;started=vivant=true;isImmune=invincible=false;commits=sounds=notices=errors=0;commitOkay=true;storageGuard().failed=false;}
+void reset(){connection=GunConnection();connection.restore(0,target(17));connection.restore(1,target(18));connection.restoreCommitToken(123);for(auto& peer:connection.peers)peer.online=peer.validated=peer.committed=true;fieldConsole.descriptor42=GameDescriptor42();fieldConsole.descriptor42.participants=3;scoreLedger41.reset(5);scores.reset(5);hitReceiver=HitReceiver();shotDedup41.reset();radio.packets.clear();vie=9;started=vivant=true;isImmune=invincible=false;commits=sounds=notices=errors=0;commitOkay=true;storageGuard().failed=false;}
 void shoot(uint8_t seq,uint8_t side,uint8_t transport){Packet packet(Hit,encodeHit(encodeShot(2,1,1,0,0,seq),side,0));packet.term=transport;packet.inSession(5);receive({target(side==1?17:18),packet});}
 int count(uint8_t id){int n=0;for(const auto& packet:radio.packets)if(packet.idMessage==id)++n;return n;}
 int main(){

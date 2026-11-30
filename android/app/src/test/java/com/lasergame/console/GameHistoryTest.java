@@ -216,4 +216,79 @@ public class GameHistoryTest {
     assertEquals("game_200", games.getJSONObject(0).getString("id"));
     assertTrue(memory.bytes.length <= GameHistory.MAX_BYTES);
   }
+  private static JSONObject policyResult(String id, int version) throws Exception {
+    JSONObject game = result(id).put("version", version);
+    JSONObject first = game.getJSONArray("players").getJSONObject(0);
+    JSONObject second = new JSONObject(first.toString()).put("id", 2).put("name", "PAM");
+    JSONObject third = new JSONObject(first.toString())
+                           .put("id", 3)
+                           .put("name", "JIM")
+                           .put("team", 1)
+                           .put("score", 150);
+    game.getJSONArray("players").put(second).put(third);
+    game.put("winner", new JSONObject().put("kind", "team").put("id", version == 2 ? 0 : 1));
+    if (version == 2)
+      game.put("teamPolicy", "all-teams");
+    return game;
+  }
+  @Test
+  public void newTeamZeroAggregatesWhileLegacySoloOutcomesStaySeparate() throws Exception {
+    JSONObject legacy = GameHistory.validate(policyResult("legacy", 1));
+    JSONObject modern = GameHistory.validate(policyResult("modern", 2));
+    assertEquals(1, legacy.getJSONObject("winner").getInt("id"));
+    assertFalse(legacy.has("teamPolicy"));
+    assertEquals(0, modern.getJSONObject("winner").getInt("id"));
+    assertEquals("team", modern.getJSONObject("winner").getString("kind"));
+    assertEquals("all-teams", modern.getString("teamPolicy"));
+    // A custom SOLO-labelled catalogue does not turn team zero back into singleton players.
+    assertEquals("SOLO", modern.getJSONArray("teams").getJSONObject(0).getString("name"));
+    Memory memory = new Memory();
+    GameHistory history = new GameHistory(memory);
+    history.append(legacy.toString());
+    history.append(modern.toString());
+    JSONObject document = new GameHistory(memory).read();
+    assertEquals(1, document.getInt("version"));
+    assertEquals(2, document.getJSONArray("games").length());
+    JSONObject storedLegacy = document.getJSONArray("games").getJSONObject(0);
+    if (storedLegacy.getInt("version") != 1)
+      storedLegacy = document.getJSONArray("games").getJSONObject(1);
+    assertEquals(legacy.toString(), storedLegacy.toString());
+  }
+  @Test
+  public void historyPolicyIsExplicitAndImmutableForEachGameId() throws Exception {
+    Memory memory = new Memory();
+    GameHistory history = new GameHistory(memory);
+    history.append(policyResult("same", 1).toString());
+    byte[] old = memory.bytes.clone();
+    assertThrows(
+        IllegalArgumentException.class, () -> history.append(policyResult("same", 2).toString()));
+    assertArrayEquals(old, memory.bytes);
+    for (Object policy : new Object[] {"zero-is-solo", true, JSONObject.NULL}) {
+      JSONObject bad = policyResult("bad", 2).put("teamPolicy", policy);
+      assertThrows(IllegalArgumentException.class, () -> GameHistory.validate(bad));
+    }
+    JSONObject missing = policyResult("missing", 2);
+    missing.remove("teamPolicy");
+    assertThrows(IllegalArgumentException.class, () -> GameHistory.validate(missing));
+    JSONObject disguised = policyResult("legacy", 1).put("teamPolicy", "all-teams");
+    assertThrows(IllegalArgumentException.class, () -> GameHistory.validate(disguised));
+    JSONObject wrong = policyResult("winner", 2)
+                           .put("winner", new JSONObject().put("kind", "player").put("id", 1));
+    assertThrows(IllegalArgumentException.class, () -> GameHistory.validate(wrong));
+  }
+  @Test
+  public void newLivesResultsAllowTeamZeroWinnerButNeverInventUnknownAffiliation()
+      throws Exception {
+    JSONObject game = policyResult("lives", 2).put("mode", "lives");
+    game.getJSONObject("rules").put("mode", "lives").put("lives", 5).put("minutes", 0);
+    JSONArray players = game.getJSONArray("players");
+    players.getJSONObject(0).put("lives", 1);
+    players.getJSONObject(1).put("lives", 0);
+    players.getJSONObject(2).put("lives", 0);
+    assertEquals(0, GameHistory.validate(game).getJSONObject("winner").getInt("id"));
+    players.getJSONObject(0).put("team", JSONObject.NULL);
+    assertThrows(IllegalArgumentException.class, () -> GameHistory.validate(game));
+    game.put("outcomeComplete", false).put("winner", JSONObject.NULL);
+    assertTrue(GameHistory.validate(game).isNull("winner"));
+  }
 }

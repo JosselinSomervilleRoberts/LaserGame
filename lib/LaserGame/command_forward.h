@@ -69,7 +69,7 @@ class CommandReceiver41 {
     const uint32_t all = chunks == 32 ? UINT32_MAX : (1u << chunks) - 1;
     if (mask != all || packet.value != controlCrc41(bytes, used)) return false;
     ControlView41 command;
-    if (!decodeControl42(bytes, used, command) || command.request != request) {
+    if (!decodeControl43(bytes, used, command) || command.request != request||command.expectedMain!=owner||command.expectedMainTerm!=generation) {
       cancel();
       return false;
     }
@@ -101,8 +101,8 @@ class CommandSender41 {
   bool begin(const uint8_t* data, size_t size, uint8_t peer, uint32_t generation, uint32_t now,
              uint32_t timeout = 3000) {
     ControlView41 command;
-    if (size > sizeof(bytes) || !decodeControl42(data, size, command) || peer < 1 || peer > 9 ||
-        !generation || !timeout || timeout > 6000)
+    if (size > sizeof(bytes) || !decodeControl43(data, size, command) || peer < 1 || peer > 9 ||
+        !generation ||command.expectedMainTerm!=generation||!timeout || timeout > 6000)
       return false;
     memcpy(bytes, data, size);
     used = size;

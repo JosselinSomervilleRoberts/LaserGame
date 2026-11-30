@@ -12,12 +12,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Bounded decoder: older diagnostic frames stay readable; 4.2 uses CRC-protected LGM3. */
+/** Bounded versioned decoder. Legacy team zero remains SOLO, independently of catalogue colours. */
 final class MonitorWire {
   static final String MIME = "application/vnd.lasergame.monitor";
   static final int HEADER = 136, DEVICE = 56, DEVICE_V2 = 76, PROFILE = 212, EVENT = 21,
-                   HEADER_V3 = 164, DEVICE_V3 = 96, PROFILE_V3 = 248, MAX_DEVICES = 40,
-                   MAX_BYTES = 4994;
+                   HEADER_V3 = 164, HEADER_V4 = 168, DEVICE_V3 = 96, PROFILE_V3 = 248,
+                   MAX_DEVICES = 40, MAX_BYTES = 4998;
   static boolean validJsonPages(int pages) {
     return pages >= 1 && pages <= (MAX_DEVICES + 7) / 8;
   }
@@ -26,11 +26,13 @@ final class MonitorWire {
     if (bytes == null || bytes.length < HEADER || bytes.length > MAX_BYTES)
       throw invalid("length");
     Frame f = new Frame(bytes);
-    if (f.u8(0) != 'L' || f.u8(1) != 'G' || f.u8(2) != 'M' || f.u8(3) < 1 || f.u8(3) > 3)
+    if (f.u8(0) != 'L' || f.u8(1) != 'G' || f.u8(2) != 'M' || f.u8(3) < 1 || f.u8(3) > 4)
       throw invalid("magic/version");
     int version = f.u8(3);
-    boolean modern = version >= 2, latest = version == 3;
-    int headerSize = latest ? HEADER_V3 : HEADER,
+    boolean modern = version >= 2, latest = version >= 3, current = version == 4;
+    int headerSize = current ? HEADER_V4
+        : latest             ? HEADER_V3
+                             : HEADER,
         recordSize = latest ? DEVICE_V3
         : modern            ? DEVICE_V2
                             : DEVICE;
@@ -50,9 +52,10 @@ final class MonitorWire {
     int host = f.u8(8), main = f.u8(9), channel = f.u8(10), flags = f.u16(12);
     if (!ApiPolicy.hostId(host) || !ApiPolicy.hostId(main) || channel < 1 || channel > 13
         || f.u8(11) != 5
-        || f.u16(14) < (latest ? 402
-                   : modern    ? 401
-                               : 400)
+        || f.u16(14) < (current ? 403
+                   : latest     ? 402
+                   : modern     ? 401
+                                : 400)
         || f.u32(16) == 0 || (flags & ~15) != 0 || f.u8(95) != 0 || f.u16(126) != profileSize
         || (modern ? f.u16(134) > 255 : f.u16(134) != 0) || (f.u8(116) & ~3) != 0 || f.u8(94) > 5
         || f.u8(23) > 3 || f.u32(100) > f.u32(104) || f.u32(108) > f.u32(112))
@@ -83,8 +86,13 @@ final class MonitorWire {
     result.put("pages", 1);
     result.put("lastFlashToken", flashToken);
     result.put("match", f.u16(20));
+    result.put("setup",
+        values("known", false, "busy", null, "failed", null, "errorCode", null, "mask", null,
+            "requestId", null));
+    if (!latest)
+      result.put("meta", values("teamPolicy", "zero-is-solo"));
     if (modern) {
-      result.put("controlVersion", latest ? 2 : 1);
+      result.put("controlVersion", current ? 3 : latest ? 2 : 1);
       result.put("clockEpoch", f.u16(134));
     }
     result.put("radioIdentity",
@@ -120,7 +128,7 @@ final class MonitorWire {
     if (modern)
       result.put("arena", arena);
     if (latest)
-      descriptor(f, result, arena, ssidAt, homeLength, apLength);
+      descriptor(f, result, arena, ssidAt, homeLength, apLength, current);
     for (int i = 0; i < devices; i++) {
       int at = headerSize + i * recordSize;
       Map<String, Object> report = device(f, at, modern, latest);
@@ -211,10 +219,11 @@ final class MonitorWire {
     if (namesRevision == 0 || teamsRevision == 0 || rulesRevision == 0
         || latest && f.u32(revisionsAt + 12) == 0)
       throw invalid("profile revisions");
-    Map<String, Object> result = values("names", names, "teams", teams, "rules",
-        latest ? ControlWire.rules(f.bytes, at + 168) : ControlWire.rules41(f.bytes, at + 168),
-        "revisions",
-        values("names", namesRevision, "teams", teamsRevision, "rules", rulesRevision));
+    Map<String, Object> result =
+        values("names", names, "teams", teams, "teamPolicy", "zero-is-solo", "rules",
+            latest ? ControlWire.rules(f.bytes, at + 168) : ControlWire.rules41(f.bytes, at + 168),
+            "revisions",
+            values("names", namesRevision, "teams", teamsRevision, "rules", rulesRevision));
     if (latest) {
       result.put("defaults", ControlWire.rules(f.bytes, at + 200));
       @SuppressWarnings("unchecked")
@@ -225,12 +234,13 @@ final class MonitorWire {
   }
   @SuppressWarnings("unchecked")
   private static void descriptor(Frame f, Map<String, Object> result, Map<String, Object> arena,
-      int at, int homeLength, int apLength) {
+      int at, int homeLength, int apLength, boolean current) {
     int flags = f.u16(140), descriptor = f.u8(143), mask = f.u16(160);
     long revision = f.u32(136), low = f.u32(152), high = f.u32(156);
     boolean known = (descriptor & 1) != 0, adminKnown = (flags & 2) != 0;
     if ((flags & ~3) != 0 || (descriptor & ~3) != 0 || (descriptor & 2) != 0 && !known
-        || f.u8(142) > 1 || f.u8(148) != 2 || f.u8(151) != 0 || f.u16(162) != 0
+        || f.u8(142) > 1 || f.u8(148) != (current ? 3 : 2)
+        || !current && (f.u8(151) != 0 || f.u16(162) != 0)
         || mask > 511 || revision > 0xffffff || adminKnown && revision == 0
         || !known && (low != 0 || high != 0 || mask != 0)
         || known && (high >>> 24 < 1 || high >>> 24 > 9 || (low & 0xffffff) == 0
@@ -240,11 +250,35 @@ final class MonitorWire {
     Map<String, Object> revisions = (Map<String, Object>) arena.get("revisions");
     if (f.u32(144) == 0 || f.u32(144) != ((Number) revisions.get("rules")).longValue())
       throw invalid("rules revision");
+    int policy = current ? f.u8(151) : 0;
+    if (!known && (policy & 2) != 0)
+      throw invalid("unknown descriptor policy");
+    if (current) {
+      boolean setupKnown = (policy & 4) != 0, busy = (policy & 8) != 0, failed = (policy & 16) != 0;
+      int error = policy >>> 5, pending = f.u16(162);
+      long requestId = f.u32(164);
+      if (pending > 511 || error > 6 || busy && failed
+          || !setupKnown && ((policy & 248) != 0 || pending != 0 || requestId != 0)
+          || setupKnown
+              && (busy         ? error != 0 || pending == 0 || requestId == 0
+                      : failed ? error == 0 || pending == 0 || requestId == 0
+                               : error != 0 || pending != 0))
+        throw invalid("setup state");
+      result.put("setup",
+          values("known", setupKnown, "busy", setupKnown ? busy : null, "failed",
+              setupKnown ? failed : null, "errorCode", setupKnown ? error : null, "mask",
+              setupKnown ? pending : null, "requestId", setupKnown ? requestId : null));
+    }
+    arena.put("teamPolicy", (policy & 1) != 0 ? "all-teams" : "zero-is-solo");
     result.put("meta",
         values("descriptorKnown", known, "gameId",
             known ? String.format(Locale.ROOT, "%08x%08x", high, low) : null, "gameEnded",
             known ? (descriptor & 2) != 0 : null, "participantMask", known ? mask : null, "mode",
-            known ? f.u8(142) == 0 ? "score" : "lives" : null, "rulesRevision", f.u32(144)));
+            known ? f.u8(142) == 0 ? "score" : "lives" : null, "rulesRevision", f.u32(144),
+            "teamPolicy",
+            current && !known       ? null
+                : (policy & 2) != 0 ? "all-teams"
+                                    : "zero-is-solo"));
     result.put("globalAdmin",
         values("known", adminKnown, "revision", adminKnown ? revision : null, "paused",
             adminKnown ? (flags & 1) != 0 : null));

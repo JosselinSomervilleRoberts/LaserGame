@@ -80,7 +80,7 @@ struct DisplayView41 {
   uint8_t gun = 1, main = 1, team = 0, frontId = 0, backId = 0, ammo = 0, capacity = 40;
   uint16_t respawns = 0;
   const char* name = "PLAYER";
-  const char* teamName = "SOLO";
+  const char* teamName = "PINK";
   const char* otherName = "UNKNOWN";
   bool front = false, back = false;
   bool playing = false, alive = true, clockKnown = false, untimed = false, reloading = false,

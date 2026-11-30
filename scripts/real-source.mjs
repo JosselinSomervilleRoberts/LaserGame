@@ -4,6 +4,18 @@ import {CONTROL_MIME,ACK_MIME,decodeCommand,decodeAck,ACK_MESSAGES} from '../web
 export class ConnectionError extends Error {
   constructor(code,message) { super(message); this.code=code; }
 }
+export function gameControlReady43(data){
+  if(data?.controlVersion!==3||data.arena?.teamPolicy!=='all-teams'||data.mainReady!==true)return false;
+  if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>9)return false;
+  const version=typeof data.firmware==='string'&&/^(\d+)\.(\d{1,2})$/.exec(data.firmware);
+  if(data.firmware!==undefined&&!version)return false;
+  const host=data.devices?.find(d=>d.kind==='gun'&&d.id===data.hostPlayer);
+  const code=version?Number(version[1])*100+Number(version[2]):host?.firmwareCode;
+  if(!Number.isInteger(code)||code<403||code>65535)return false;
+  if(data.hostPlayer===data.mainPlayer)return true;
+  const main=data.devices?.find(d=>d.kind==='gun'&&d.id===data.mainPlayer);
+  return !!main?.online&&main.statusFresh!==false&&main.protocol===5&&Number.isInteger(main.firmwareCode)&&main.firmwareCode>=403&&main.firmwareCode<=65535;
+}
 function transportError(error) {
   if(error instanceof ConnectionError)return error;
   const code=error.cause?.code??error.code;
@@ -74,6 +86,8 @@ export function mergeSnapshotPage(data,next,page){
 async function requestOne(config,path,{method='GET',body,headers={}}={}) {
   let response;
   const command=path==='/api/command'&&method==='POST'?decodeCommand(body):null;
+  if(command?.version===3&&config.mainPlayer!==undefined&&(command.mainPlayer!==config.mainPlayer||command.mainTerm!==config.mainTerm))
+    throw new ConnectionError('SOURCE_CHANGED','Main changed before dispatch; nothing was sent');
   const imageBegin=method==='POST'&&path==='/api/image'&&config.password&&new URLSearchParams(body).has('kind');
   const cacheWrite=method==='POST'&&config.password&&['/api/image','/api/chunk','/api/blob'].includes(path);
   try {
@@ -84,7 +98,7 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
   }
   if(command){
     const mime=(response.headers.get('Content-Type')??'').split(';')[0].trim().toLowerCase();
-    if(mime!==ACK_MIME){await response.body?.cancel();throw new ConnectionError(response.status===404?'UPGRADE_REQUIRED':'INVALID_RESPONSE','The gun did not return a 4.1 command acknowledgement');}
+    if(mime!==ACK_MIME){await response.body?.cancel();throw new ConnectionError(response.status===404?'UPGRADE_REQUIRED':'INVALID_RESPONSE','The gun did not return a matching versioned command acknowledgement');}
     let ack;try{ack=decodeAck(await readBoundedBytes(response),command.version);}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
     if(ack.requestId!==command.requestId||ack.status!==response.status)throw new ConnectionError('INVALID_RESPONSE','Command acknowledgement did not match the request');
     return {status:ack.status,text:JSON.stringify({...ack,...(ack.code?{error:{code:'ACK_'+ack.code,message:ACK_MESSAGES[ack.code]}}:{})})};
@@ -94,7 +108,7 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
     if(mime!==MONITOR_MIME){await response.body?.cancel();throw new ConnectionError('INVALID_RESPONSE','The compact monitor returned the wrong content type');}
     let bytes;try{bytes=await readBoundedBytes(response);}catch(error){throw transportError(error);}
     let data;try{data=decodeMonitor(bytes);}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
-    if(path==='/api/result'&&(!data.meta?.gameEnded||!data.meta?.gameId||data.controlVersion!==2))throw new ConnectionError('INVALID_RESPONSE','Stored result is not an ended 4.2 game');
+    if(path==='/api/result'&&(!data.meta?.gameEnded||!data.meta?.gameId||![2,3].includes(data.controlVersion)))throw new ConnectionError('INVALID_RESPONSE','Stored result is not an ended versioned game');
     const text=JSON.stringify(data);validateSnapshot(response.status,text);
     return {status:response.status,text};
   }
@@ -120,7 +134,8 @@ export async function requestHost(config,path,options={}) {
   }
   const text=JSON.stringify(data);
   if(Buffer.byteLength(text)>65536)throw new ConnectionError('RESPONSE_TOO_LARGE','Combined snapshot exceeded 64 KB');
-  config.controlVersion=[1,2].includes(data.controlVersion)?data.controlVersion:0;
+  config.controlVersion=[1,2,3].includes(data.controlVersion)?data.controlVersion:0;
+  config.mainPlayer=data.mainPlayer;config.mainTerm=data.mainTerm;
   if(monitoring&&!fallback&&data.compactMonitor===true){
     if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>9||!Number.isInteger(data.mainTerm)||data.mainTerm<1||data.mainTerm>0xffffffff)throw new ConnectionError('INVALID_RESPONSE','Compact capability has no valid host/Main identity');
     if(Number.isInteger(config.player)&&config.player!==data.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','The monitor gun identity changed');

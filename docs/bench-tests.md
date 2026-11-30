@@ -8,7 +8,9 @@ actually completed. Do not mark a box merely because its host test passed.
 
 Use one updated gun and its updated, reciprocal front/back kit. Keep games stopped.
 
-- [ ] Verify physical labels, firmware 4.2, unique IDs, sibling IDs and position.
+- [ ] Verify physical labels, firmware 4.3, unique IDs, sibling IDs and position.
+      Complete the gun/front/back update before testing IR version 2; mixed
+      legacy equipment must not start a current game.
 - [ ] Shoot the front, then repeat a fresh pairing through the rear. Both direct
       gun links become online; an unrelated target cannot occupy the rear slot.
 - [ ] Pairing shots make the normal shot sound without consuming ammo. Only the
@@ -55,10 +57,13 @@ Damage tests require two complete kits: self-hits are ignored.
       revival. Check explicit revival of an exhausted Lives player.
 - [ ] Test enemy/friendly kills and +100/−50 attacker, default −50 victim points. Use the
       same team with different colors, and different teams with the same color.
-      Team 0 is free-for-all. Test friendly fire on/off.
-- [ ] New round resets scores; joining/recovering the same round preserves them.
+      Team 0/PINK is a real shared side. Test friendly fire on/off for team 0 too.
+- [ ] New round resets scores; reconnecting an original participant preserves them.
       Reboot a participant: alive/respawns remain saved, countdown recovers
       from a live same-match participant and never restarts at full duration.
+- [ ] Keep a gun off/unselected at Start, then power it on. It must not join the
+      active participant mask or damage that match by sending a shot. Original
+      missing participants remain Awaiting report, not newly invented rows or lives.
 - [ ] Edit front/back kill awards and death points during a round: previous
       points stay fixed and new accepted events use new prices. Delayed cumulative
       credit must not repeat confirmation audio.
@@ -68,6 +73,13 @@ Damage tests require two complete kits: self-hits are ignored.
 - [ ] Change a player's team during a round: applied affiliation/colour updates,
       but scores, lives, ammo and timers do not reset. Stale lobby/other-match
       assignments are rejected. Team confirmation follows applied telemetry.
+- [ ] In the lobby, run Free for all with eight fresh selected guns. Each gets a
+      distinct real team 0–7, including PINK; confirm Main's exact setup request ID,
+      idle/nonfailed/zero-mask status and actual applied teams before Start.
+- [ ] Repeat an unchanged setup: no new configuration flash writes. Try an offline
+      selected gun, duplicate team, ninth gun and stale Main/catalogue: refuse before
+      dispatch. Interrupt a valid setup: show unresolved guns and retain applied teams,
+      release busy within 20 seconds, and never rollback or retry a new ticket silently.
 - [ ] Run Score and Lives rounds. Score uses a timer; Lives shows remaining lives,
       not HP. Manual Lives stop with several surviving sides is a draw. Offline
       or disabled players are not treated as eliminated. Confirmed stop/end opens
@@ -115,13 +127,21 @@ Damage tests require two complete kits: self-hits are ignored.
       Brief busy replies do not flicker the whole roster; sustained loss expires.
 - [ ] HTTP game controls need no second password but reject missing control
       header, malformed players/actions, stale devices and conflicting revisions.
+      Queued LGC3 frames preserve expected Main ID/generation; change Main while
+      collecting/queuing a request and verify no rewritten dispatch or false success.
       Shared rules/catalogue/name/team edits are hot; changing mode is lobby-only.
       USB/image operations reject incorrect private credentials.
 - [ ] Use enough equipment to require multiple snapshot pages. All players remain
       visible; source/Main changes during collection cannot mix incompatible reports.
-- [ ] Monitor 40 devices through LGM3; stale measurements are null, not zero.
-      Verify older equipment can be diagnosed but cannot start a 4.2 round.
+- [ ] Monitor 40 devices through LGM4; stale measurements are null, not zero.
+      Verify LGM1/LGM2/LGM3 diagnostics and stored LGM3 results remain readable,
+      but older equipment/control frames cannot start a 4.3 round.
       Factory MAC/sibling reports match physical labels, never logical-MAC guesses.
+- [ ] Verify explicit arena/descriptor policy and full setup request IDs. Unknown
+      policy must not become SOLO or a winner. Old version-1 history keeps its
+      original winners/colours; new version-2 results aggregate real team 0 correctly.
+      Stopping an old descriptor without a verified end profile reports unavailable
+      once, without fabricated results or repeated polling.
 - [ ] Auto prefers USB, joined gun Wi-Fi, then home discovery. First serial open
       requires reset consent; a failing plug is not reopened every retry. Check
       gear/Refresh, phone info taps and desktop/tablet/phone rule/result layouts.
@@ -134,6 +154,10 @@ Damage tests require two complete kits: self-hits are ignored.
 - [ ] Create, edit, select and delete a preset on laptop and Android. Reopen the
       app and confirm persistence. Selection/Save must not change live rules;
       only Apply sends a packed command. Demo never changes real presets.
+- [ ] Edit `config/guns.json`, refresh/rebuild, and verify eight configured IDs
+      1–5/7–9 without renumbering or erasing custom names. An observed unregistered
+      gun remains visible. Check inline player fields, four-card desktop roster,
+      even-team slim clock strip, odd-team tiles and the larger update selection.
 
 ## Firmware relay
 
@@ -145,8 +169,10 @@ Perform only with explicit update authorization, stopped games and stable power.
       flash space, digest verification and refusal to format unknown storage.
 - [ ] One receiver transfers/flashes/reboots at a time, Main last. Progress
       indicates its actual phase; only a fresh verified job/build report earns success.
-- [ ] Bootstrap a 4.0 Main alone first, then update receivers through the new
-      4.2 Main. Later batches keep Main last.
+- [ ] Bootstrap a pre-4.3 Main alone first, then update receivers through the new
+      4.3 Main. Verify its one-time generation advance using the same host,
+      matching job/flash token and expected recovered firmware. Other Main changes
+      or a second advance must fail closed. Later batches keep Main last.
 - [ ] Wrong role/password, failed chunks, missing receiver and interrupted transfer
       stop remaining jobs. Click the failed row for phase/error details.
 - [ ] Restart laptop/Main between phases: the interrupted job is not silently
@@ -156,6 +182,10 @@ Perform only with explicit update authorization, stopped games and stable power.
 - [ ] On an explicitly backed-up bench board, interrupt an inactive configuration
       bank write and mirror recovery. A/B selects valid old/new data; active copy
       and legacy 0x3f9000 remain untouched. Unknown banks refuse automatic format.
+- [ ] Interrupt SF43 ticket reservation, setup intent and phase-4 policy migration.
+      Reboot preserves the high-water/unresolved selection, marks interrupted setup,
+      and neither skips nor repeats Main's generation advance. Old administration
+      packets/ACKs cannot undo a later committed ticket or restart a new match.
 - [ ] Force a recoverable receiver network failure: old radio/API resumes once,
       Main receives the exact failed token promptly. Unsafe faults remain blocked
       after the five-second error and are not hidden by a transfer screen.

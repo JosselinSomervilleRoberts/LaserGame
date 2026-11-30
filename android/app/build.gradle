@@ -6,14 +6,24 @@ android {
         applicationId 'com.lasergame.console'
         minSdk 29
         targetSdk 35
-        versionCode 8
-        versionName '1.7'
+        versionCode 9
+        versionName '1.8'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('dashboard')
     sourceSets.test.resources.srcDir '../../tests/fixtures'
 }
+def repositoryRoot = rootProject.projectDir.parentFile
+tasks.register('equipmentConfig', Exec) {
+    workingDir repositoryRoot
+    commandLine 'node', 'scripts/sync-equipment.mjs'
+    inputs.files(new File(repositoryRoot, 'config/guns.json'),
+                 new File(repositoryRoot, 'scripts/sync-equipment.mjs'))
+    outputs.files(new File(repositoryRoot, 'web/equipment-config.mjs'),
+                  new File(repositoryRoot, 'lib/LaserGame/equipment_defaults.h'))
+}
 tasks.register('dashboardAssets', Sync) {
+    dependsOn 'equipmentConfig'
     from '../../web'
     include '*.html', '*.css', '*.js', '*.mjs'
     into layout.buildDirectory.dir('dashboard')

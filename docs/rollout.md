@@ -1,5 +1,37 @@
 # Deployment checks
 
+## Software 4.3 / console 1.8 · prepared, not deployed
+
+Verified on 2026-11-30: all nine C++ suites, 2,638 protocol checks, 18 Python
+tests and 343 JavaScript regressions. All five ESP8266 environments built.
+Android 1.8/code 9 passes 82 unit tests, lint and assembly. Eight actual C++
+LGM4 snapshots match Node/Java field-for-field, including caller-scoped controls
+and setup request IDs. All eleven packaged assets match the frozen website;
+ZIP/signature checks pass and the signer matches the delivered 1.7 APK.
+
+Prepared artifacts:
+
+- Gun 403: 541,424 bytes; SHA256
+  `43c9a91e8e0d5f112a2dd72c31eec3ac3d09d0a90eb576a72f9b64d3bc0d008e`.
+- Target 403: 437,504 bytes; SHA256
+  `771482abb133e1b55d099eae1cfd133ee9c2dc8e628d630a684d8ac72845dce1`.
+- APK 1.8/code 9: 215,002 bytes; SHA256
+  `9db5c8a1fd1ff09468e69252b9c35f1140a88a458e622008de5519bae30ae422`.
+
+Browser checks cover the compact desktop dialogs, eight configured IDs without
+Gun 6/Angela placeholders, eight real team colours, odd/even timer layouts,
+team-0 aggregation/results and a new Lives round. The local macOS 1.8 bundle
+was rebuilt, reinstalled and signature-verified. APK delivery is pending.
+These checks do not prove a physical phone install, LEDs, RF/IR or fleet OTA.
+
+No hardware was flashed, reset or provisioned in this software pass. Bootstrap
+an older Main alone to 4.3 first, verify its exact self-update token and one
+migration generation advance, reconnect, then update receivers. Subsequent
+batches keep Main last. New games require Main, every participant gun and both
+targets on 4.3; IR version 2 isolates old shots. Complete the current bench
+checklist before calling it field-tested. The reported phone installation
+failure remains undiagnosed; do not uninstall or erase local data as a generic fix.
+
 ## Software 4.2 · prepared, not deployed
 
 Verified on 2026-11-30: all eight C++ suites (2,638 protocol checks), 18 Python

@@ -93,6 +93,7 @@ struct Cache{
  bool chunkBytes(uint32_t at,const uint8_t* data,size_t n){assert(at==received);++writes;if(onWrite)onWrite();bytes.assign(data,data+n);received+=n;return true;}
 };
 struct Context{
+ bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}
  DeferredApiResponse* pendingHttpWrite=nullptr;FormFields pendingHttpFields;uint8_t pendingHttpRoute=0;bool httpWriteRunning=false;
  AsyncWebServerRequest* pendingBlobRequest=nullptr;uint8_t pendingBlobBytes[1024]={};uint32_t pendingBlobOffset=0;size_t pendingBlobSize=0,pendingBlobUsed=0;bool pendingBlobValid=false;
  uint8_t selfId=9;struct{uint8_t id=9;}role;struct{bool anyPlaying(uint32_t){return false;}}fleet;Cache cache;
@@ -104,6 +105,7 @@ struct Context{
 };
 int main(){
  uint8_t data[1024],other[1024];memset(data,233,sizeof(data));memset(other,7,sizeof(other));
+ {Context c;AsyncWebServerRequest r;c.teamSetup=true;c.httpBlobBody(&r,data,1024,0,1024);c.httpBlob(&r);assert(r.status==409&&c.setupChecks==1&&!r.response&&c.cache.writes==0);c.serviceHttpWrites();assert(c.cache.writes==0);r.disconnect();assert(!c.pendingBlobRequest);}
  {Context c;AsyncWebServerRequest r;c.httpBlobBody(&r,data,300,0,1024);c.httpBlobBody(&r,data+300,724,300,1024);assert(c.cache.writes==0);c.httpBlob(&r);assert(r.response&&!r.response->ready&&c.cache.writes==0);c.serviceHttpWrites();assert(c.cache.writes==1&&c.cache.received==1024&&c.cache.bytes.front()==233);assert(r.response->ready&&r.response->status==200&&!c.pendingBlobRequest&&!c.pendingHttpWrite);c.serviceHttpWrites();assert(c.cache.writes==1);}
  {Context c;AsyncWebServerRequest r;c.httpBlobBody(&r,data,1024,0,1024);r.disconnect();c.serviceHttpWrites();assert(c.cache.writes==0&&!c.pendingBlobRequest);}
  {Context c;AsyncWebServerRequest r;c.httpBlobBody(&r,data,1024,0,1024);c.httpBlob(&r);r.disconnect();c.serviceHttpWrites();assert(c.cache.writes==0&&!c.pendingHttpWrite&&!c.pendingBlobRequest);}

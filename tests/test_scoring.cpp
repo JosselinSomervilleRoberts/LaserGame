@@ -68,9 +68,9 @@ int main() {
   assert(shooterPoints.points()==0 && shooter.kills()==0 && !shooter.receive(2,cumulative));
   assert(!shooterPoints.receive(2,1,earned));
   assert(!validGamePacket(Packet(Game,2).inSession(123),124));
-  assert(validGamePacket(Packet(Game,2).inSession(124),124));
+  assert(validGamePacket(Packet(Game,(2u<<8)|130).inSession(124),124));
   assert(!validGamePacket(Packet(Game,1),124));
-  assert(validGamePacket(Packet(Game,1).inSession(125),124));
+  assert(validGamePacket(Packet(Game,(3u<<8)|129).inSession(125),124));
   auto legacyStart=Packet(Game,1).inSession(125);legacyStart.reserved[0]=3;
   assert(!validGamePacket(legacyStart,124));
   victim.enemyDeaths=UINT16_MAX;

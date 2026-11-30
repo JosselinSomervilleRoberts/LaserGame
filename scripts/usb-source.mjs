@@ -3,7 +3,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {ConnectionError,validateSnapshot,snapshotPages,mergeSnapshotPage} from './real-source.mjs';
 import {decodeCommand,ACK_MESSAGES} from '../web/control-wire.mjs';
-import {decodeMonitor} from './monitor-wire.mjs';
+import {decodeMonitor,MONITOR_V4_MAX_BYTES} from './monitor-wire.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const bridge=fileURLToPath(new URL('./usb_bridge.py',import.meta.url));
 export function listUsbPorts(){return new Promise((resolve,reject)=>{
@@ -37,7 +37,7 @@ export class UsbSource {
       const result=await this.request('/api/monitor',{method,body,connect});
       if(result.status===404){this.compactMonitor=false;return this.request(path,{method,body,connect});}
       if(result.status!==200)validateSnapshot(result.status,result.text);
-      let data;try{const value=JSON.parse(result.text).monitor;if(typeof value!=='string'||value.length%2||value.length>9988||!/^[0-9a-f]+$/i.test(value))throw new Error('Invalid USB monitor hex');data=decodeMonitor(Buffer.from(value,'hex'));}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
+      let data;try{const value=JSON.parse(result.text).monitor;if(typeof value!=='string'||value.length%2||value.length>MONITOR_V4_MAX_BYTES*2||!/^[0-9a-f]+$/i.test(value))throw new Error('Invalid USB monitor hex');data=decodeMonitor(Buffer.from(value,'hex'));}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
       if(this.player!==undefined&&this.player!==data.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','USB monitor identity changed');
       this.player=data.hostPlayer;this.compactMonitor=true;this.controlVersion=data.controlVersion??0;result.text=JSON.stringify(data);return result;
     }
@@ -52,9 +52,9 @@ export class UsbSource {
       this.process.stdin.write(JSON.stringify({id,password:this.password,path,method,body:String(body),connect})+'\n');
     });
     if(path==='/api/result'&&method==='GET'&&result.status===200){
-      let data;try{const hex=JSON.parse(result.text).monitor;if(typeof hex!=='string'||hex.length%2||hex.length>9988||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid result frame');data=decodeMonitor(Buffer.from(hex,'hex'));}
+      let data;try{const hex=JSON.parse(result.text).monitor;if(typeof hex!=='string'||hex.length%2||hex.length>MONITOR_V4_MAX_BYTES*2||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid result frame');data=decodeMonitor(Buffer.from(hex,'hex'));}
       catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
-      if(data.controlVersion!==2||!data.meta?.gameEnded||!data.meta?.gameId)throw new ConnectionError('INVALID_RESPONSE','Stored result is not a terminal 4.2 game');
+      if(![2,3].includes(data.controlVersion)||!data.meta?.gameEnded||!data.meta?.gameId)throw new ConnectionError('INVALID_RESPONSE','Stored result is not a terminal versioned game');
       result.text=JSON.stringify(data);return result;
     }
     if(command){

@@ -15,6 +15,7 @@ test('stored result validator checks actual terminal LGM3 length, descriptor, pr
 #include <string>
 #include <vector>
 #include "game_descriptor42.h"
+#include "team_setup43.h"
 using namespace lasergame;using std::min;
 struct File {
  std::vector<uint8_t> bytes;size_t at=0;bool shortRead=false;size_t largest=0;
@@ -38,7 +39,7 @@ int main(int argc,char** argv){assert(argc==2);std::ifstream input(argv[1]);std:
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-Ilib/LaserGame','-o','.build/test_result_snapshot','-'],{input:cpp});execFileSync('.build/test_result_snapshot',[fixture]);
 });
 test('actual result cache freezes end settings, settles once, writes bounded chunks and preserves the previous commit on interruption',()=>{
-  mkdirSync('.build',{recursive:true});const fixture=new URL('./fixtures/monitor-v3-40-score-fresh-ended.hex',import.meta.url).pathname;
+  mkdirSync('.build',{recursive:true});const fixture=new URL('./fixtures/monitor-v4-40-score-fresh-ended.hex',import.meta.url).pathname;
   const fields=source.slice(source.indexOf('  ArenaSettings resultArena42;'),source.indexOf('  void releaseResult42()'));
   const cpp=`
 #include <algorithm>
@@ -52,6 +53,7 @@ test('actual result cache freezes end settings, settles once, writes bounded chu
 #include <string>
 #include <vector>
 #include "game_descriptor42.h"
+#include "team_setup43.h"
 using namespace lasergame;using std::min;
 struct Print{virtual ~Print(){};virtual size_t write(uint8_t)=0;virtual size_t write(const uint8_t*,size_t)=0;};
 struct Node{std::vector<uint8_t> bytes;};
@@ -78,13 +80,14 @@ struct Context{
  ${block('  static bool validResult42(')}
  size_t monitorCapacity()const{return base.size();}
  bool writeMonitor(Print& out,const ArenaSettings* profile,const GameDescriptor42* descriptor,const uint8_t*,uint16_t)const{
-   std::vector<uint8_t> b=base;uint8_t encoded[248];profile->encode(encoded);memcpy(b.data()+b.size()-252,encoded,248);profileWrite32(b.data()+144,profile->rulesRevision());profileWrite32(b.data()+152,uint32_t(descriptor->id));profileWrite32(b.data()+156,uint32_t(descriptor->id>>32));profileWrite16(b.data()+20,descriptor->match);profileWrite16(b.data()+160,descriptor->participants);b[142]=descriptor->mode;b[143]=3;profileWrite32(b.data()+b.size()-4,profileCrc41(b.data(),b.size()-4));return out.write(b.data(),b.size())==b.size();
+   std::vector<uint8_t> b=base;uint8_t encoded[248];profile->encode(encoded);memcpy(b.data()+b.size()-252,encoded,248);profileWrite32(b.data()+144,profile->rulesRevision());profileWrite32(b.data()+152,uint32_t(descriptor->id));profileWrite32(b.data()+156,uint32_t(descriptor->id>>32));profileWrite16(b.data()+20,descriptor->match);profileWrite16(b.data()+160,descriptor->participants);b[142]=descriptor->mode;b[143]=3;b[148]=3;b[151]=(b[151]&~uint8_t(3))|1|(descriptor->allTeams?2:0);profileWrite32(b.data()+b.size()-4,profileCrc41(b.data(),b.size()-4));return out.write(b.data(),b.size())==b.size();
  }
  ${block('  void captureResult42(')}
  ${block('  void serviceResult42(')}
 };
-void configure(Context& c,uint64_t id){c.descriptor42.id=id;c.descriptor42.match=7;c.descriptor42.participants=3;c.descriptor42.mode=0;c.descriptor42.ended=true;}
+void configure(Context& c,uint64_t id){c.descriptor42.id=id;c.descriptor42.match=7;c.descriptor42.participants=3;c.descriptor42.mode=0;c.descriptor42.ended=true;c.descriptor42.allTeams=true;}
 int main(int argc,char** argv){assert(argc==2);std::ifstream input(argv[1]);std::string hex,part;while(input>>part)hex+=part;for(size_t i=0;i<hex.size();i+=2)base.push_back(std::stoul(hex.substr(i,2),nullptr,16));
+ Context legacy;configure(legacy,0x0900000001000001ULL);legacy.descriptor42.allTeams=false;legacy.captureResult42(1000);assert(!legacy.resultPending42&&writes==0);
  Context c;configure(c,0x0900000001000001ULL);c.captureResult42(1000);assert(c.resultPending42);assert(c.arena.setPlayerName(1,"CHANGED"));c.serviceResult42(2999);assert(writes==0);
  for(uint32_t now=3000;c.resultPending42&&now<3100;++now)c.serviceResult42(now);assert(!c.resultPending42&&writes==10&&biggestWrite<=512);File committed=LittleFS.open("/lg-result.bin","r");assert(Context::validResult42(committed));auto saved=committed.node->bytes;
  ArenaSettings profile;assert(profile.decode(saved.data()+saved.size()-252,248));assert(!strcmp(profile.playerName(1),"MICHAEL"));c.captureResult42(5000);c.serviceResult42(9000);assert(writes==10);

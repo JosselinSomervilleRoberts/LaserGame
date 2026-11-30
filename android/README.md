@@ -10,7 +10,8 @@ on Android's default network, so 4G/5G remains available to other apps.
 Install the locally built `app/build/outputs/apk/debug/app-debug.apk` on your
 phone. This is a signed development APK, not a Play Store release.
 
-1. Install gun/target firmware 4.0 (radio v5).
+1. Install gun/target firmware 4.3 (radio v5) for current game controls. Older
+   compatible firmware remains read-only.
 2. Join the gun Wi-Fi **or your home Wi-Fi** in Android settings. Leave mobile data on.
 3. Open LaserGame → Real. It detects the host ID automatically; no app password,
    gun number, nearby-Wi-Fi or location permission is needed.
@@ -37,7 +38,7 @@ after Android suspends the app. Gameplay never depends on the app staying open.
 
 ## Build and test
 
-Install JDK 17 and the Android SDK with platform 35/build-tools 35.0.0. Set
+Install Node.js, JDK 17 and the Android SDK with platform 35/build-tools 35.0.0. Set
 `JAVA_HOME` to JDK 17 and `ANDROID_HOME` to your SDK directory. Then, from the
 repository root:
 
@@ -46,8 +47,12 @@ repository root:
 ```
 
 Gradle 8.11.1 is pinned by the wrapper; the Android plugin is 8.9.2. `web/` assets
-are copied into the APK at build time, not into gun firmware. Rebuild the APK to
-ship UI changes; the laptop reads those assets directly.
+are copied into the APK at build time, not into gun firmware. Before copying,
+Gradle runs `scripts/sync-equipment.mjs` to generate the shared equipment defaults
+from `config/guns.json`; edit that file, not the generated modules. The current
+roster has IDs 1, 2, 3, 4, 5, 7, 8 and 9. Radio slots remain 1–9, with ID 6 as a
+placeholder. Rebuild the APK to ship UI changes; the laptop reads those assets
+directly.
 
 ## Why not Expo Go?
 
@@ -69,7 +74,8 @@ retarget a request after a route changes.
 Build, policy tests and lint are verified. Physical Wi-Fi/5G coexistence, network
 loss/reconnection and controls still need the [bench checks](../docs/bench-tests.md).
 
-Version 1.3 adds home-Wi-Fi discovery and route recovery. Firmware uploads remain
-laptop operations. Stock boards have no battery sensor, so battery UI is omitted.
-Version 1.4 adds equipment firmware labels and the laptop's explicit update-state
-display. USB enumeration remains laptop-only; it never opens a port automatically.
+History and presets are stored privately in the app. If Android rejects an APK,
+record the exact error and Android version before making changes. Do not uninstall
+or clear app data to troubleshoot an unknown installation error.
+New results use eight real teams, including Pink/team 0. Saved legacy results keep
+their original SOLO semantics; updating the app does not regroup or recolour them.

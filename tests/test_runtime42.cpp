@@ -106,9 +106,9 @@ int main() {
   assert(state.budget == 0 && state.alive);
   state.kill(lives, 40000);
   assert(!state.tick(lives, 100000) && !state.alive);
-  assert(state.playerState((2u << 8) | 8, lives, 100001) && state.alive &&
+  assert(state.playerState((2u << 8) | 136, lives, 100001) && state.alive &&
          state.budget == 0);  // Explicit exhausted revive grants one active life.
-  assert(!state.playerState((2u << 8) | 4, lives, 100002) &&
+  assert(!state.playerState((2u << 8) | 132, lives, 100002) &&
          state.alive);  // Same revision cannot re-kill.
   state.begin(6, score, 0);
   for (int i = 0; i < 300; ++i) {
@@ -118,13 +118,13 @@ int main() {
   state.begin(7, score, 0);
   state.reload(score, 100);
   assert(state.timer.left(500) == 1600);
-  assert(state.playerState((2u << 8) | 2, score, 500));
+  assert(state.playerState((3u << 8) | 130, score, 500));
   assert(state.timer.left(9999) == 1600 && state.clock.left(9999) == 1190001 &&
          !state.canFire(score, 9999));
-  assert(state.playerState(3u << 8, score, 10000));
+  assert(state.playerState((4u << 8)|128, score, 10000));
   assert(!state.tick(score, 11599) && state.tick(score, 11600));
   const uint32_t clockBefore = state.clock.left(12000);
-  assert(state.globalState((2u << 8) | 1, 12000));
+  assert(state.globalState((2u << 8) | 129, 12000));
   assert(state.clock.left(60000) == clockBefore && !state.canFire(score, 60000));
   Packet old = state.clock.report(7, 60000, 1);
   assert(!state.clock.resync(7, old, 60001, true, 2));
@@ -138,7 +138,7 @@ int main() {
   reboot.clock.epoch = 1;
   assert(reboot.decode(eeprom, 768, score, 100000) && reboot.globalPaused &&
          reboot.clock.left(200000) == clockBefore && !reboot.shotsKnown);
-  assert(reboot.globalState(3u << 8, 200000) && reboot.clock.left(201000) == clockBefore - 1000);
+  assert(reboot.globalState((3u << 8)|128, 200000) && reboot.clock.left(201000) == clockBefore - 1000);
   state.stop();
   assert(state.encode(eeprom, 768, 60000));
   RuntimeState42 stopped;

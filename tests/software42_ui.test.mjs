@@ -26,7 +26,7 @@ test('actual shots drive accuracy: zero/unknown is unknown and multi-kills can e
   assert.equal(killAccuracy({kills:8,shots:4,shotsKnown:true}),2);assert.equal(killAccuracy({kills:8,shots:4,shotsKnown:false}),null);assert.equal(killAccuracy({kills:1,shots:0}),null);assert.equal(kdRatio({kills:3,deaths:0}),'∞');
 });
 test('admin death/revival and pause are reported, without changing competitive score or clock',()=>{
-  const demo=createDemoSource(),before=demo.snapshot().devices.find(d=>d.kind==='gun'&&d.id===1);
+  const demo=createDemoSource({version:2}),before=demo.snapshot().devices.find(d=>d.kind==='gun'&&d.id===1);
   const ack=demo.command(namedCommand('player',{player:1,action:'kill',match:2201})),dead=demo.snapshot().devices.find(d=>d.kind==='gun'&&d.id===1);
   assert.equal(dead.alive,0);for(const key of ['score','kills','deaths','remainingMs'])assert.equal(dead[key],before[key]);assert.equal(confirmed({action:'kill',revision:ack.revision,players:[1]},[dead]),true);assert.equal(confirmed({action:'kill',revision:ack.revision-1,players:[1]},[dead]),false);
   demo.command(namedCommand('player',{player:1,action:'revive',match:2201}));assert.equal(demo.snapshot().devices[0].alive,1);demo.command(namedCommand('match',{action:'pause',match:2201}));assert.equal(demo.snapshot().globalAdmin.paused,true);
@@ -51,5 +51,5 @@ test('winner aggregates sides, keeps SOLO players separate and never resolves ti
   const merged=mergeResult(partial,{...partial,players:[{...partial.players[0],team:1}],outcomeComplete:true});assert.equal(merged.outcomeComplete,false);assert.equal(merged.winner,null);assert.equal(merged.players[0].team,null);
 });
 test('dead and paused rows retain team colour, unlike offline rows',()=>{
-  const arena={names:DEFAULT_NAMES,teams:DEFAULT_TEAMS,rules:DEFAULT_RULES,defaults:DEFAULT_RULES,revisions:{names:1,teams:1,rules:1,defaults:1}},d={online:true,statusFresh:true,team:1,setupRevs:{teams:1},playing:true,alive:false};assert.match(gameRowStyle(d,arena),/#df665d/);assert.match(gameRowStyle({...d,paused:true},arena),/#df665d/);assert.equal(gameRowStyle({...d,online:false},arena),'');
+  const arena={names:DEFAULT_NAMES,teams:DEFAULT_TEAMS,rules:DEFAULT_RULES,defaults:DEFAULT_RULES,revisions:{names:1,teams:1,rules:1,defaults:1}},d={online:true,statusFresh:true,team:1,setupRevs:{teams:1},playing:true,alive:false};assert.match(gameRowStyle(d,arena),/#ff0000/);assert.match(gameRowStyle({...d,paused:true},arena),/#ff0000/);assert.equal(gameRowStyle({...d,online:false},arena),'');
 });

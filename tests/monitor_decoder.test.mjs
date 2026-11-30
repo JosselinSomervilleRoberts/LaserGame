@@ -6,7 +6,8 @@ import {decodeMonitor,MONITOR_MIME} from '../scripts/monitor-wire.mjs';
 import {requestHost,readBoundedBytes} from '../scripts/real-source.mjs';
 
 const fixture=name=>Buffer.from(readFileSync(new URL('./fixtures/monitor-v1-'+name+'.hex',import.meta.url),'utf8').replace(/\s/g,''),'hex');
-const expected=name=>JSON.parse(readFileSync(new URL('./fixtures/monitor-v1-'+name+'.json',import.meta.url),'utf8'));
+const legacyExpected=data=>{data.meta={...data.meta,teamPolicy:'zero-is-solo'};if(data.arena)data.arena.teamPolicy='zero-is-solo';data.setup={known:false,busy:null,failed:null,errorCode:null,mask:null,requestId:null};return data;};
+const expected=name=>legacyExpected(JSON.parse(readFileSync(new URL('./fixtures/monitor-v1-'+name+'.json',import.meta.url),'utf8')));
 const fresh=fixture('fresh');
 function small(){const bytes=Buffer.concat([fresh.subarray(0,136),fresh.subarray(136,192)]);bytes.writeUInt16LE(bytes.length,4);bytes[6]=1;bytes[7]=bytes[124]=bytes[125]=0;return bytes;}
 function errors(relay,cache){const at=136+fresh[6]*56+fresh[7]*21,one=Buffer.from(relay),two=Buffer.from(cache),bytes=Buffer.concat([fresh.subarray(0,at),one,two]);bytes.writeUInt16LE(bytes.length,4);bytes[124]=one.length;bytes[125]=two.length;return bytes;}
@@ -113,7 +114,7 @@ test('five JSON pages negotiate a forty-device compact frame without dropping re
   assert.deepEqual(calls,['/api/devices','/api/devices/1','/api/devices/2','/api/devices/3','/api/devices/4','/api/monitor']);
 });
 test('actual LGM2 C++ golden frames retain profile, actions, nullable state and clock epoch',()=>{
-  for(const state of ['fresh','stale']){const hex=readFileSync(new URL('./fixtures/monitor-v2-40-'+state+'.hex',import.meta.url),'utf8').replace(/\s/g,''),reference=JSON.parse(readFileSync(new URL('./fixtures/monitor-v2-40-'+state+'.json',import.meta.url),'utf8'));assert.deepEqual(decodeMonitor(Buffer.from(hex,'hex')),reference);}
+  for(const state of ['fresh','stale']){const hex=readFileSync(new URL('./fixtures/monitor-v2-40-'+state+'.hex',import.meta.url),'utf8').replace(/\s/g,''),reference=legacyExpected(JSON.parse(readFileSync(new URL('./fixtures/monitor-v2-40-'+state+'.json',import.meta.url),'utf8')));assert.deepEqual(decodeMonitor(Buffer.from(hex,'hex')),reference);}
   const bytes=Buffer.from(readFileSync(new URL('./fixtures/monitor-v2-40-fresh.hex',import.meta.url),'utf8').replace(/\s/g,''),'hex'),d=decodeMonitor(bytes);assert.equal(bytes.length,4062);assert.equal(d.controlVersion,1);assert.equal(d.devices[0].health,9);assert.equal(d.devices[0].ammoMax,99);assert.equal(d.devices[9].hasSavedKit,null);
   const profile=bytes.length-212,changes=[b=>b.writeUInt16LE(0,126),b=>b.writeUInt16LE(256,134),b=>b.writeUInt16LE(400,14),b=>b[136+58]=1,b=>b[136+58]=32,b=>b[136+57]=0,b=>b[profile+7]=88,b=>b[profile+72+11]=1,b=>b[profile+168+24]=1,b=>b[profile+168+10]=100,b=>b.writeUInt32LE(0,profile+200)];
   for(const change of changes){const bad=Buffer.from(bytes);change(bad);assert.throws(()=>decodeMonitor(bad),{code:'INVALID_RESPONSE'});}

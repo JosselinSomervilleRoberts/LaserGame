@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import {validateHost,requestHost} from './real-source.mjs';
+import {validateHost,requestHost,gameControlReady43} from './real-source.mjs';
 import {CONTROL_MIME,ACK_MIME,namedCommand,decodeCommand,decodeAck} from '../web/control-wire.mjs';
+import {syncEquipment} from './sync-equipment.mjs';
 
 // Same API/packed encoder as the UI: no hidden device mutations or serial open.
 // Read commands are safe without confirmation; admin commands require --confirm.
@@ -24,17 +25,17 @@ async function request(path,method='GET',body){
   finally{reader.releaseLock();}
   const bytes=Buffer.concat(pieces.map(p=>Buffer.from(p))),mime=(response.headers.get('content-type')??'').split(';')[0];
   let result;
-  if(mime===ACK_MIME)result=decodeAck(bytes,2);
+  if(mime===ACK_MIME)result=decodeAck(bytes,3);
   else{try{result=JSON.parse(bytes);}catch{throw new Error('Unexpected API response');}}
   if(!response.ok)throw new Error(result.error?.message??result.message??'HTTP '+response.status);
   return result;
 }
 function requireConfirmation(){if(!confirmed)throw new Error('Use --confirm for an admin/connection action. Nothing was sent.');}
-async function admin(kind,parameters={}){
-  requireConfirmation();const data=await request('/api/devices');
-  if(data.controlVersion!==2)throw new Error('Firmware 4.2 is required; no command was sent');
-  const bytes=namedCommand(kind,{match:data.match??0,...parameters}),ticket=decodeCommand(bytes),ack=await request('/api/command','POST',bytes);
-  if(ack.requestId!==ticket.requestId||ack.version!==2||ack.code!==0)throw new Error('Command was not confirmed; it was not repeated');
+async function admin(kind,parameters={},snapshot){
+  requireConfirmation();const data=snapshot??await request('/api/devices');
+  if(!gameControlReady43(data))throw new Error('Firmware 4.3 with the eight-team policy is required; no command was sent');
+  const bytes=namedCommand(kind,{version:3,mainPlayer:data.mainPlayer,mainTerm:data.mainTerm,match:data.match??0,...parameters}),ticket=decodeCommand(bytes),ack=await request('/api/command','POST',bytes);
+  if(ack.requestId!==ticket.requestId||ack.version!==3||ack.code!==0)throw new Error('Command was not confirmed; it was not repeated');
   return {ack,confirmation:'Accepted. Verify the reported revision/state with status; an ACK is not proof of every device.'};
 }
 try{
@@ -57,7 +58,16 @@ try{
   else if(command==='rules'||command==='defaults'){
     const data=await request('/api/devices');
     if(!args.length)result=data.arena?.[command];
-    else result=await admin(command,{rules:JSON.parse(args[0]),expectedRevision:data.arena?.revisions?.[command]??0});
+    else result=await admin(command,{rules:JSON.parse(args[0]),expectedRevision:data.arena?.revisions?.[command]??0},data);
+  }else if(command==='free-for-all'){
+    requireConfirmation();const data=await request('/api/devices'),roster=await syncEquipment();
+    if(data.meta?.gameEnded===false||data.devices?.some(d=>d.kind==='gun'&&d.online&&d.playing))throw new Error('Stop the game before setup');
+    if(data.setup?.known!==true||data.setup.busy)throw new Error('Wait for settled Main setup status');
+    const ids=args[0]?args[0].split(',').map(Number):roster.guns.map(gun=>gun.id);
+    if(!ids.length||ids.length>8||new Set(ids).size!==ids.length||ids.some(id=>!Number.isInteger(id)||id<1||id>9))throw new Error('Select one to eight unique gun IDs');
+    for(const id of ids){const gun=data.devices.find(d=>d.kind==='gun'&&d.id===id);
+      if(!gun?.online||gun.statusFresh===false||gun.firmwareCode<403||!Number.isInteger(gun.adminRevision)||gun.adminRevision<1||gun.controlReady!==true)throw new Error('Gun '+id+' is not fresh and ready for setup');}
+    result=await admin('freeForAll',{assignments:ids.sort((a,b)=>a-b).map((player,team)=>({player,team})),expectedRevision:data.arena?.revisions?.teams??0},data);
   }else if(command==='connect'){
     requireConfirmation();result=await request('/api/connect','POST',{mode:args[0]??'auto',confirmReset:allowUsb});
   }else if(command==='refresh'){
@@ -70,7 +80,7 @@ try{
     result=await admin('player',{player,action:command});
   }else if(command==='cheats')result=await admin('cheats',{player:Number(args[0]),cheats:Number(args[1])});
   else if(command==='reset-rules'){
-    const data=await request('/api/devices');result=await admin('resetRules',{expectedRevision:data.arena?.revisions?.rules??0});
-  }else throw new Error('Commands: status, inventory, logs, debug, history, presets [save JSON|delete ID], rules, defaults, connect, refresh, start, stop, pause, resume, sync, cheats-reset, kill/revive/disable/enable ID, lights-on/off ID, cheats ID MASK, reset-rules');
+    const data=await request('/api/devices');result=await admin('resetRules',{expectedRevision:data.arena?.revisions?.rules??0},data);
+  }else throw new Error('Commands: status, inventory, logs, debug, history, presets [save JSON|delete ID], rules, defaults, connect, refresh, start, stop, pause, resume, sync, free-for-all [IDs], cheats-reset, kill/revive/disable/enable ID, lights-on/off ID, cheats ID MASK, reset-rules');
   console.log(JSON.stringify(result,null,2));
 }catch(error){console.error(error.message);process.exitCode=1;}

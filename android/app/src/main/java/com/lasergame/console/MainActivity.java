@@ -28,11 +28,6 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
   private static final String APP_HOST = "app.lasergame.invalid";
-  private static final Map<String, String> ASSETS =
-      Map.of("/", "text/html", "/style.css", "text/css", "/app.js", "text/javascript",
-          "/transport.mjs", "text/javascript", "/model.mjs", "text/javascript", "/demo.mjs",
-          "text/javascript", "/updates.mjs", "text/javascript", "/control-wire.mjs",
-          "text/javascript", "/arena.mjs", "text/javascript", "/history.mjs", "text/javascript");
   private WebView web;
   private ConnectivityManager connectivity;
   private final GameLink<Network> link = new GameLink<>();
@@ -138,7 +133,7 @@ public class MainActivity extends Activity {
       @Override
       public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri uri = request.getUrl();
-        String type = ASSETS.get(uri.getPath());
+        String type = ApiPolicy.assetType(uri.getPath());
         if (!internal(uri) || type == null || !"GET".equals(request.getMethod()))
           return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(), null);
         try {
@@ -420,8 +415,23 @@ public class MainActivity extends Activity {
         return;
       }
       GameLink.Ticket<Network> intended = link.ticket();
+      ControlWire.Proof scoped = controlProof;
+      if (intended == null) {
+        error(
+            id, "NOT_CONNECTED", "Connect to a live gun before sending controls; nothing was sent");
+        return;
+      }
+      if (!scoped.allows(intended.generation)) {
+        error(id, "FIRMWARE_UPDATE_REQUIRED",
+            "Wait for a confirmed firmware 4.3 control API before sending commands");
+        return;
+      }
+      if (!scoped.matches(intended.generation, command.expectedMainId, command.expectedMainTerm)) {
+        error(id, "MAIN_CHANGED", "Main changed before the control was queued; nothing was sent");
+        return;
+      }
       try {
-        controlWorker.execute(() -> handleBinary(id, command, intended));
+        controlWorker.execute(() -> handleBinary(id, command, intended, scoped));
       } catch (java.util.concurrent.RejectedExecutionException ignored) {
         error(id, "BUSY", "A connection request is still pending; the command was not sent");
       }
@@ -543,8 +553,7 @@ public class MainActivity extends Activity {
         if (!link.confirm(ticket, host))
           throw new ApiFailure(
               "WIFI_CHANGED", "Wi-Fi changed during the request. Reconnecting automatically.");
-        controlProof = new ControlWire.Proof(ticket.generation,
-            ApiPolicy.controlCapability(data.opt("controlVersion"), data.optString("firmware")));
+        controlProof = ControlWire.Proof.report(ticket.generation, data);
         lastReport = new CachedReport(ticket, host, result.text, reportedSsid(data, ticket.route));
         debug.update(data, java.time.Instant.ofEpochMilli(lastReport.capturedAt).toString());
         connectionError = null;
@@ -610,7 +619,7 @@ public class MainActivity extends Activity {
         throw new ApiFailure("INVALID_RESULT", "Frozen result has the wrong content type");
       JSONObject data = new JSONObject(MonitorWire.decode(result.bytes));
       JSONObject descriptor = data.optJSONObject("meta");
-      if (result.bytes[3] != 3 || descriptor == null
+      if ((result.bytes[3] != 3 && result.bytes[3] != 4) || descriptor == null
           || !Boolean.TRUE.equals(descriptor.opt("descriptorKnown"))
           || !Boolean.TRUE.equals(descriptor.opt("gameEnded")))
         throw new ApiFailure("INVALID_RESULT", "Frozen result is not a confirmed ended game");
@@ -630,8 +639,8 @@ public class MainActivity extends Activity {
       error(id, "INVALID_RESULT", "Frozen result is corrupt or incompatible");
     }
   }
-  private void handleBinary(
-      int id, ControlWire.Command command, GameLink.Ticket<Network> intended) {
+  private void handleBinary(int id, ControlWire.Command command, GameLink.Ticket<Network> intended,
+      ControlWire.Proof scoped) {
     try {
       if (intended == null)
         throw new ApiFailure(
@@ -639,15 +648,21 @@ public class MainActivity extends Activity {
       if (!link.current(intended) || !routeCurrent(intended))
         throw new ApiFailure(
             "WIFI_CHANGED", "Wi-Fi changed before the control was sent; it was not repeated");
-      ControlWire.Proof proof = controlProof;
-      if (!proof.allows(intended.generation))
+      if (!scoped.allows(intended.generation))
         throw new ApiFailure("FIRMWARE_UPDATE_REQUIRED",
-            "Wait for a confirmed firmware 4.2 control API before sending commands");
+            "Wait for a confirmed firmware 4.3 control API before sending commands");
+      if (!scoped.matches(intended.generation, command.expectedMainId, command.expectedMainTerm)
+          || !controlProof.sameAuthority(scoped))
+        throw new ApiFailure(
+            "MAIN_CHANGED", "Main changed before dispatch; the command was not sent");
       Result result = requestOnWifi(
           intended, "/api/command", "POST", command.bytes, ControlWire.MIME, ControlWire.ACK_BYTES);
       if (!link.current(intended) || !routeCurrent(intended))
         throw new ApiFailure(
             "WIFI_CHANGED", "Wi-Fi changed. The control was not confirmed or repeated");
+      if (!controlProof.sameAuthority(scoped))
+        throw new ApiFailure(
+            "MAIN_CHANGED", "Main changed before confirmation; the command was not repeated");
       if (!ControlWire.ACK_MIME.equals(result.mime))
         throw new ApiFailure("INVALID_RESPONSE",
             "Invalid control acknowledgement content type; the command was not repeated");

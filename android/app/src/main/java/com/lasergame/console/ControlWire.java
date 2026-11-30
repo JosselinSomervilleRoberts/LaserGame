@@ -6,30 +6,86 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.CRC32;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-/** Validation for 4.2 LGC2 controls and their request-bound LGA2 acknowledgements. */
+/** Validation for 4.3 LGC3 controls and their request-bound LGA3 acknowledgements. */
 final class ControlWire {
   static final String MIME = "application/vnd.lasergame.control",
                       ACK_MIME = "application/vnd.lasergame.ack";
-  static final int MAX_BYTES = 148, ACK_BYTES = 20;
+  static final int MAX_BYTES = 148, ACK_BYTES = 20, HEADER_BYTES = 21;
   static final String[] ACK_MESSAGES = {"Accepted", "Invalid request",
       "Settings changed; reload before editing", "Use the current Main", "Equipment busy",
       "Configuration could not be saved", "Not confirmed before timeout", "Equipment unavailable",
-      "Firmware 4.2 required"};
+      "Firmware 4.3 required"};
   static final class Proof {
     final long generation;
+    final int mainId;
+    final long mainTerm;
     final boolean enabled;
     Proof(long generation, boolean enabled) {
+      this(generation, enabled, 0, 0);
+    }
+    Proof(long generation, boolean enabled, int mainId, long mainTerm) {
       this.generation = generation;
-      this.enabled = enabled;
+      this.mainId = mainId;
+      this.mainTerm = mainTerm;
+      this.enabled = enabled && ApiPolicy.hostId(mainId) && mainTerm > 0 && mainTerm <= 0xffffffffL;
+    }
+    static Proof snapshot(long generation, boolean enabled, Object main, Object term) {
+      if (!(main instanceof Number) || !(term instanceof Number))
+        return new Proof(generation, false);
+      double id = ((Number) main).doubleValue(), value = ((Number) term).doubleValue();
+      long integer = ((Number) term).longValue();
+      if (!Double.isFinite(id) || !Double.isFinite(value) || id != Math.rint(id) || id < 1 || id > 9
+          || value != integer || integer < 1 || integer > 0xffffffffL)
+        return new Proof(generation, false);
+      return new Proof(generation, enabled, (int) id, integer);
+    }
+    static Proof report(long generation, JSONObject data) {
+      JSONObject arena = data.optJSONObject("arena");
+      Object firmware = data.opt("firmware"), host = data.opt("hostPlayer");
+      boolean ready = firmware instanceof String && Boolean.TRUE.equals(data.opt("mainReady"))
+          && ApiPolicy.controlCapability(data.opt("controlVersion"), (String) firmware)
+          && arena != null && "all-teams".equals(arena.opt("teamPolicy")) && integer(host, 1, 9);
+      Proof candidate = snapshot(generation, ready, data.opt("mainPlayer"), data.opt("mainTerm"));
+      if (!candidate.enabled || ((Number) host).intValue() == candidate.mainId)
+        return candidate;
+      JSONArray devices = data.optJSONArray("devices");
+      if (devices != null)
+        for (int i = 0; i < devices.length(); i++) {
+          JSONObject device = devices.optJSONObject(i);
+          if (device != null && "gun".equals(device.opt("kind"))
+              && integer(device.opt("id"), candidate.mainId, candidate.mainId)
+              && Boolean.TRUE.equals(device.opt("online"))
+              && Boolean.TRUE.equals(device.opt("statusFresh"))
+              && integer(device.opt("protocol"), 5, 5)
+              && integer(device.opt("firmwareCode"), 403, 65535))
+            return candidate;
+        }
+      return new Proof(generation, false, candidate.mainId, candidate.mainTerm);
+    }
+    private static boolean integer(Object value, long minimum, long maximum) {
+      if (!(value instanceof Number))
+        return false;
+      double real = ((Number) value).doubleValue();
+      long integer = ((Number) value).longValue();
+      return Double.isFinite(real) && real == integer && integer >= minimum && integer <= maximum;
     }
     boolean allows(long currentGeneration) {
       return enabled && generation == currentGeneration;
     }
+    boolean matches(long currentGeneration, int main, long term) {
+      return allows(currentGeneration) && mainId == main && mainTerm == term;
+    }
+    boolean sameAuthority(Proof other) {
+      return other != null && other.enabled
+          && matches(other.generation, other.mainId, other.mainTerm);
+    }
   }
   static final class Command {
-    final long requestId, expectedRevision;
-    final int operation, target;
+    final long requestId, expectedRevision, expectedMainTerm;
+    final int operation, target, expectedMainId;
     final byte[] bytes;
     Command(byte[] value) {
       // Own validated bytes while a control waits in its worker queue.
@@ -38,6 +94,8 @@ final class ControlWire {
       expectedRevision = u32(bytes, 12);
       operation = u8(bytes, 8);
       target = u8(bytes, 9);
+      expectedMainId = u8(bytes, 16);
+      expectedMainTerm = u32(bytes, 17);
     }
   }
   static Command base64(String text) {
@@ -47,53 +105,72 @@ final class ControlWire {
     return decode(Base64.getDecoder().decode(text));
   }
   static Command decode(byte[] bytes) {
-    if (bytes == null || bytes.length < 20 || bytes.length > MAX_BYTES || !magic(bytes, 'C'))
+    if (bytes == null || bytes.length < HEADER_BYTES + 4 || bytes.length > MAX_BYTES
+        || !magic(bytes, 'C'))
       throw invalid("frame");
     int operation = u8(bytes, 8), target = u8(bytes, 9), length = u16(bytes, 10);
-    if (length > 128 || bytes.length != 20 + length || u32(bytes, 4) == 0
+    if (length > 123 || bytes.length != HEADER_BYTES + 4 + length || u32(bytes, 4) == 0
+        || !ApiPolicy.hostId(u8(bytes, 16)) || u32(bytes, 17) == 0
         || !shape(operation, target, length)
         || u32(bytes, bytes.length - 4) != crc(bytes, bytes.length - 4))
       throw invalid("length/opcode/CRC");
     switch (operation) {
       case 1:
-        name(bytes, 16);
+        name(bytes, HEADER_BYTES);
         break;
       case 2:
-        if (u8(bytes, 16) > 7)
+        if (u8(bytes, HEADER_BYTES) > 7)
           throw invalid("team ID");
         break;
       case 3:
-        team(bytes, 16, target);
+        team(bytes, HEADER_BYTES, target);
         break;
       case 4:
       case 11:
-        rules(bytes, 16);
+        rules(bytes, HEADER_BYTES);
         break;
       case 6:
-        if (u8(bytes, 16) < 1 || u8(bytes, 16) > 11)
+        if (u8(bytes, HEADER_BYTES) < 1 || u8(bytes, HEADER_BYTES) > 11)
           throw invalid("player action");
         break;
       case 7:
-        if ((u8(bytes, 16) & ~7) != 0)
+        if ((u8(bytes, HEADER_BYTES) & ~7) != 0)
           throw invalid("cheat flags");
         break;
       case 8:
-        if (u8(bytes, 16) < 1 || u8(bytes, 16) > 6)
+        if (u8(bytes, HEADER_BYTES) < 1 || u8(bytes, HEADER_BYTES) > 6)
           throw invalid("match action");
         break;
       case 9:
-        if (u8(bytes, 16) < 1 || u8(bytes, 16) > 28)
+        if (u8(bytes, HEADER_BYTES) < 1 || u8(bytes, HEADER_BYTES) > 28)
           throw invalid("sound event");
         break;
       case 10:
-        if (u8(bytes, 16) > 1)
+        if (u8(bytes, HEADER_BYTES) > 1)
           throw invalid("sound mode");
         boolean[] seen = new boolean[29];
-        for (int i = 17; i < 45; i++) {
+        for (int i = HEADER_BYTES + 1; i < HEADER_BYTES + 29; i++) {
           int track = u8(bytes, i);
           if (track < 1 || track > 28 || seen[track])
             throw invalid("sound mapping");
           seen[track] = true;
+        }
+        break;
+      case 13:
+        int mask = u16(bytes, HEADER_BYTES);
+        if (mask == 0 || (mask & ~511) != 0 || Integer.bitCount(mask) > 8)
+          throw invalid("FFA selection");
+        boolean[] teams = new boolean[8];
+        for (int i = 0; i < 9; i++) {
+          int team = u8(bytes, HEADER_BYTES + 2 + i);
+          if ((mask & (1 << i)) == 0) {
+            if (team != 255)
+              throw invalid("unselected FFA team");
+          } else {
+            if (team > 7 || teams[team])
+              throw invalid("duplicate/invalid FFA team");
+            teams[team] = true;
+          }
         }
         break;
       default:
@@ -107,7 +184,7 @@ final class ControlWire {
         || httpStatus > 599 || u16(bytes, 10) > 8 || u32(bytes, 16) != crc(bytes, 16))
       throw invalid("acknowledgement");
     int code = u16(bytes, 10);
-    Map<String, Object> result = values("version", 2, "queued", httpStatus == 202 && code == 0,
+    Map<String, Object> result = values("version", 3, "queued", httpStatus == 202 && code == 0,
         "requestId", requestId, "revision", u32(bytes, 12), "status", httpStatus, "code", code);
     if (code != 0)
       result.put("error", values("code", "ACK_" + code, "message", ACK_MESSAGES[code]));
@@ -140,6 +217,8 @@ final class ControlWire {
         return target == 0 && size == 32;
       case 12:
         return target == 0 && size == 0;
+      case 13:
+        return target == 0 && size == 11;
       default:
         return false;
     }
@@ -228,10 +307,10 @@ final class ControlWire {
     return u16(bytes, at) | ((long) u16(bytes, at + 2) << 16);
   }
   private static boolean magic(byte[] bytes, char kind) {
-    return bytes[0] == 'L' && bytes[1] == 'G' && bytes[2] == kind && bytes[3] == 2;
+    return bytes[0] == 'L' && bytes[1] == 'G' && bytes[2] == kind && bytes[3] == 3;
   }
   private static IllegalArgumentException invalid(String field) {
-    return new IllegalArgumentException("Invalid 4.2 " + field);
+    return new IllegalArgumentException("Invalid 4.3 " + field);
   }
   private static Map<String, Object> values(Object... entries) {
     Map<String, Object> result = new LinkedHashMap<>();

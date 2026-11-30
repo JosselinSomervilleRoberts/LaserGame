@@ -2,7 +2,8 @@
 import * as controls from '../web/control-wire.mjs';
 export const MONITOR_MIME = 'application/vnd.lasergame.monitor';
 export const MONITOR_HEADER_BYTES = 136, MONITOR_DEVICE_BYTES = 56, MONITOR_EVENT_BYTES = 21;
-export const MONITOR_MAX_BYTES = 3050, MONITOR_V2_MAX_BYTES = 4062, MONITOR_V3_MAX_BYTES = 4994;
+export const MONITOR_MAX_BYTES = 3050, MONITOR_V2_MAX_BYTES = 4062, MONITOR_V3_MAX_BYTES = 4994,
+             MONITOR_V4_MAX_BYTES = 4998;
 export class MonitorWireError extends Error {
   constructor(message) {
     super(message);
@@ -53,7 +54,7 @@ function rules42(bytes) {
 export function decodeMonitor(value) {
   const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : value;
   check(
-      bytes instanceof Uint8Array && bytes.length >= 136 && bytes.length <= MONITOR_V3_MAX_BYTES,
+      bytes instanceof Uint8Array && bytes.length >= 136 && bytes.length <= MONITOR_V4_MAX_BYTES,
       'Invalid monitor frame size');
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length), u8 = at => v.getUint8(at),
         u16 = at => v.getUint16(at, true), u32 = at => v.getUint32(at, true),
@@ -63,9 +64,10 @@ export function decodeMonitor(value) {
           .join(':')[upper ? 'toUpperCase' : 'toLowerCase']();
   const ip = at => Array.from(bytes.subarray(at, at + 4)).join('.');
   check(
-      u8(0) === 76 && u8(1) === 71 && u8(2) === 77 && u8(3) >= 1 && u8(3) <= 3,
+      u8(0) === 76 && u8(1) === 71 && u8(2) === 77 && u8(3) >= 1 && u8(3) <= 4,
       'Wrong monitor magic/version');
-  const version = u8(3), modern = version >= 2, latest = version === 3, header = latest ? 164 : 136,
+  const version = u8(3), modern = version >= 2, latest = version >= 3, current = version === 4,
+        header = current ? 168 : latest ? 164 : 136,
         record = latest ? 96 :
       modern            ? 76 :
                           56,
@@ -74,7 +76,7 @@ export function decodeMonitor(value) {
                                0;
   check(
       bytes.length >= header &&
-          bytes.length <= (latest     ? 4994 :
+          bytes.length <= (current ? 4998 : latest     ? 4994 :
                                modern ? 4062 :
                                         3050),
       'Invalid versioned monitor size');
@@ -98,7 +100,7 @@ export function decodeMonitor(value) {
   check(
       u8(8) >= 1 && u8(8) <= 9 && u8(9) >= 1 && u8(9) <= 9 && u8(10) >= 1 && u8(10) <= 13 &&
           u8(11) === 5 && u32(16) !== 0 &&
-          u16(14) >= (latest     ? 402 :
+          u16(14) >= (current ? 403 : latest     ? 402 :
                           modern ? 401 :
                                    400) &&
           u8(23) <= 3,
@@ -174,7 +176,9 @@ export function decodeMonitor(value) {
     registryDrops: u32(68),
     devices: [],
     events: [],
-    update: null
+    update: null,
+    setup: {known:false,busy:null,failed:null,errorCode:null,mask:null,requestId:null},
+    ...(!latest ? {meta:{teamPolicy:'zero-is-solo'}} : {})
   };
   if (modern) {
     const names = [], teams = [];
@@ -203,11 +207,12 @@ export function decodeMonitor(value) {
       data.arena = {
         names,
         teams,
+        teamPolicy:'zero-is-solo',
         rules,
         ...(latest ? {defaults: rules42(bytes.slice(profileAt + 200, profileAt + 232))} : {}),
         revisions
       };
-      data.controlVersion = latest ? 2 : 1;
+      data.controlVersion = current ? 3 : latest ? 2 : 1;
       data.clockEpoch = u16(134);
     } catch (error) {
       throw new MonitorWireError(error.message);
@@ -219,20 +224,30 @@ export function decodeMonitor(value) {
           mask = u16(160);
     check(
         !(adminFlags & ~3) && !(descriptor & ~3) && (!(descriptor & 2) || known) && u8(142) <= 1 &&
-            u8(148) === 2 && !u8(151) && !u16(162) && mask <= 511 && revision <= 0xffffff &&
+            u8(148) === (current ? 3 : 2) && (current || !u8(151) && !u16(162)) && mask <= 511 && revision <= 0xffffff &&
             (!adminKnown || revision !== 0) &&
             (known ? ((high >>> 24) >= 1 && (high >>> 24) <= 9 && (low & 0xffffff) !== 0 &&
                       (((high & 0xffffff) * 256) + (low >>> 24)) !== 0 && mask !== 0) :
                      low === 0 && high === 0 && mask === 0) &&
             (data.home.connected || homeLen === 0) && u32(144) === data.arena.revisions.rules,
         'Invalid game descriptor/administration');
+    const policy=current?u8(151):0;
+    check(known||!(policy&2),'Unknown descriptor policy');
+    if(current){
+      const setupKnown=!!(policy&4),busy=!!(policy&8),failed=!!(policy&16),error=policy>>>5,pending=u16(162),requestId=u32(164);
+      check(pending<=511&&error<=6&&!(busy&&failed)&&
+        (setupKnown ? (busy ? error===0&&pending>0&&requestId>0 : failed ? error>0&&pending>0&&requestId>0 : error===0&&pending===0) : !(policy&248)&&pending===0&&requestId===0),'Invalid setup state');
+      data.setup={known:setupKnown,busy:setupKnown?busy:null,failed:setupKnown?failed:null,errorCode:setupKnown?error:null,mask:setupKnown?pending:null,requestId:setupKnown?requestId:null};
+    }
+    data.arena.teamPolicy=policy&1?'all-teams':'zero-is-solo';
     data.meta = {
       descriptorKnown: known,
       gameId: known ? high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0') : null,
       gameEnded: known ? !!(descriptor & 2) : null,
       participantMask: known ? mask : null,
       mode: known ? (u8(142) ? 'lives' : 'score') : null,
-      rulesRevision: u32(144)
+      rulesRevision: u32(144),
+      teamPolicy:current&&!known?null:policy&2?'all-teams':'zero-is-solo'
     };
     data.globalAdmin = {
       known: adminKnown,

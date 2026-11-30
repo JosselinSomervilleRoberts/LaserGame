@@ -102,7 +102,7 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     return frame;
   }
   if (mode == DisplayMode41::Boot) {
-    snprintf(line, sizeof(line), "PLAYER %u  V4.2", unsigned(view.gun));
+    snprintf(line, sizeof(line), "PLAYER %u  V4.3", unsigned(view.gun));
     lcdText41(frame.rows[0], line, 16, true);
     lcdText41(frame.rows[1], view.gun == view.main ? "Main Gun" : "Follow Gun", 16, true);
     return frame;

@@ -141,6 +141,11 @@ lasergame::SerialConsole usbConsole;
 lasergame::NetworkRoutes networkRoutes;
 lasergame::RuntimeState42 game42;
 lasergame::TriggerGate42 triggerGate42;
+lasergame::SetupJournal43 setupJournal43;
+lasergame::TeamSetup43 setupJob43;
+bool policyMigration43 = false, legacyActiveStopped43 = false, setupFinishedPersist43 = true;
+uint32_t lastSetupReport43 = 0;
+uint32_t lastIssuedTicket43 = 0;
 lasergame::EpochClock& roundClock = game42.clock;
 lasergame::RelayReceiver relayReceiver;
 lasergame::UpdateMode updateMode;
@@ -309,11 +314,15 @@ void deconnecter();
 void publish(Packet packet);
 bool setGlobalAdmin42(bool paused, bool clearCheats);
 bool setPlayerAdmin42(uint8_t id, uint8_t action, uint32_t expected = 0);
+bool reserveTicket43(uint32_t minimum, uint32_t& ticket);
+lasergame::CommandResult41 assignTeamCommand43(const lasergame::ControlView41& c);
+lasergame::CommandResult41 beginFfa43(const lasergame::ControlView41& c);
 void publishAdmin42();
 extern uint32_t descriptorRequestAt42;
 extern uint8_t minimumClockEpoch42;
 #include "runtime41.h"
 #include "runtime42.h"
+#include "runtime43.h"
 
 void publish(Packet packet) {
   packet.inSession(packet.idMessage == lasergame::Capabilities ? fieldConsole.role.id
@@ -341,6 +350,7 @@ void deconnecter() {
   lasergame::encodeGunCommit(0, record);
   for (uint8_t i = 0; i < 6; ++i) EEPROM.write(18 + i, record[i]);
   EEPROM.write(624, 0);
+  game42.encode(EEPROM.getDataPtr(), EEPROM.length(), millis());
   if (!lasergame::commitStorage()) {
     error41("Storage error", "Disconnect failed", true);
     return;
@@ -395,13 +405,17 @@ void handleGameMessage(const lasergame::Received& event) {
 }
 
 void handleValidatedGameMessage(const lasergame::Received& event) {
+  if (myData.idMessage == lasergame::TeamAssign43) {
+    applyTeamAssignment43(event);
+    return;
+  }
   if (myData.idMessage == lasergame::PlayerState42 ||
       myData.idMessage == lasergame::GlobalState42) {
     applyAdminPacket42(event);
     return;
   }
   if ((myData.idMessage >= 40 && myData.idMessage <= 43) || myData.idMessage == 46 ||
-      myData.idMessage == 60)
+      myData.idMessage == 60 || myData.idMessage == lasergame::TeamConfig)
     return;
   if (myData.idMessage == lasergame::RelayUpdate) {
     if (!fieldConsole.role.controls(event.from, myData) || started ||
@@ -424,22 +438,24 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     lcd.print("Updating");
     return;
   }
-  if (myData.idMessage == lasergame::TeamConfig) {
-    if (!lasergame::teamAssignmentScope42(started, scores.match, myData.session())) return;
-    uint8_t color, team;
-    bool friendly, confirmed;
-    if (lasergame::decodeTeamConfig41(myData.value, team, color, friendly, confirmed))
-      setLocalTeam41(team, confirmed);
-    return;
-  }
   if (myData.idMessage == lasergame::DisconnectKit) {
+    if (!lasergame::teamAssignmentScope42(started, scores.match, myData.session()) ||
+        (myData.value >> 8) <= game42.localRevision)
+      return;
+    game42.localRevision = myData.value >> 8;
     deconnecter();
     return;
   }
   if (myData.idMessage == lasergame::CheatsConfig) {
+    if (!lasergame::teamAssignmentScope42(started, scores.match, myData.session()) ||
+        (myData.value >> 8) <= game42.localRevision)
+      return;
+    game42.localRevision = myData.value >> 8;
     EEPROM.write(190, myData.value & 1 ? 1 : 0);
     EEPROM.write(191, myData.value & 2 ? 1 : 0);
     EEPROM.write(192, myData.value & 4 ? 1 : 0);
+    game42.cheats = myData.value & 7;
+    game42.encode(EEPROM.getDataPtr(), EEPROM.length(), millis());
     if (!lasergame::commitStorage()) {
       error41("Storage error", "Cheats blocked", true);
       return;
@@ -478,12 +494,14 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     ack.term = myData.term;
     radio.send(event.from, ack);
     if (!started || !vivant || game42.blocked() || invincible || shot.player == player ||
-        (!r_friendlyFire && teamId && shot.team == teamId) ||
+        !fieldConsole.descriptor42.allTeams ||
+        !(fieldConsole.descriptor42.participants & (1u << (shot.player - 1))) ||
+        (!r_friendlyFire && shot.team == teamId) ||
         !hitReceiver.first(slot, myData.value, myData.term, millis()) ||
         !shotDedup41.first(shot.player, shot.sequence, millis()) ||
         (isImmune && !lasergame::elapsed(millis(), timeStartedBeingImmune, TIME_IMMUNE)))
       return;
-    const bool killing = true, friendly = teamId && shot.team == teamId;
+    const bool killing = true, friendly = shot.team == teamId;
     auto nextLedger = scoreLedger41;
     if (!nextLedger.award(shot.player, target, killing, friendly, fieldConsole.arena.rules()) ||
         !nextLedger.death(target, fieldConsole.arena.rules())) {
@@ -531,13 +549,16 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
   else if (myData.idMessage == lasergame::Game) {
     if (updateMode.pending && myData.value == 1) return;
     if (!lasergame::validGamePacket(myData, scores.match)) return;
-    if (!started && myData.value == 1 && fieldConsole.descriptor42.valid() &&
-        !fieldConsole.descriptor42.ended && fieldConsole.descriptor42.match == myData.session() &&
+    if (!started && (myData.value & 255) == 0x81 && fieldConsole.descriptor42.valid() &&
+        fieldConsole.descriptor42.allTeams && !fieldConsole.descriptor42.ended &&
+        fieldConsole.descriptor42.match == myData.session() &&
         (fieldConsole.descriptor42.participants & (1u << (player - 1))) && connection.ready() &&
         equipeChosen && fieldConsole.readyToStart41(player, millis()))
-      startGame(myData.session());
-    else if (started && myData.value == 2 && myData.session() == scores.match)
+      startGame(myData.session(), myData.value >> 8);
+    else if (started && (myData.value & 255) == 0x82 && myData.session() == scores.match) {
+      if ((myData.value >> 8) > game42.localRevision) game42.localRevision = myData.value >> 8;
       stopperPartie();
+    }
   } else if (myData.idMessage == lasergame::KillCredit) {
     if (!lasergame::isGun(event.from) || event.from == lasergame::Mac(addressSelf)) return;
     const uint8_t victim = event.from.bytes[5];
@@ -549,8 +570,11 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
   }
 
   else if (myData.idMessage == 44) {  // changement de si le gilet s'allume ou non
-    if (light_on == bool(myData.value)) return;
-    if (myData.value == 1) {
+    if (!lasergame::teamAssignmentScope42(started, scores.match, myData.session()) ||
+        (myData.value >> 8) <= game42.localRevision)
+      return;
+    game42.localRevision = myData.value >> 8;
+    if (myData.value & 1) {
       light_on = true;
       EEPROM.write(197, 1);
     } else {
@@ -559,11 +583,12 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     }
     sendParametersCibles();
     EEPROM.write(231, light_on ? 1 : 0);
+    game42.encode(EEPROM.getDataPtr(), EEPROM.length(), millis());
     lasergame::commitStorage();
   }
 }
 
-void startGame(uint16_t match) {
+void startGame(uint16_t match, uint32_t baseline) {
   if (!match || maintenanceMode || updateMode.pending || fieldConsole.cache.busy() ||
       (fieldConsole.relayToken && fieldConsole.relayState < 4) || started || !equipeChosen ||
       !connection.ready())
@@ -579,7 +604,7 @@ void startGame(uint16_t match) {
   display41.teamRequired = false;
   inAdminMenu = inCodeMenu = enteringCodeMenu = false;
   triggerGate42.block();
-  game42.begin(match, fieldConsole.arena.rules(), millis());
+  game42.begin(match, fieldConsole.arena.rules(), millis(), baseline);
   respawnsRestants = game42.budget;
   vie = 1;
   started = vivant = true;
@@ -706,14 +731,16 @@ void init_player() {
   game42.ammo = munitions;
   game42.budget = respawnsRestants;
   game42.cheats = (invincible ? 1 : 0) | (munitions_illim ? 2 : 0) | (rapidFire ? 4 : 0);
-  if (!memcmp(EEPROM.getConstDataPtr() + 640, "ST42", 4) &&
+  if ((!memcmp(EEPROM.getConstDataPtr() + 640, "ST42", 4) ||
+       !memcmp(EEPROM.getConstDataPtr() + 640, "ST43", 4)) &&
       !game42.decode(EEPROM.getConstDataPtr(), EEPROM.length(), fieldConsole.arena.rules(),
                      millis())) {
     error41("State error", "USB repair needed", true);
     return;
   }
-  if (started) game42.shotsKnown = false;
-  if (!memcmp(EEPROM.getConstDataPtr() + 680, "GM42", 4) &&
+  if (started || legacyActiveStopped43) game42.shotsKnown = false;
+  if ((!memcmp(EEPROM.getConstDataPtr() + 680, "GM42", 4) ||
+       !memcmp(EEPROM.getConstDataPtr() + 680, "GM43", 4)) &&
       !fieldConsole.descriptor42.decode(EEPROM.getConstDataPtr(), EEPROM.length()))
     error41("Match error", "USB repair needed", true);
   fieldConsole.globalKnown42 = true;
@@ -788,6 +815,24 @@ void setup() {
   }
   connection.restoreCommitToken(savedCommitToken);
   lasergame::loadRole(fieldConsole.role);
+  if (policyMigration43) {
+    if (player == fieldConsole.role.id && !fieldConsole.role.claim(player)) {
+      error41("Main epoch full", "USB repair needed", true);
+      radio.ready = false;
+      return;
+    }
+    uint8_t roleRecord[8];
+    lasergame::encodeMain(fieldConsole.role, roleRecord);
+    for (uint8_t i = 0; i < 8; ++i) EEPROM.write(232 + i, roleRecord[i]);
+    setupJournal43.phase = 0;
+    setupJournal43.encode(EEPROM.getDataPtr(), EEPROM.length());
+    if (!lasergame::commitStorage()) {
+      error41("Storage error", "Policy not saved", true);
+      radio.ready = false;
+      return;
+    }
+    fieldConsole.role.dirty = false;
+  }
   lasergame::saveRole(fieldConsole.role);
   if (lasergame::storageGuard().failed) {
     radio.ready = false;
@@ -814,6 +859,11 @@ void setup() {
   fieldConsole.commandHandler41 = handleCommand41;
   fieldConsole.commandError41 = commandError41;
   fieldConsole.descriptorAction42 = descriptorAction42;
+  fieldConsole.reserveTicket43 = reserveTicket43;
+  fieldConsole.policyMigrated43 = policyMigration43;
+  fieldConsole.setup43 = setupJob43.state;
+  fieldConsole.setupMain43 = fieldConsole.role.id;
+  fieldConsole.setupGeneration43 = fieldConsole.role.generation;
   fieldConsole.commandRadio41(radio);
   Serial.printf("%s ID=%u main=%u\n", imageIdentity, player, fieldConsole.role.id);
   if (radio.ready) fieldConsole.begin(lasergame::Mac(addressSelf));
@@ -937,7 +987,7 @@ void estTouche(uint8_t playerShoot, uint8_t weaponShoot, uint8_t roleShoot, uint
     // Si on a été touché par un allié mais que on a pas friendlyFire d'activé, le tir n'est pas
     // comptabilisé
 
-    if (!r_friendlyFire && teamId && equipeShoot == teamId) return;
+    if (!r_friendlyFire && equipeShoot == teamId) return;
 
     // On gere l'immunité (pour ne pas perdre toutes ses vies d un coup)
     if (isImmune) {
@@ -948,7 +998,7 @@ void estTouche(uint8_t playerShoot, uint8_t weaponShoot, uint8_t roleShoot, uint
     // pour regen plus tard
     timeLastBeingSemiShot = millis();
 
-    mourir(playerShoot, typeCibleShoot, teamId && equipeShoot == teamId, roleShoot);
+    mourir(playerShoot, typeCibleShoot, equipeShoot == teamId, roleShoot);
   } else if (!usbConsole.writing())
     Serial.println("Tir sur soi meme");
 }
@@ -1158,6 +1208,8 @@ void verifierConnexion() {
   lasergame::Received event;
   uint8_t processed = 0;
   while (processed++ < 16 && radio.pop(event)) {
+    if (setupJob43.state.busy && setupJob43.acknowledge(event.from, event.packet, now))
+      publishSetup43();
     fieldConsole.observe(event, now);
     if (!fieldConsole.cache.busy() && !(fieldConsole.relayToken && fieldConsole.relayState < 4) &&
         event.packet.idMessage == lasergame::MainClaim && lasergame::isGun(event.from) &&
@@ -1395,6 +1447,7 @@ void verifierConnexion() {
     creditPlayer = creditPlayer % lasergame::kPlayers + 1;
     lastCreditReport = now;
   }
+  serviceSetup43(now);
   serviceSettings41(now);
   serviceTargetColor41(now);
   fieldConsole.serviceCommand41(now);
@@ -1721,6 +1774,7 @@ bool serviceReceiverUpdate() {
 }
 
 void loop() {
+  serviceSetup43(millis());
   if (serviceReceiverUpdate()) {
     triggerGate42.block();
     return;

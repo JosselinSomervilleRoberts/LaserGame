@@ -56,10 +56,10 @@ int main() {
   assert(clock.resync(20,peerClock(120000,2,2),60001,true,2));
   assert(clock.epoch==2&&clock.left(60001)==120000);
   RuntimeState42 playerState;GameRules gameRules;playerState.begin(20,gameRules,0);
-  playerState.reload(gameRules,100);assert(playerState.playerState((2u<<8)|2,gameRules,500));
+  playerState.reload(gameRules,100);assert(playerState.playerState((2u<<8)|130,gameRules,500));
   assert(playerState.timer.left(10000)==1600&&playerState.clock.left(10000)==1190000);
   assert(!playerState.canFire(gameRules,10000)&&!playerState.tick(gameRules,10000));
-  assert(playerState.playerState(3u<<8,gameRules,10000));
+  assert(playerState.playerState((3u<<8)|128,gameRules,10000));
   assert(!playerState.tick(gameRules,11599)&&playerState.tick(gameRules,11600));
   TargetConnection target; const uint8_t b[6]={0x32,0x32,0x32,0x32,0x50,2}; target.sibling=Mac(b);
   target.restore(gunMac(5)); target.lastSeen=100;

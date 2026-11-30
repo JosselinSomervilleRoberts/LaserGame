@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "equipment_defaults.h"
 #include "protocol.h"
 namespace lasergame {
 constexpr size_t kNameBytes41 = 8, kRosterBytes41 = 72, kTeamsBytes41 = 96, kRulesBytes41 = 32,
@@ -172,12 +173,10 @@ inline bool decodeRules41(const uint8_t* b, size_t size, GameRules& r) {
 class ArenaSettings {
  public:
   ArenaSettings() {
-    const char* names[] = {"MICHAEL", "PAM",   "JIM",   "DWIGHT", "TOBY",
-                           "RYAN",    "KEVIN", "CREED", "ANGELA"};
-    const char* teams[] = {"SOLO", "RED", "BLUE", "GREEN", "YELLOW", "PURPLE", "ORANGE", "CYAN"};
-    const uint32_t colors[] = {0xffffff, 0xff0000, 0x0000ff, 0x00ff00,
+    const char* teams[] = {"PINK", "RED", "BLUE", "GREEN", "YELLOW", "PURPLE", "ORANGE", "CYAN"};
+    const uint32_t colors[] = {0xef60a6, 0xff0000, 0x0000ff, 0x00ff00,
                                0xffff00, 0x800080, 0xff8000, 0x00ffff};
-    for (uint8_t i = 0; i < 9; ++i) strcpy(value.names[i], names[i]);
+    memcpy(value.names, kEquipmentPlayerNames42, sizeof(value.names));
     for (uint8_t i = 0; i < 8; ++i) {
       strcpy(value.teams[i].name, teams[i]);
       value.teams[i].rgb[0] = colors[i] >> 16;
@@ -306,7 +305,7 @@ class ArenaSettings {
     if (!eeprom || size < 740) return false;
     uint8_t b[248];
     encode(b);
-    memcpy(eeprom + 256, "AP42", 4);
+    memcpy(eeprom + 256, "AP43", 4);
     memcpy(eeprom + 260, b, 200);
     memcpy(eeprom + 704, b + 200, 32);
     memcpy(eeprom + 460, b + 232, 12);
@@ -315,7 +314,7 @@ class ArenaSettings {
     return true;
   }
   bool decodePersistent(const uint8_t* eeprom, size_t size) {
-    if (!eeprom || size < 740 || memcmp(eeprom + 256, "AP42", 4)) return false;
+    if (!eeprom || size < 740 || memcmp(eeprom + 256, "AP43", 4)) return false;
     uint8_t b[248];
     memcpy(b, eeprom + 260, 200);
     memcpy(b + 200, eeprom + 704, 32);
@@ -331,6 +330,16 @@ class ArenaSettings {
       ff = ff && eeprom[i] == 255;
     }
     return zero || ff;
+  }
+  bool migrateLegacy42(const uint8_t* eeprom, size_t size) {
+    if (!eeprom || size < 740 || memcmp(eeprom + 256, "AP42", 4)) return false;
+    uint8_t b[248];
+    memcpy(b, eeprom + 260, 200);
+    memcpy(b + 200, eeprom + 704, 32);
+    memcpy(b + 232, eeprom + 460, 12);
+    memcpy(b + 244, eeprom + 736, 4);
+    if (profileRead32(eeprom + 472) != profileCrc41(b, 248) || !decode(b, 248)) return false;
+    return migrateSoloDefault43();
   }
   bool migrateLegacy41(const uint8_t* eeprom, size_t size) {
     if (!eeprom || size < 476 || memcmp(eeprom + 256, "AP41", 4) ||
@@ -371,7 +380,7 @@ class ArenaSettings {
     ++next.rulesRevision;
     next.defaultsRevision = 1;
     value = next;
-    return true;
+    return migrateSoloDefault43();
   }
   bool importLegacyRules(uint8_t respawns, uint8_t, uint32_t delay, uint8_t minutes, bool lights,
                          bool friendly) {
@@ -386,6 +395,20 @@ class ArenaSettings {
 
  private:
   ArenaSettingsData value;
+  bool migrateSoloDefault43() {
+    auto& team = value.teams[0];
+    if (strcmp(team.name, "SOLO") || team.reserved ||
+        (team.color() != 0xffffff && team.color() != 0x8d8d94))
+      return true;
+    if (value.teamsRevision == UINT32_MAX) return false;
+    memset(team.name, 0, 8);
+    strcpy(team.name, "PINK");
+    team.rgb[0] = 0xef;
+    team.rgb[1] = 0x60;
+    team.rgb[2] = 0xa6;
+    ++value.teamsRevision;
+    return true;
+  }
   static bool setRuleBlock(GameRules& destination, uint32_t& revision, const GameRules& source) {
     if (!source.valid()) return false;
     if (!memcmp(&destination, &source, 32)) return true;

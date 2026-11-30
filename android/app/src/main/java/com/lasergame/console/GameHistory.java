@@ -73,6 +73,7 @@ final class GameHistory {
       JSONObject old = games.get(duplicate);
       require(old.getInt("match") == next.getInt("match")
               && old.getString("mode").equals(next.getString("mode"))
+              && old.getInt("version") == next.getInt("version")
               && participants(old).equals(participants(next)),
           "Game ID was reused for another match");
       require(!old.getBoolean("outcomeComplete") || next.getBoolean("outcomeComplete"),
@@ -96,7 +97,8 @@ final class GameHistory {
       boolean complete = old.getBoolean("outcomeComplete") || next.getBoolean("outcomeComplete");
       enriched.put("outcomeComplete", complete)
           .put("statsComplete", old.getBoolean("statsComplete") || next.getBoolean("statsComplete"))
-          .put("winner", winner(players, old.getString("mode"), complete));
+          .put("winner",
+              winner(players, old.getString("mode"), complete, old.getInt("version") == 2));
       // The terminal identity/profile/date and already known measurements are immutable.
       next = validate(enriched);
       if (next.toString().equals(old.toString()))
@@ -117,9 +119,13 @@ final class GameHistory {
   }
 
   static JSONObject validate(JSONObject input) throws Exception {
-    require(input != null && number(input, "version", 1, 1, false) == 1
-            && Boolean.FALSE.equals(input.opt("demo")),
-        "Invalid result version/demo");
+    require(
+        input != null && Boolean.FALSE.equals(input.opt("demo")), "Invalid result version/demo");
+    int version = number(input, "version", 1, 2, false).intValue();
+    require(version == 2
+            ? "all-teams".equals(input.opt("teamPolicy"))
+            : !input.has("teamPolicy") || "zero-is-solo".equals(input.opt("teamPolicy")),
+        "Invalid result team policy");
     String id = string(input, "id"), mode = string(input, "mode");
     require(id.matches("[a-zA-Z0-9:_-]{1,96}") && (mode.equals("score") || mode.equals("lives")),
         "Invalid result identity");
@@ -170,27 +176,30 @@ final class GameHistory {
       players.add(valid);
     }
     players.sort(Comparator.comparingInt(player -> player.optInt("id")));
-    Object winner = winner(players, mode, outcome);
+    Object winner = winner(players, mode, outcome, version == 2);
     require(input.has("winner") && sameWinner(winner, input.opt("winner")),
         "Winner differs from recorded outcome");
     String started = date(input, "startedAt", true), ended = date(input, "endedAt", false);
     require(started == null || !Instant.parse(ended).isBefore(Instant.parse(started)),
         "Result ends before start");
     // Build the approved schema rather than copying arbitrary client fields or credentials.
-    return new JSONObject()
-        .put("version", 1)
-        .put("id", id)
-        .put("match", match)
-        .put("mode", mode)
-        .put("demo", false)
-        .put("startedAt", nullable(started))
-        .put("endedAt", ended)
-        .put("outcomeComplete", outcome)
-        .put("statsComplete", stats)
-        .put("rules", rules)
-        .put("teams", teams)
-        .put("players", new JSONArray(players))
-        .put("winner", winner);
+    JSONObject result = new JSONObject()
+                            .put("version", version)
+                            .put("id", id)
+                            .put("match", match)
+                            .put("mode", mode)
+                            .put("demo", false)
+                            .put("startedAt", nullable(started))
+                            .put("endedAt", ended)
+                            .put("outcomeComplete", outcome)
+                            .put("statsComplete", stats)
+                            .put("rules", rules)
+                            .put("teams", teams)
+                            .put("players", new JSONArray(players))
+                            .put("winner", winner);
+    if (version == 2)
+      result.put("teamPolicy", "all-teams");
+    return result;
   }
 
   static JSONObject rules(JSONObject value) throws Exception {
@@ -219,8 +228,8 @@ final class GameHistory {
       result.put(key, number(value, key, -32768, 32767, false));
     return result;
   }
-  private static Object winner(List<JSONObject> players, String mode, boolean complete)
-      throws Exception {
+  private static Object winner(
+      List<JSONObject> players, String mode, boolean complete, boolean allTeams) throws Exception {
     if (!complete)
       return JSONObject.NULL;
     Map<String, Long> totals = new LinkedHashMap<>();
@@ -231,7 +240,7 @@ final class GameHistory {
       if (player.isNull("team"))
         return JSONObject.NULL;
       int team = player.getInt("team");
-      String side = team == 0 ? "player:" + player.getInt("id") : "team:" + team;
+      String side = team == 0 && !allTeams ? "player:" + player.getInt("id") : "team:" + team;
       totals.put(side, totals.getOrDefault(side, 0L) + player.getLong(metric));
     }
     List<Map.Entry<String, Long>> ranked = new ArrayList<>(totals.entrySet());

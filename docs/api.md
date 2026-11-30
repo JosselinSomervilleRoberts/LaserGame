@@ -1,4 +1,4 @@
-# Game API
+# Game API · 4.3
 
 Every gun serves an API, not website files. Fleet reports are broadcast once;
 each API records its own reception time. A non-main gun forwards controls to
@@ -20,14 +20,14 @@ HTTP/ESP-NOW are not internet-facing security protocols.
 
 | Endpoint | Request | Result |
 | --- | --- | --- |
-| GET /api/monitor | — | LGM3 recurring feed, all 40 devices and current/default arena profile |
-| GET /api/result | — | Last committed terminal LGM3 result; historical, never live proof |
+| GET /api/monitor | — | LGM4 recurring feed, all 40 devices, policy/setup and current/default profile |
+| GET /api/result | — | Last committed terminal LGM3/LGM4 result; historical, never live proof |
 | GET /api/devices | — | Page 0: metadata, trace and at most eight devices |
 | GET /api/devices/1..4 | — | Readable diagnostic pages; follow the returned `pages` count |
 | GET /api/relay | — | Small Main/job/receiver status for upload progress and verified reboot |
-| POST /api/command | LGC2 binary frame | LGA2 request/status/revision acknowledgement |
-| POST /api/control | player, action | Legacy start / stop / lights-on / lights-off only |
-| POST /api/match | action | start / stop for eligible guns |
+| POST /api/command | Scoped LGC3 binary frame | LGA3 request/status/revision acknowledgement |
+| POST /api/control | retired form | 409; use scoped packed controls |
+| POST /api/match | retired form | 409; use scoped packed controls |
 | POST /api/config | deprecated form | 409; use packed complete arena settings |
 | POST /api/session | action=main | USB-only explicit Main selection |
 | POST /api/image | kind, size, md5 | Begin authenticated role-image cache |
@@ -38,31 +38,49 @@ HTTP/ESP-NOW are not internet-facing security protocols.
 | POST /api/dispatch | kind, id | Dispatch cached image to one receiver |
 | GET /api/firmware | kind, id, token | Authenticated receiver pull for that job only |
 
-Team value: hue in bits 0..7, team ID 0..7 in bits 8..10, friendly-fire flag
-in bit 16 and team-confirmed flag in bit 17. Team zero is free-for-all; actual
-RGB is in the eight-entry team catalogue, not this compatibility word.
+The legacy diagnostic team word has hue in bits 0..7 and team ID in bits 8..10.
+It is not a 4.3 mutation. All teams 0–7 are real, including PINK/team 0; actual
+RGB is in the eight-entry catalogue. Missing affiliation is null, never team 0.
 Zero duration is untimed in Lives mode; Score requires a timer. `/api/config`
 no longer changes per-gun rules because that would diverge from the arena profile.
-4.2 uses complete revisioned 32-byte
+4.3 uses complete revisioned 32-byte
 rules. Per-player lights controls remain explicit persistent overrides; changing
 the global lights rule restores inheritance, while names/colours do not.
 Team, name, catalogue and shared-rule edits may be hot without resetting totals.
-Mode changes are lobby-only. See [packed control/layout contracts](core-4.2-wire.md).
+Mode changes and free-for-all setup are lobby-only.
+See [packed contracts](core-4.3-wire.md).
 
-LGM3 is bounded to 4,994 bytes and includes names, RGB teams, current/default
+LGM4 is bounded to 4,998 bytes and includes names, RGB teams, current/default
 rules/revisions, capacity/action/admin state, shots, factory/sibling metadata,
-clock epochs and the stable game descriptor. LGM1/LGM2 remain readable for older
-diagnostics. Unknown measurements stay null. Readable JSON is not the recurring
-game feed. LGC2 controls are at most 148 bytes; LGA2 is 20 bytes with CRC32.
-Expected revisions protect edits. Queue acceptance is not device success: verify
-fresh applied revisions, team confirmation or match state. Never retry an
+clock epochs, explicit team policy/setup state and the stable game descriptor.
+Its header is 168 bytes, each device 96 and the profile 248. LGM1/LGM2/LGM3 remain
+readable for older diagnostics. Unknown measurements stay null. Readable JSON is not the recurring
+game feed. LGC3 controls are at most 148 bytes; LGA3 is 20 bytes with CRC32.
+The command header is 21 bytes: byte 16 is expected Main ID, bytes 17–20 its
+nonzero generation, and payload starts at 21. Expected authority and revisions
+protect queued edits; stale intent is rejected, not rewritten to a new Main.
+Queue acceptance is not device success: verify fresh applied revisions, team
+confirmation or match state. Never retry an
 ambiguous command automatically.
 
-4.2 has no HP or base-return operation. Packed player actions include kill/revive,
+4.3 has no HP or base-return operation. Packed player actions include kill/revive,
 pause/resume and disable/enable; global actions include pause/resume, disable all
 cheats and synchronization. Admin kill/revive never changes competitive K/D or
 points. Individual pause/disable freezes actions, not the arena clock; global
-pause freezes the clock. LGC1 action 4 is never interpreted as a 4.2 kill.
+pause freezes the clock. Older control frames are not interpreted as current actions.
+
+Opcode 13 performs one Main-owned free-for-all setup: a nonzero u16 gun mask
+followed by nine team bytes, with 255 for unselected guns. Select at most eight
+fresh current guns and unique teams 0–7. Main captures authority/catalogue/request,
+reserves tickets before dispatch, and blocks conflicting Start/team/catalogue edits.
+The entire operation is bounded to 20 seconds. Failure retains applied teams
+and reports unresolved guns; no rollback or automatic new-ticket retry occurs.
+
+`setup` reports `known`, `busy`, `failed`, `errorCode`, `mask` and exact `requestId`.
+Confirm the same request ID, idle/nonfailed/zero-mask state, desired teams and
+captured catalogue revision. A 200/code 0 no-op needs fresh current-team verification;
+202 is pending. Opcode 2 ACK revision is an admin ticket; Start/Stop revision remains
+the match ID. Unknown or expired setup reports cannot prove completion.
 
 Snapshots include `hostPlayer` (the API gun), `mainPlayer`, `mainTerm`,
 `channel`, home status, match, devices, cache progress and relay job.
@@ -74,6 +92,10 @@ targets finish the persisted pairing transaction. Terminal state is explicit:
 `meta.gameEnded` cannot be inferred from offline/disabled players. Historical
 `/api/result` must not refresh live presence. Missing/corrupt storage is an error,
 not an invented result. The end profile freezes before final reports settle.
+`arena.teamPolicy` is explicit; `meta.teamPolicy` belongs to that descriptor.
+Unknown LGM4 descriptor policy stays null. Old results retain `zero-is-solo`;
+new results use `all-teams`. A migrated current catalogue cannot stand in for an
+unavailable old end profile. No new player can join outside the original match mask.
 Responses: 200 read/confirmed cache operation, 202 queued control,
 400 invalid input, 401/403 access rejected, 409 busy/not-ready, 503 memory pressure.
 
@@ -82,7 +104,10 @@ snapshots return 503 while the receiver is updating; the laptop polls only
 `/api/relay`, keeps the last known kit layout dimmed, and never treats it as live.
 The small reply pins Main/generation, receiver kind/ID, job token, byte progress,
 firmware code and reboot token. Old Main firmware is rejected before dispatch.
-Main can update itself first to introduce this endpoint.
+For a pre-4.3 Main, update Main alone first, then reconnect and update receivers.
+Its policy migration may advance generation exactly once. Only matching self host,
+job/flash token and expected recovered firmware permit that handoff; other Main
+changes still fail closed. Later batches keep Main last.
 
 `/api/ports` lists USB without opening it. `/api/usb/record` stores an operator's
 inspected board/progress observation, tied to the current devfs plug; it does not
@@ -121,7 +146,7 @@ Android bundles the same website and uses per-network HTTP sockets. It
 re-enumerates joined arena Wi-Fi after loss and leaves cellular routing alone.
 No Expo Go, process-wide network binding or laptop is needed for game controls.
 
-Android 1.7 also discovers `_lasergame._tcp` services on home Wi-Fi. Arena Wi-Fi
+Android 1.8 also discovers `_lasergame._tcp` services on home Wi-Fi. Arena Wi-Fi
 still takes priority at `192.168.4.1`; home endpoints must be private IPv4,
 port 80, inside the selected Wi-Fi subnet, and report the advertised gun ID.
 Network/address generations fence old discovery replies and queued controls.
@@ -129,5 +154,6 @@ Disconnect pauses discovery and requests; rejoining or a changed home address
 is rediscovered without entering a gun number, home IP or second password.
 
 The compact Auto/USB/Gun Wi-Fi/Home Wi-Fi selector, bounded retries, CLI/debug
-and local result-history endpoints are in [the console API](console-4.2-api.md).
+and local result-history endpoints retain the [console API routes](console-4.2-api.md).
+Current team-policy/history behaviour is in [Software 4.3](software-4.3.md).
 Android does not offer firmware-file uploads; those run on the laptop.

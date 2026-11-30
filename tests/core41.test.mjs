@@ -19,7 +19,7 @@ test('actual 4.2 profiles, staged datasets, signed lethal credits, IR and revisi
 using namespace lasergame;
 std::vector<Packet> transfer(SettingsDataset kind,const ArenaSettings& profile){SettingsSender sender;assert(sender.begin(kind,profile,7,0));std::vector<Packet> packets;for(uint32_t now=0;packets.size()<settingsSize41(kind)/4+2;++now){Packet packet;if(sender.next(now,packet))packets.push_back(packet);assert(now<1000);}return packets;}
 int main(){
-  ArenaSettings profile;assert(!strcmp(profile.playerName(1),"MICHAEL")&&!strcmp(profile.playerName(9),"ANGELA"));assert(!profile.playerName(0)&&!profile.team(8));
+  ArenaSettings profile;assert(!strcmp(profile.playerName(1),kEquipmentPlayerNames42[0])&&!strcmp(profile.playerName(9),kEquipmentPlayerNames42[8]));assert(!profile.playerName(0)&&!profile.team(8));
   for(const char* bad:{"","TOOLONG8","lower","A\n","é"})assert(!validName41(bad));
   for(const char* good:{"A","ANGELA","A B-0_","1234567"})assert(validName41(good));
   assert(profile.setPlayerName(1,"ALICE")&&profile.namesRevision()==2);assert(profile.setPlayerName(1,"ALICE")&&profile.namesRevision()==2);
@@ -60,8 +60,8 @@ int main(){
   EpochClock clock;assert(clock.start(5000,0)&&clock.adjust(60000,100)&&clock.epoch==2&&clock.left(100)==64900);Packet old(RoundClock,1);old.term=1;old.inSession(5);assert(!clock.resync(5,old,200));Packet adjust(ClockAdjustment,(3u<<24)|100000);adjust.term=7;adjust.inSession(5);assert(clock.adjustment(gunMac(1),adjust,1,7,5,200)&&clock.epoch==3);assert(!clock.adjustment(gunMac(1),adjust,1,7,5,300));assert(clock.encodePersistent(eeprom,768,5));EpochClock reboot;assert(reboot.decodePersistent(eeprom,768,5)&&!reboot.known&&reboot.epoch==3&&!reboot.resync(5,old,400));clock.epoch=255;assert(!clock.adjust(1,400));EpochClock untimed;assert(untimed.start(0,0)&&!untimed.adjust(1000,1)&&!untimed.expired(9999));
   assert(monitorSize41(40,20,127,127)==4062&&!monitorSize41(41,0,0,0));
   uint32_t teamWord=0;assert(encodeTeamConfig41(7,224,true,true,teamWord)&&teamWord==0x307e0);uint8_t team,hue;bool friendly,confirmed;assert(decodeTeamConfig41(teamWord,team,hue,friendly,confirmed)&&team==7&&hue==224&&friendly&&confirmed);assert(!decodeTeamConfig41(teamWord|(1u<<20),team,hue,friendly,confirmed));assert(!encodeTeamConfig41(8,0,false,false,teamWord));
-  for(uint32_t flags=0;flags<9;++flags)assert(validControl(gunMac(1),gunMac(1),Packet(CheatsConfig,flags))==(flags<=7));
-  assert(isControl(CheatsConfig)&&isControl(DisconnectKit));assert(validControl(gunMac(1),gunMac(1),Packet(DisconnectKit,1)));assert(!validControl(gunMac(1),gunMac(1),Packet(DisconnectKit,0)));assert(!validControl(gunMac(2),gunMac(1),Packet(DisconnectKit,1)));
+  for(uint32_t flags=0;flags<9;++flags)assert(validControl(gunMac(1),gunMac(1),Packet(CheatsConfig,(1u<<8)|128|flags))==(flags<=7));
+  assert(isControl(CheatsConfig)&&isControl(DisconnectKit));assert(validControl(gunMac(1),gunMac(1),Packet(DisconnectKit,(1u<<8)|129)));assert(!validControl(gunMac(1),gunMac(1),Packet(DisconnectKit,0)));assert(!validControl(gunMac(2),gunMac(1),Packet(DisconnectKit,(1u<<8)|129)));
 }
 `});
   execFileSync(binary);

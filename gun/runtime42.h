@@ -52,9 +52,9 @@ void publishShots42() {
 }
 void publishAdmin42() {
   Packet packet(lasergame::StateReport42, (game42.localRevision << 8) | (game42.disabled ? 1 : 0) |
-                                              (game42.adminPaused ? 2 : 0));
+                                              (game42.adminPaused ? 2 : 0) | 128);
   packet.inSession(scores.match);
-  packet.term = (game42.globalRevision << 8) | (game42.globalPaused ? 1 : 0);
+  packet.term = (game42.globalRevision << 8) | (game42.globalPaused ? 1 : 0) | 128;
   fieldConsole.observe({lasergame::Mac(addressSelf), packet}, millis());
   radio.broadcast(packet);
 }
@@ -78,7 +78,7 @@ void applyAdminPacket42(const lasergame::Received& event) {
 }
 bool setPlayerAdmin42(uint8_t id, uint8_t action, uint32_t expected) {
   const auto* device = fieldConsole.fleet.find(lasergame::gunMac(id));
-  if (!admin || !device || !device->statusFresh(millis()) || device->firmware < 402 || action < 4 ||
+  if (!admin || !device || !device->statusFresh(millis()) || device->firmware < 403 || action < 4 ||
       action > 11)
     return false;
   uint32_t revision = id == player ? game42.localRevision : device->adminRevision;
@@ -99,8 +99,12 @@ bool setPlayerAdmin42(uint8_t id, uint8_t action, uint32_t expected) {
     flags &= ~1;
   else
     return false;
+  if (fieldConsole.commands.items[id - 1].remaining) return false;
+  uint32_t ticket;
+  if (!reserveTicket43(revision, ticket)) return false;
+  lastIssuedTicket43 = ticket;
   return fieldConsole.queueCommand(
-      id, Packet(lasergame::PlayerState42, ((revision + 1) << 8) | flags).inSession(device->match),
+      id, Packet(lasergame::PlayerState42, (ticket << 8) | flags | 128).inSession(device->match),
       millis());
 }
 bool setGlobalAdmin42(bool paused, bool clearCheats) {
@@ -118,7 +122,11 @@ bool setGlobalAdmin42(bool paused, bool clearCheats) {
         fieldConsole.commands.items[id - 1].remaining)
       return false;
   }
-  const uint32_t word = ((revision + 1) << 8) | (paused ? 1 : 0) | (clearCheats ? 2 : 0);
+  if (paused == game42.globalPaused && !clearCheats) return true;
+  uint32_t ticket;
+  if (!reserveTicket43(revision, ticket)) return false;
+  lastIssuedTicket43 = ticket;
+  const uint32_t word = (ticket << 8) | (paused ? 1 : 0) | (clearCheats ? 2 : 0) | 128;
   copyLegacyToState42();
   if (!game42.globalState(word, millis()) || !persistState42()) return false;
   for (uint8_t id = 1; id <= 9; ++id) {
@@ -135,7 +143,8 @@ bool descriptorAction42(bool start, uint16_t match, uint16_t participants) {
   auto next = fieldConsole.descriptor42;
   if (start) {
     if (next.valid() && !next.ended)
-      return next.match == match && (next.participants & participants) == participants;
+      return next.allTeams && next.match == match &&
+             (next.participants & participants) == participants;
     if (!participants || !lasergame::nextGameId42(EEPROM.getDataPtr(), EEPROM.length(), player,
                                                   fieldConsole.role.generation, next.id))
       return false;
@@ -143,6 +152,7 @@ bool descriptorAction42(bool start, uint16_t match, uint16_t participants) {
     next.participants = participants;
     next.mode = fieldConsole.arena.rules().mode;
     next.ended = false;
+    next.allTeams = true;
   } else {
     if (!next.valid() || next.match != match) return false;
     next.ended = true;
@@ -158,7 +168,7 @@ bool descriptorAction42(bool start, uint16_t match, uint16_t participants) {
     timedMatchKnown42 = fieldConsole.arena.rules().minutes != 0;
   }
   fieldConsole.descriptor42 = next;
-  if (ending) fieldConsole.captureResult42(millis());
+  if (ending && next.allTeams) fieldConsole.captureResult42(millis());
   descriptorPart42 = 0;
   descriptorAt42 = millis() - 2000;
   return true;
@@ -202,7 +212,7 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
       timedMatchKnown42 = candidate.mode == 0;
     }
     fieldConsole.descriptor42 = candidate;
-    if (ending) fieldConsole.captureResult42(now);
+    if (ending && candidate.allTeams) fieldConsole.captureResult42(now);
     Packet ack(DescriptorAck42, uint32_t(candidate.id));
     ack.term = fieldConsole.role.generation;
     ack.inSession(candidate.match);
@@ -212,7 +222,8 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
   if (packet.idMessage == StateReport42 && packet.session() == fieldConsole.descriptor42.match &&
       event.from != Mac(addressSelf) && fieldConsole.descriptor42.valid() &&
       (fieldConsole.descriptor42.participants & (1u << (event.from.bytes[5] - 1)))) {
-    if ((packet.term >> 8) > game42.globalRevision && !(packet.term & 0xfe)) {
+    if ((packet.term >> 8) > game42.globalRevision && (packet.term & 128) &&
+        !(packet.term & 0x7e)) {
       copyLegacyToState42();
       if (game42.globalState(packet.term, now)) persistState42();
     }
@@ -277,7 +288,8 @@ void serviceDescriptor42(uint32_t now) {
     radio.broadcast(request);
     shotsRequestAt42 = now;
   }
-  if (admin && descriptor.valid() && !descriptor.ended && descriptor.mode == 1) {
+  if (admin && descriptor.valid() && descriptor.allTeams && !descriptor.ended &&
+      descriptor.mode == 1) {
     uint16_t surviving = 0;
     bool known = true;
     for (uint8_t id = 1; id <= 9; ++id)
@@ -288,20 +300,22 @@ void serviceDescriptor42(uint32_t now) {
           break;
         }
         const auto& pending = fieldConsole.commands.items[id - 1];
-        if (pending.packet.idMessage == lasergame::TeamConfig &&
+        if (pending.packet.idMessage == lasergame::TeamAssign43 &&
             pending.packet.session() == descriptor.match &&
-            ((d->status >> 13) & 7) != ((pending.packet.value >> 8) & 7)) {
+            (d->adminRevision < (pending.packet.value >> 8) ||
+             ((d->status >> 13) & 7) != (pending.packet.value & 7))) {
           known = false;
           break;
         }
         if ((d->status & (1u << 11)) || (d->status >> 24)) {
           const uint8_t team = (d->status >> 13) & 7;
-          surviving |= 1u << (team ? team - 1 : id + 6);
+          surviving |= 1u << team;
         }
       }
     if (known && !(surviving & (surviving - 1))) endMatch42();
   }
-  if (admin && descriptor.valid() && !descriptor.ended && !game42.globalPaused) {
+  if (admin && descriptor.valid() && descriptor.allTeams && !descriptor.ended &&
+      !game42.globalPaused) {
     if (scores.match == descriptor.match && roundClock.timed) timedMatchKnown42 = true;
     if (scores.match == descriptor.match && roundClock.epoch > minimumClockEpoch42)
       minimumClockEpoch42 = roundClock.epoch;

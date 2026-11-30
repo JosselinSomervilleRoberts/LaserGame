@@ -5,6 +5,26 @@ import {planUpdates} from '../web/updates.mjs';
 import {requestHost,ConnectionError} from './real-source.mjs';
 import {firmwareImage,configuredPassword} from './ota-source.mjs';
 
+function hostFirmware(data){
+  const device=data.devices?.find(d=>d.kind==='gun'&&d.id===data.hostPlayer);
+  if(Number.isInteger(device?.firmwareCode)&&device.firmwareCode>=100&&device.firmwareCode<=65535)return device.firmwareCode;
+  const version=typeof data.firmware==='string'&&/^(\d+)\.(\d{1,2})$/.exec(data.firmware);
+  const code=version?Number(version[1])*100+Number(version[2]):null;
+  return Number.isInteger(code)&&code>=100&&code<=65535?code:null;
+}
+
+// Only a verified self-image introducing AP43 may advance the pinned authority.
+// Receiver jobs, arbitrary claims and a second advance remain source changes.
+export function confirmedPolicyMigration(report,job,device){
+  return job?.migrationPending===true&&Number.isInteger(job.sourceFirmware)&&job.sourceFirmware>=100&&job.sourceFirmware<403&&
+    Number.isInteger(job.expectedMainFirmware)&&job.expectedMainFirmware>=403&&job.expectedMainFirmware<=65535&&Number.isInteger(job.term)&&job.term>=1&&job.term<0xffffffff&&
+    device?.kind==='gun'&&device.id===job.hostPlayer&&Number.isInteger(device.token)&&device.token>0&&device.token<=0xffffff&&
+    report?.mainPlayer===job.hostPlayer&&report.mainTerm===job.term+1&&
+    report.relay?.state===5&&report.relay.token===device.token&&report.lastFlashToken===device.token&&
+    report.device?.kind==='gun'&&report.device.id===job.hostPlayer&&report.device.online===true&&
+    report.device.firmwareCode===job.expectedMainFirmware&&report.device.lastFlashToken===device.token;
+}
+
 // Laptop sends images to main once, never directly to receivers.
 export class FleetUpdater {
   constructor({request=requestHost,image=firmwareImage,read=readFileSync,wait=pause,binary=()=>false}={}) {
@@ -27,12 +47,16 @@ export class FleetUpdater {
     if(r.status!==200)throw new ConnectionError('HTTP_ERROR','Main rejected update status (HTTP '+r.status+')');
     let report;try{report=JSON.parse(r.text);}catch{throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned malformed update status');}
     const uint=(value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
-    if(!report||report.mainPlayer!==this.job.hostPlayer||report.mainTerm!==this.job.term)throw new ConnectionError('SOURCE_CHANGED','Main changed during upload; outcome needs inspection');
+    if(!report||report.mainPlayer!==this.job.hostPlayer||!Number.isInteger(report.mainTerm)||report.mainTerm<1||report.mainTerm>0xffffffff)throw new ConnectionError('SOURCE_CHANGED','Main changed during upload; outcome needs inspection');
     const relay=report.relay,d=report.device;
     if(!uint(report.lastFlashToken,0xffffff)||!relay||!uint(relay.token,0xffffff)||!uint(relay.state,5)||!uint(relay.sent,900000)||!uint(relay.bytes,900000)||relay.sent>relay.bytes||!(relay.error===null||typeof relay.error==='string'))throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned invalid relay progress');
     if(report.binaryCache===true){const c=report.cache;if(!c||typeof c.receiving!=='boolean'||typeof c.initializing!=='boolean'||!uint(c.total,900000)||!uint(c.received,c.total)||typeof c.error!=='string')throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned invalid cache status');}
     if(d!==null&&(!d||!['gun','target'].includes(d.kind)||!Number.isInteger(d.id)||d.id<1||d.id>(d.kind==='gun'?9:254)||typeof d.online!=='boolean'||!uint(d.firmwareCode,65535)||!uint(d.lastFlashToken,0xffffff)))throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned an invalid receiver identity');
     if(device&&(relay.token!==device.token||relay.state===0||d!==null&&(d.kind!==device.kind||d.id!==device.id)))throw new ConnectionError('UPDATE_JOB_CHANGED','Main lost or replaced this receiver update job; outcome unknown');
+    if(report.mainTerm!==this.job.term){
+      if(!confirmedPolicyMigration(report,this.job,device))throw new ConnectionError('SOURCE_CHANGED','Main changed during upload; outcome needs inspection');
+      this.job.migrationFromTerm=this.job.term;this.job.term=report.mainTerm;this.job.migrationPending=false;
+    }
     return report;
   }
   async start(input){
@@ -57,7 +81,12 @@ export class FleetUpdater {
         images.push({kind,bytes,firmwareCode:manifest.firmwareCode??400,md5:createHash('md5').update(bytes).digest('hex'),sha256});
       }
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
-      this.job={state:'caching',hostPlayer:data.mainPlayer,term:data.mainTerm,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
+      const sourceFirmware=hostFirmware(data),modernImages=images.some(image=>image.firmwareCode>=403);
+      if(modernImages&&sourceFirmware===null)throw new ConnectionError('UNKNOWN_HOST_FIRMWARE','Main firmware identity is unknown; inspect it before a policy upgrade');
+      const migrationPending=modernImages&&sourceFirmware<403;
+      if(migrationPending&&!plan.every(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('UPGRADE_MAIN_FIRST','Update Main alone to 4.3 first, reconnect, then update the receivers');
+      const expectedMainFirmware=images.find(image=>image.kind==='gun')?.firmwareCode;
+      this.job={state:'caching',hostPlayer:data.mainPlayer,term:data.mainTerm,sourceFirmware,expectedMainFirmware,migrationPending,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       void this.run(password,images);return this.status();
     }finally{this.starting=false;}
   }

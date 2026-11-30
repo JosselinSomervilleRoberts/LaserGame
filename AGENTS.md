@@ -60,7 +60,9 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 14. Main owns the firmware cache/relay. Receivers pull one at a time from its
     AP and stop their gameplay/ESP-NOW during update. Authenticate images/jobs,
     require verified reboot/job reports before advancing, preserve pairings,
-    journal interruption, and update Main last. Never format unknown storage.
+    journal interruption, and update Main last after its initial 4.3 bootstrap.
+    Bootstrap an older Main alone first; its one-time generation advance requires
+    exact host/token/firmware verification. Never format unknown storage.
 15. Score schema 4 is independent of radio v5. Gun EEPROM is 768 bytes; targets
     remain 256. Legacy 0..255 and tracks 201..228 do not move. Configuration uses
     factory-bound A/B banks at 0x3f8000/0x3fa000; preserve legacy 0x3f9000.
@@ -71,7 +73,7 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 17. Persist pairing phase changes before their application echoes leave.
     The gun saves kit/token after both commit-ready echoes; gameplay requires
     both finalized echoes. Heartbeats never substitute for this transaction.
-18. No HP or base-return gameplay exists in 4.2. Admin kill/revive must not award
+18. No HP or base-return gameplay exists in 4.3. Admin kill/revive must not award
     competitive K/D or points. Individual pause/disable freezes actions, not the
     arena clock; global pause freezes the clock. Never revive on ordinary reboot.
 19. AP+STA guns must use ESP-NOW CONTROLLER self-role so frames originate from
@@ -80,22 +82,37 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 20. HTTP cache/journal writes run in the serviced loop. Attach a request-owned
     deferred response before leaving the TCP handler; send status only after
     commit. Never retry an ambiguous chunk or dispatch automatically.
-21. Read `docs/software-4.2.md` and `docs/core-4.2-wire.md` before changing shared
+21. Read `docs/software-4.3.md` and `docs/core-4.3-wire.md` before changing shared
     names, teams, rules, clocks or points. Dataset transactions are bounded to
     three seconds and apply only complete validated revisions after persistence.
 22. IR uses CRC-8 and four-bit shot sequences, with 600-ms cross-target dedup.
     Hit delivery has its separate eight-bit sequence in `term`; ACK both value
-    and sequence. Legacy `...866` shots are rejected. New games require 4.2.
+    and sequence. 4.3 IR uses payload version 2; version-1 and `...866` shots are
+    rejected. New games require Main, participating guns and both targets on 4.3.
 23. Never use direct `EEPROM.commit()` in production configuration paths.
     Preserve a verified inactive journal before replacing the EEPROM mirror;
     unknown non-empty banks require inspection, not formatting. First typed
     identity, pairing metadata and profile extension must commit together.
-24. Preserve the stable game ID and explicit terminal flag across Main/source
-    changes. Offline/disabled players do not imply game end. Shots count completed
+24. Preserve the stable game ID, descriptor policy and explicit terminal flag
+    across Main/source changes. Offline/disabled players do not imply game end. Shots count completed
     IR transmissions; a match reboot makes exact accuracy unknown, not zero.
 25. Hot team assignments are current-match scoped and never reset scores, lives,
     ammo or timers. Mode switches are lobby-only; UI drafts do not send controls
     until Apply. Auto must not reopen a failing USB plug on every retry.
+26. `config/guns.json` owns configured gun IDs and initial names. Regenerate its
+    JS/C++ defaults with `node scripts/sync-equipment.mjs`; never shrink the
+    nine-slot wire/profile layout or renumber physical identities from this list.
+    Preserve custom persisted names. Observed unregistered guns remain visible.
+27. All eight teams 0–7 are real in 4.3; unknown/null affiliation is not team 0.
+    LGC3 carries the caller's expected Main ID/generation. Preserve that scope
+    through queues/forwarding; never upgrade stale intent to a new Main.
+    Free-for-all setup is one Main-owned lobby transaction, at most eight fresh
+    selected guns and 20 seconds. Confirm its exact request ID and applied teams;
+    partial failure retains completed assignments, never rolls back or retries silently.
+28. New history records use version 2 and `teamPolicy: all-teams`; old version 1
+    remains zero-is-solo inside the same bounded history file. Never regroup old
+    winners or capture AP43 settings as an old round's end profile. New late joins
+    are unsupported; reconnecting original participants must preserve game state.
 
 ## Initial USB flash on assembled equipment
 

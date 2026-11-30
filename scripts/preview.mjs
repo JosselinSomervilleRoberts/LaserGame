@@ -2,7 +2,7 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {validateHost,requestHost,validateSnapshot,ConnectionError} from './real-source.mjs';
+import {validateHost,requestHost,validateSnapshot,gameControlReady43,ConnectionError} from './real-source.mjs';
 import {listUsbPorts,UsbSource} from './usb-source.mjs';
 import {OtaUploads,configuredPassword} from './ota-source.mjs';
 import {FleetUpdater} from './fleet-updater.mjs';
@@ -13,6 +13,8 @@ import {CONTROL_MIME,decodeCommand} from '../web/control-wire.mjs';
 import {AutoConnection} from './auto-connection.mjs';
 import {GameHistory} from './game-history.mjs';
 import {RulePresets} from './rule-presets.mjs';
+import {syncEquipment} from './sync-equipment.mjs';
+await syncEquipment();
 export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=15000,wait=pause,now=()=>performance.now()}={}) {
   let data=initial;
   const deadline=now()+timeoutMs;
@@ -51,7 +53,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     port:real.usb?.port??null,hostPlayer:real.player??null,ssid:real.ssid??null}:null;
   const healthy=()=>!!real&&!real.usb?.closed&&(updater.active()||now()-(real.lastSeenAt??-Infinity)<5000);
   const learn=(data,source)=>{
-    source.controlVersion=[1,2].includes(data.controlVersion)?data.controlVersion:0;source.lastSeenAt=now();
+    source.controlVersion=[1,2,3].includes(data.controlVersion)?data.controlVersion:0;source.controlReady43=gameControlReady43(data);source.mainPlayer=data.mainPlayer;source.mainTerm=data.mainTerm;source.lastSeenAt=now();
     source.ssid=source.kind==='home'&&data.home?.connected?data.home.ssid??null:source.kind==='gun'?data.ap?.ssid??null:null;
     lastValidated=structuredClone(data);lastCapturedAt=new Date().toISOString();
     for(const event of data.events??[]){const key=[event.from,event.id,event.match,event.at,event.term,event.value].join(':');
@@ -145,13 +147,19 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       pollInFlight=job;return job.promise;
     }
   };
-  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript'],'/control-wire.mjs':['control-wire.mjs','text/javascript'],'/arena.mjs':['arena.mjs','text/javascript'],'/history.mjs':['history.mjs','text/javascript']};
+  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript'],'/control-wire.mjs':['control-wire.mjs','text/javascript'],'/arena.mjs':['arena.mjs','text/javascript'],'/history.mjs':['history.mjs','text/javascript'],'/equipment-config.mjs':['equipment-config.mjs','text/javascript']};
   const server=createServer(async(request,response)=>{
     response.setHeader('Cache-Control','no-store');
     const path=new URL(request.url,'http://localhost').pathname;
     const reply=(status,body,type='text/plain')=>{response.writeHead(status,{'Content-Type':type});response.end(body);};
-    const failure=(status,error)=>reply(status,JSON.stringify({error:{code:error.code??'CONNECTION_ERROR',message:error instanceof ConnectionError||['INVALID_HISTORY','PRESETS_INVALID','PRESETS_STORAGE_FAILED'].includes(error.code)?error.message:'Unexpected connection failure. Check the selected source and retry.'}}),'application/json');
-    if(request.method==='GET'&&assets[path]){const [name,type]=assets[path];reply(200,readFileSync(new URL('../web/'+name,import.meta.url)),type);return;}
+    const failure=(status,error)=>reply(status,JSON.stringify({error:{code:error.code??'CONNECTION_ERROR',message:error instanceof ConnectionError||['INVALID_HISTORY','PRESETS_INVALID','PRESETS_STORAGE_FAILED','INVALID_EQUIPMENT_CONFIG'].includes(error.code)?error.message:'Unexpected connection failure. Check the selected source and retry.'}}),'application/json');
+    if(request.method==='GET'&&assets[path]){
+      try{
+        // Roster edits take effect on refresh; this never contacts equipment.
+        if(path==='/equipment-config.mjs')await syncEquipment();
+        const [name,type]=assets[path];reply(200,readFileSync(new URL('../web/'+name,import.meta.url)),type);
+      }catch(error){failure(503,error);}return;
+    }
     if(path==='/api/source'&&request.method==='GET'){reply(200,JSON.stringify(sourceInfo()),'application/json');return;}
     if(path==='/api/history'&&request.method==='GET'){try{reply(200,JSON.stringify(await history.read()),'application/json');}catch(error){failure(503,error);}return;}
     if(path==='/api/presets'&&request.method==='GET'){try{reply(200,JSON.stringify(await presets.read()),'application/json');}catch(error){failure(503,error);}return;}
@@ -173,18 +181,20 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       try{
         if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to a gun first');
         if(updater.active())throw new ConnectionError('UPDATE_IN_PROGRESS','Finish firmware updates before sending controls');
-        if(real.controlVersion!==2)throw new ConnectionError('UPGRADE_REQUIRED','Install firmware 4.2 for game controls');
+        if(real.controlVersion!==3||!real.controlReady43)throw new ConnectionError('UPGRADE_REQUIRED','Install firmware 4.3 with the eight-team policy for game controls');
         if((request.headers['content-type']??'').split(';')[0].trim().toLowerCase()!==CONTROL_MIME)throw new ConnectionError('INVALID_REQUEST','Packed control content type required');
         if(commandBusy)throw new ConnectionError('COMMAND_PENDING','A command is already pending');commandBusy=true;ownsCommand=true;
-        const source=real,epoch=connectionGeneration,modeEpoch=auto.generation;
+        const source=real,epoch=connectionGeneration,modeEpoch=auto.generation,mainPlayer=source.mainPlayer,mainTerm=source.mainTerm;
         bodyDeadline=setTimeout(()=>request.destroy(new ConnectionError('COMMAND_BODY_TIMEOUT','Incomplete command body expired; nothing was sent')),3000);
         const chunks=[];let length=0;for await(const chunk of request){length+=chunk.length;if(length>148){reply(413,'Control frame too large');return;}chunks.push(chunk);}
         clearTimeout(bodyDeadline);bodyDeadline=null;
-        if(real!==source||connectionGeneration!==epoch||auto.generation!==modeEpoch||source.controlVersion!==2||updater.active())throw new ConnectionError('SOURCE_CHANGED','Source changed while receiving the command; nothing was sent');
-        const bytes=Buffer.concat(chunks,length);try{if(decodeCommand(bytes).version!==2)throw new Error('Use LGC2 controls');}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
+        if(real!==source||connectionGeneration!==epoch||auto.generation!==modeEpoch||source.controlVersion!==3||!source.controlReady43||source.mainPlayer!==mainPlayer||source.mainTerm!==mainTerm||updater.active())throw new ConnectionError('SOURCE_CHANGED','Source or Main changed while receiving the command; nothing was sent');
+        const bytes=Buffer.concat(chunks,length);let command;
+        try{command=decodeCommand(bytes);if(command.version!==3)throw new Error('Use LGC3 controls');}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
+        if(command.mainPlayer!==mainPlayer||command.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','The command was prepared for a different Main; nothing was sent');
         clearPoll();
         const result=source.usb?await source.usb.request(path,{method:'POST',body:bytes}):await requestHost(source,path,{method:'POST',body:bytes});
-        if(real!==source||connectionGeneration!==epoch)throw new ConnectionError('SOURCE_CHANGED','Source changed while sending the command; it was not repeated');
+        if(real!==source||connectionGeneration!==epoch||source.mainPlayer!==mainPlayer||source.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','Source or Main changed while sending the command; it was not repeated');
         clearPoll();reply(result.status,result.text,'application/json');
       }catch(error){failure(['INVALID_REQUEST','UPGRADE_REQUIRED'].includes(error.code)?400:502,error);}
       finally{clearTimeout(bodyDeadline);if(ownsCommand)commandBusy=false;}

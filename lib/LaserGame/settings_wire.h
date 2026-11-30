@@ -10,6 +10,10 @@ constexpr uint8_t kMonitorMagic41[4] = {'L', 'G', 'M', 2};
 constexpr size_t kMonitorDeviceBytes41 = 76, kMonitorMaxBytes41 = 4062;
 constexpr uint8_t kMonitorMagic42[4] = {'L', 'G', 'M', 3};
 constexpr size_t kMonitorHeaderBytes42 = 164, kMonitorDeviceBytes42 = 96, kMonitorMaxBytes42 = 4994;
+constexpr uint8_t kMonitorMagic43[4] = {'L', 'G', 'M', 4};
+constexpr size_t kMonitorHeaderBytes43 = 168, kMonitorMaxBytes43 = 4998;
+template <class Sink>
+using MonitorWriter43 = MonitorWriter<Sink, kMonitorMaxBytes43>;
 template <class Sink>
 using MonitorWriter42 = MonitorWriter<Sink, kMonitorMaxBytes42>;
 template <class Sink>
@@ -360,5 +364,10 @@ inline size_t monitorSize42(size_t devices, size_t events, size_t relayError, si
              ? 0
              : 164 + devices * 96 + events * 21 + relayError + cacheError + homeSsid + arenaSsid +
                    248 + 4;
+}
+inline size_t monitorSize43(size_t devices, size_t events, size_t relayError, size_t cacheError,
+                            size_t homeSsid, size_t arenaSsid) {
+  const auto previous = monitorSize42(devices, events, relayError, cacheError, homeSsid, arenaSsid);
+  return previous ? previous + 4 : 0;
 }
 }  // namespace lasergame

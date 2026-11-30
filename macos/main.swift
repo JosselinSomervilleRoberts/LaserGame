@@ -63,7 +63,7 @@ final class ConsoleApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     @objc private func showAbout() {
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "LaserGame",
-                                                     .applicationVersion: "1.7"])
+                                                     .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "local"])
     }
 
     @objc private func retry() {

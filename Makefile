@@ -3,6 +3,7 @@ SANITIZERS ?= undefined
 NODE ?= node
 .PHONY: test
 test:
+	$(NODE) scripts/sync-equipment.mjs
 	mkdir -p .build
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_protocol.cpp -o .build/test_protocol
 	.build/test_protocol
@@ -20,6 +21,8 @@ test:
 	.build/test_command_forward
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_runtime42.cpp -o .build/test_runtime42
 	.build/test_runtime42
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_policy43.cpp -o .build/test_policy43
+	.build/test_policy43
 	uv run --locked python -m unittest discover -s tests -p 'test_*.py'
 	$(NODE) --test tests/*.test.mjs
 .PHONY: build ui

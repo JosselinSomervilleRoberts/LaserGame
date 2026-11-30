@@ -5,7 +5,7 @@ struct GameDescriptor42 {
   uint64_t id = 0;
   uint16_t match = 0, participants = 0;
   uint8_t mode = 0;
-  bool ended = false;
+  bool ended = false, allTeams = true;
   bool valid() const {
     return id && uint8_t(id >> 56) >= 1 && uint8_t(id >> 56) <= 9 &&
            uint32_t((id >> 24) & UINT32_MAX) && uint32_t(id & 0xffffff) && match && participants &&
@@ -13,25 +13,25 @@ struct GameDescriptor42 {
   }
   bool same(const GameDescriptor42& other) const {
     return id == other.id && match == other.match && participants == other.participants &&
-           mode == other.mode;
+           mode == other.mode && allTeams == other.allTeams;
   }
   void bytes(uint8_t (&b)[12]) const {
     profileWrite32(b, uint32_t(id));
     profileWrite32(b + 4, uint32_t(id >> 32));
     profileWrite16(b + 8, participants);
     b[10] = mode;
-    b[11] = ended;
+    b[11] = (ended ? 1 : 0) | (allTeams ? 2 : 0);
   }
   bool encode(uint8_t* eeprom, size_t size) const {
     if (!valid() || !eeprom || size < 704) return false;
     uint8_t b[24] = {};
-    memcpy(b, "GM42", 4);
+    memcpy(b, "GM43", 4);
     profileWrite32(b + 4, uint32_t(id));
     profileWrite32(b + 8, uint32_t(id >> 32));
     profileWrite16(b + 12, match);
     profileWrite16(b + 14, participants);
     b[16] = mode;
-    b[17] = ended;
+    b[17] = (ended ? 1 : 0) | (allTeams ? 2 : 0);
     profileWrite32(b + 20, profileCrc41(b, 20));
     memcpy(eeprom + 680, b, 24);
     return true;
@@ -39,7 +39,8 @@ struct GameDescriptor42 {
   bool decode(const uint8_t* eeprom, size_t size) {
     if (!eeprom || size < 704) return false;
     const uint8_t* b = eeprom + 680;
-    if (memcmp(b, "GM42", 4) || b[17] > 1 || b[18] || b[19] ||
+    const bool legacy = !memcmp(b, "GM42", 4);
+    if ((!legacy && memcmp(b, "GM43", 4)) || (b[17] & ~uint8_t(legacy ? 1 : 3)) || b[18] || b[19] ||
         profileRead32(b + 20) != profileCrc41(b, 20))
       return false;
     GameDescriptor42 next;
@@ -47,7 +48,8 @@ struct GameDescriptor42 {
     next.match = profileRead16(b + 12);
     next.participants = profileRead16(b + 14);
     next.mode = b[16];
-    next.ended = b[17];
+    next.ended = b[17] & 1;
+    next.allTeams = !legacy && bool(b[17] & 2);
     if (!next.valid()) return false;
     *this = next;
     return true;
@@ -88,8 +90,8 @@ class DescriptorReceiver42 {
     if (packet.idMessage == DescriptorState42) {
       profileWrite16(data + 8, packet.value);
       data[10] = packet.value >> 16;
-      data[11] = (packet.value >> 24) & 1;
-      if (packet.value >> 25) {
+      data[11] = (packet.value >> 24) & 3;
+      if (packet.value >> 26) {
         cancel();
         return false;
       }
@@ -103,7 +105,8 @@ class DescriptorReceiver42 {
     next.id = uint64_t(profileRead32(data)) | (uint64_t(profileRead32(data + 4)) << 32);
     next.participants = profileRead16(data + 8);
     next.mode = data[10];
-    next.ended = data[11];
+    next.ended = data[11] & 1;
+    next.allTeams = data[11] & 2;
     next.match = match;
     if (!next.valid() ||
         (current.id == next.id && (!current.same(next) || (current.ended && !next.ended))) ||
@@ -144,10 +147,10 @@ inline bool descriptorPacket42(const GameDescriptor42& value, uint8_t index, uin
   if (!value.valid() || index > 3 || !generation) return false;
   uint8_t data[12];
   value.bytes(data);
-  const uint32_t fields[] = {
-      uint32_t(value.id), uint32_t(value.id >> 32),
-      uint32_t(value.participants) | (uint32_t(value.mode) << 16) | (uint32_t(value.ended) << 24),
-      profileCrc41(data, 12)};
+  const uint32_t fields[] = {uint32_t(value.id), uint32_t(value.id >> 32),
+                             uint32_t(value.participants) | (uint32_t(value.mode) << 16) |
+                                 (uint32_t(value.ended) << 24) | (uint32_t(value.allTeams) << 25),
+                             profileCrc41(data, 12)};
   packet = Packet(DescriptorBegin42 + index, fields[index]);
   packet.term = generation;
   packet.inSession(value.match);

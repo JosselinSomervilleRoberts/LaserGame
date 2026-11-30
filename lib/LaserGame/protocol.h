@@ -158,7 +158,8 @@ enum Message : uint8_t {
   DescriptorState42 = 135,
   DescriptorCommit42 = 136,
   DescriptorAck42 = 137,
-  DescriptorRequest42 = 138
+  DescriptorRequest42 = 138,
+  TeamAssign43=139,TeamAck43=140,SetupReport43=141
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {
@@ -187,13 +188,13 @@ inline uint32_t encodeShot(uint8_t player, uint8_t weapon, uint8_t role, uint8_t
     return 0;
   const uint32_t payload = player | (uint32_t(team) << 4) | (uint32_t(role - 1) << 7) |
                            (uint32_t(weapon) << 8) | (uint32_t(channel) << 10) |
-                           (uint32_t(sequence) << 14) | (1u << 18);
+                           (uint32_t(sequence) << 14) | (2u << 18);
   return (payload << 12) | (uint32_t(shotCrc8(payload)) << 4) | 0xa;
 }
 inline bool decodeShot(uint64_t value, Shot& shot) {
   if (value > UINT32_MAX || (value & 15) != 0xa) return false;
   const uint32_t payload = uint32_t(value) >> 12;
-  if ((payload >> 18) != 1 || ((value >> 4) & 255) != shotCrc8(payload)) return false;
+  if ((payload >> 18) != 2 || ((value >> 4) & 255) != shotCrc8(payload)) return false;
   Shot next;
   next.player = payload & 15;
   next.team = (payload >> 4) & 7;
@@ -209,7 +210,7 @@ inline bool decodeShot(uint64_t value, Shot& shot) {
 }
 inline bool decodeHit(uint32_t value, Shot& shot, uint8_t& target) {
   target = value >> 30;
-  return (target == 1 || target == 2) && decodeShot((value & 0x3fffffffu) | (1u << 30), shot) &&
+  return (target == 1 || target == 2) && decodeShot((value & 0x3fffffffu) | (2u << 30), shot) &&
          shot.weapon != 0;
 }
 inline bool encodeTeamConfig41(uint8_t team, uint8_t hue, bool friendly, bool confirmed,

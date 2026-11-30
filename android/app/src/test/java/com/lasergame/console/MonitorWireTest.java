@@ -609,6 +609,113 @@ public class MonitorWireTest {
           new String(input.readAllBytes(), StandardCharsets.UTF_8).trim());
     }
   }
+  private byte[] fixture4() throws Exception {
+    byte[] old = fixture3("fresh"), bytes = new byte[old.length + 4];
+    System.arraycopy(old, 0, bytes, 0, 164);
+    System.arraycopy(old, 164, bytes, 168, old.length - 164);
+    bytes[3] = 4;
+    u16(bytes, 4, bytes.length);
+    u16(bytes, 14, 403);
+    bytes[148] = 3;
+    bytes[151] = 7;
+    seal3(bytes);
+    return bytes;
+  }
+  @Test
+  public void v4PoliciesAreExplicitAndSetupRequestIdsKeepAllThirtyTwoBits() throws Exception {
+    byte[] bytes = fixture4();
+    Map<String, Object> data = MonitorWire.decode(bytes);
+    assertEquals(4998, bytes.length);
+    assertEquals(3, data.get("controlVersion"));
+    assertEquals("all-teams", object(data, "meta").get("teamPolicy"));
+    assertEquals("all-teams", object(data, "arena").get("teamPolicy"));
+    assertEquals(true, object(data, "setup").get("known"));
+    bytes[151] = 15;
+    u16(bytes, 162, 479);
+    u32(bytes, 164, 0xffffffffL);
+    seal3(bytes);
+    Map<String, Object> setup = object(MonitorWire.decode(bytes), "setup");
+    assertEquals(true, setup.get("busy"));
+    assertEquals(false, setup.get("failed"));
+    assertEquals(479, setup.get("mask"));
+    assertEquals(0xffffffffL, setup.get("requestId"));
+    for (int error = 1; error <= 6; error++) {
+      bytes[151] = (byte) (23 | error << 5);
+      seal3(bytes);
+      setup = object(MonitorWire.decode(bytes), "setup");
+      assertEquals(true, setup.get("failed"));
+      assertEquals(error, setup.get("errorCode"));
+    }
+    bytes[151] = 7;
+    u16(bytes, 162, 0);
+    seal3(bytes);
+    assertEquals(0xffffffffL, object(MonitorWire.decode(bytes), "setup").get("requestId"));
+    bytes[151] = 3;
+    u32(bytes, 164, 0);
+    seal3(bytes);
+    setup = object(MonitorWire.decode(bytes), "setup");
+    assertEquals(false, setup.get("known"));
+    for (String key : new String[] {"busy", "failed", "errorCode", "mask", "requestId"})
+      assertNull(setup.get(key));
+    bytes[143] = 0;
+    bytes[151] = 1;
+    u32(bytes, 152, 0);
+    u32(bytes, 156, 0);
+    u16(bytes, 160, 0);
+    seal3(bytes);
+    assertNull(object(MonitorWire.decode(bytes), "meta").get("teamPolicy"));
+    assertEquals("all-teams", object(MonitorWire.decode(bytes), "arena").get("teamPolicy"));
+    for (byte[] old : new byte[][] {frame(1), frameV2(1, 0, 0), fixture3("fresh")}) {
+      Map<String, Object> legacy = MonitorWire.decode(old);
+      assertEquals("zero-is-solo", object(legacy, "meta").get("teamPolicy"));
+      assertEquals(false, object(legacy, "setup").get("known"));
+      if (legacy.containsKey("arena"))
+        assertEquals("zero-is-solo", object(legacy, "arena").get("teamPolicy"));
+    }
+  }
+  @Test
+  public void v4MalformedSetupAndUnknownPolicyFailClosed() throws Exception {
+    for (int flags : new int[] {8, 15, 23, 31, 39, 247}) {
+      byte[] bad = fixture4();
+      bad[151] = (byte) flags;
+      seal3(bad);
+      invalid(bad);
+    }
+    byte[] bad = fixture4();
+    u16(bad, 162, 512);
+    seal3(bad);
+    invalid(bad);
+    bad = fixture4();
+    bad[151] = 3;
+    u32(bad, 164, 1);
+    seal3(bad);
+    invalid(bad);
+    bad = fixture4();
+    bad[151] = 15;
+    u16(bad, 162, 1);
+    seal3(bad);
+    invalid(bad);
+    bad = fixture4();
+    bad[148] = 2;
+    seal3(bad);
+    invalid(bad);
+    bad = fixture4();
+    u16(bad, 14, 402);
+    seal3(bad);
+    invalid(bad);
+    bad = fixture4();
+    bad[143] = 0;
+    u32(bad, 152, 0);
+    u32(bad, 156, 0);
+    u16(bad, 160, 0);
+    seal3(bad);
+    invalid(bad);
+    bad = fixture4();
+    bad[200] ^= 1;
+    invalid(bad);
+    invalid(Arrays.copyOf(fixture4(), 4997));
+    invalid(Arrays.copyOf(fixture4(), 4999));
+  }
   @Test
   public void actualCpp42FramesPreserveAllScoreLivesAndTerminalDescriptorCases() throws Exception {
     for (String mode : new String[] {"score", "lives"})
@@ -628,6 +735,16 @@ public class MonitorWireTest {
             assertNotNull(input);
             org.json.JSONObject readable =
                 new org.json.JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+            readable.getJSONObject("meta").put("teamPolicy", "zero-is-solo");
+            readable.getJSONObject("arena").put("teamPolicy", "zero-is-solo");
+            readable.put("setup",
+                new org.json.JSONObject()
+                    .put("known", false)
+                    .put("busy", org.json.JSONObject.NULL)
+                    .put("failed", org.json.JSONObject.NULL)
+                    .put("errorCode", org.json.JSONObject.NULL)
+                    .put("mask", org.json.JSONObject.NULL)
+                    .put("requestId", org.json.JSONObject.NULL));
             assertJsonFields(readable, data);
           }
           assertEquals(4994, bytes.length);
@@ -652,6 +769,34 @@ public class MonitorWireTest {
   }
   private static void seal3(byte[] bytes) {
     u32(bytes, bytes.length - 4, ControlWire.crc(bytes, bytes.length - 4));
+  }
+  @Test
+  public void actualCpp43SnapshotsMatchEveryJavaFieldIncludingSetupAndTeamPolicy()
+      throws Exception {
+    for (String mode : new String[] {"score", "lives"})
+      for (String state : new String[] {"fresh", "stale"})
+        for (String suffix : new String[] {"", "-ended"}) {
+          String stem = "/monitor-v4-40-" + mode + "-" + state + suffix;
+          byte[] bytes;
+          try (java.io.InputStream input = getClass().getResourceAsStream(stem + ".hex")) {
+            assertNotNull(input);
+            bytes = HexFormat.of().parseHex(
+                new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("\\s", ""));
+          }
+          Map<String, Object> data = MonitorWire.decode(bytes);
+          try (java.io.InputStream input = getClass().getResourceAsStream(stem + ".json")) {
+            assertNotNull(input);
+            assertJsonFields(
+                new org.json.JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8)),
+                data);
+          }
+          assertEquals(4998, bytes.length);
+          assertEquals(3, data.get("controlVersion"));
+          assertEquals("all-teams", object(data, "meta").get("teamPolicy"));
+          assertEquals("all-teams", object(data, "arena").get("teamPolicy"));
+          assertEquals(0xffffffffL, object(data, "setup").get("requestId"));
+          assertEquals("stale".equals(state), object(data, "setup").get("failed"));
+        }
   }
   @Test
   public void v3MaxFrameHasStableIdentityActualSsidsDefaultRulesAndNoHp() throws Exception {

@@ -4,6 +4,19 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 public class ApiPolicyTest {
   @Test
+  public void bundledRosterModuleLoadsWithoutAllowingRemoteOrUnlistedAssets() {
+    assertEquals("text/html", ApiPolicy.assetType("/"));
+    assertEquals("text/css", ApiPolicy.assetType("/style.css"));
+    for (String file : new String[] {"app.js", "transport.mjs", "model.mjs", "demo.mjs",
+             "updates.mjs", "control-wire.mjs", "arena.mjs", "history.mjs", "equipment-config.mjs"})
+      assertEquals("text/javascript", ApiPolicy.assetType("/" + file));
+    for (String path :
+        new String[] {"/config/guns.json", "/private.json", "../equipment-config.mjs",
+            "https://example.com/app.js", "/equipment-config.mjs/", "/unknown.mjs"})
+      assertNull(ApiPolicy.assetType(path));
+    assertNull(ApiPolicy.assetType(null));
+  }
+  @Test
   public void radioDeviceIdentityIsBoundedAndRoleSpecific() {
     assertTrue(ApiPolicy.device("gun", 5, "32:32:32:32:32:05"));
     assertTrue(ApiPolicy.device("target", 254, "32:32:32:32:50:fe"));
@@ -50,11 +63,13 @@ public class ApiPolicyTest {
     for (String label : new String[] {"v4.1", "4.100", "999.99", "4.1 extra", "4", "", "-4.1"})
       assertEquals(0, ApiPolicy.firmwareCode(label));
     assertEquals(0, ApiPolicy.firmwareCode(null));
-    assertTrue(ApiPolicy.controlCapability(2, "4.2"));
+    assertTrue(ApiPolicy.controlCapability(3, "4.3"));
+    assertFalse(ApiPolicy.controlCapability(3, "4.2"));
+    assertFalse(ApiPolicy.controlCapability(2, "4.3"));
     assertFalse(ApiPolicy.controlCapability(1, "4.1"));
-    for (Object marker : new Object[] {"2", true, 1.5, 1, 0})
-      assertFalse(ApiPolicy.controlCapability(marker, "4.2"));
-    assertFalse(ApiPolicy.controlCapability(null, "4.2"));
+    for (Object marker : new Object[] {"3", true, 1.5, 1, 0})
+      assertFalse(ApiPolicy.controlCapability(marker, "4.3"));
+    assertFalse(ApiPolicy.controlCapability(null, "4.3"));
   }
   @Test
   public void discoveredHostIdentity() {

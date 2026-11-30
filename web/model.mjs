@@ -1,4 +1,5 @@
 import {colorSynced,playerTeam,rgbaTint,lifeState} from './arena.mjs';
+import {CONFIGURED_GUNS} from './equipment-config.mjs';
 
 export const colors = ['#d08680','#d4b878','#a8bf83','#83b298','#85b9bb','#88a8d4','#b29cce','#cb9fba'];
 export const teamColor = hue => 'hsl('+Math.round((Number(hue)&255)*360/256)+' 55% 65%)';
@@ -128,10 +129,8 @@ export function confirmed(pending, devices) {
   });
 }
 export function playerRoster(devices) {
-  return Array.from({length:9},(_,index)=> {
-    const id=index+1,gun=devices.find(d=>d.kind==='gun'&&d.id===id);
-    return gun?{...gun,seen:gun.seen!==false}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0};
-  });
+  const configured=new Set(CONFIGURED_GUNS.map(d=>d.id)),observed=new Map(devices.filter(d=>d.kind==='gun'&&Number.isInteger(d.id)&&d.id>=1&&d.id<=9).map(d=>[d.id,d])),ids=new Set([...configured,...observed.keys()]);
+  return [...ids].sort((a,b)=>a-b).map(id=>{const gun=observed.get(id);return gun?{...gun,seen:gun.seen!==false,unconfigured:!configured.has(id)}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0,unconfigured:!configured.has(id)};});
 }
 export function playerSignals(gun,devices) {
   const result=[{label:'Gun'+(gun.usbConnected?' · USB':''),state:equipmentLamp(gun,ready(gun)),text:gun.receivingFirmware?deviceState(gun):gun.verifyingFirmware?'Verifying':gun.updating?'Updating':gun.monitoringPaused?'Monitoring paused':gun.seen===false?'Not seen':!gun.online?'Offline':ready(gun)?'Paired':'Unpaired',firmware:firmwareLabel(gun)}];

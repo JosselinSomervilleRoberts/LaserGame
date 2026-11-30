@@ -1,7 +1,7 @@
 // Software 4.2 controls; explicit 4.1 decoders remain for old monitor profiles.
 // game state is confirmed from reported state/revisions by the dashboard.
 export const CONTROL_MIME='application/vnd.lasergame.control',ACK_MIME='application/vnd.lasergame.ack';
-export const CONTROL_OPS={name:1,team:2,teamEntry:3,rules:4,clock:5,player:6,cheats:7,match:8,sound:9,soundMap:10,defaults:11,resetRules:12};
+export const CONTROL_OPS={name:1,team:2,teamEntry:3,rules:4,clock:5,player:6,cheats:7,match:8,sound:9,soundMap:10,defaults:11,resetRules:12,freeForAll:13};
 export const ACTIONS={start:1,stop:2,disconnect:3,kill:4,'lights-on':5,'lights-off':6,revive:7,pause:8,resume:9,disable:10,enable:11};
 export const GLOBAL_ACTIONS={start:1,stop:2,pause:3,resume:4,'clear-cheats':5,synchronize:6};
 export const ACK_MESSAGES=['Accepted','Invalid request','Settings changed; reload before editing','Use the current Main','Equipment busy','Configuration could not be saved','Not confirmed before timeout','Equipment unavailable','Firmware 4.2 required'];
@@ -31,39 +31,42 @@ export function rulesFromBytes41(bytes){
 export function validRules(r){return !!r&&['score','lives'].includes(r.mode)&&integer(r.respawnMs,0,600000)&&integer(r.reloadMs,100,60000)&&integer(r.fireIntervalMs,120,5000)&&integer(r.ammoMax,1,99)&&integer(r.lives,r.mode==='lives'?1:0,255)&&integer(r.minutes,r.mode==='score'?1:0,255)&&['lights','friendlyFire','ammoUnlimited','holdToFire','disableShootingSound','disableKillConfirmationSound'].every(key=>typeof r[key]==='boolean')&&['killFront','killBack','deathFront','deathBack'].every(key=>integer(r[key],-32768,32767));}
 export function rulesBytes(r){check(validRules(r),'Invalid rules; check the field limits');const b=new Uint8Array(32),v=new DataView(b.buffer);v.setUint32(0,r.respawnMs,true);v.setUint32(4,r.reloadMs,true);v.setUint16(8,r.fireIntervalMs,true);b[10]=r.ammoMax;b[11]=Number(r.mode==='lives');b[12]=r.lives;b[13]=Number(r.lights)|(Number(r.friendlyFire)<<1)|(Number(r.ammoUnlimited)<<2)|(Number(r.holdToFire)<<3)|(Number(r.disableShootingSound)<<4)|(Number(r.disableKillConfirmationSound)<<5);b[14]=r.minutes;for(const [at,key] of [[16,'killFront'],[18,'killBack'],[20,'deathFront'],[22,'deathBack']])v.setInt16(at,r[key],true);return b;}
 export function rulesFromBytes(b,version=2){if(version===1)return rulesFromBytes41(b);check(b instanceof Uint8Array&&b.length===32&&b[11]<=1&&!(b[13]&~63)&&b[15]===0&&b.slice(24).every(x=>x===0),'Invalid rules field');const v=new DataView(b.buffer,b.byteOffset,b.byteLength),r={mode:b[11]?'lives':'score',respawnMs:v.getUint32(0,true),reloadMs:v.getUint32(4,true),fireIntervalMs:v.getUint16(8,true),ammoMax:b[10],lives:b[12],lights:!!(b[13]&1),friendlyFire:!!(b[13]&2),ammoUnlimited:!!(b[13]&4),holdToFire:!!(b[13]&8),disableShootingSound:!!(b[13]&16),disableKillConfirmationSound:!!(b[13]&32),minutes:b[14],killFront:v.getInt16(16,true),killBack:v.getInt16(18,true),deathFront:v.getInt16(20,true),deathBack:v.getInt16(22,true)};check(validRules(r),'Invalid rules limits');return r;}
-function shape(op,target,size,version=2){const player=integer(target,1,9);return op===1?player&&size===8:op===2?player&&size===1:op===3?integer(target,0,7)&&size===12:op===4?!target&&size===32:op===5?!target&&size===4:op===6?player&&size===3:op===7?player&&size===1:op===8?!target&&size===3:op===9?player&&size===1:op===10?player&&size===29:version===2&&op===11?!target&&size===32:version===2&&op===12?!target&&size===0:false;}
+export function ffaBytes(assignments){check(Array.isArray(assignments)&&assignments.length>=1&&assignments.length<=8,'Select 1–8 guns');const bytes=new Uint8Array(11);bytes.fill(255,2);let mask=0;const teams=new Set();for(const entry of assignments){check(integer(entry.player,1,9)&&integer(entry.team,0,7)&&!(mask&(1<<(entry.player-1)))&&!teams.has(entry.team),'FFA needs unique guns and teams');mask|=1<<(entry.player-1);teams.add(entry.team);bytes[entry.player+1]=entry.team;}new DataView(bytes.buffer).setUint16(0,mask,true);return bytes;}
+export function ffaFromBytes(bytes){check(bytes instanceof Uint8Array&&bytes.length===11,'Invalid FFA payload');const mask=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(0,true);check(mask>=1&&mask<=511,'Invalid FFA mask');const assignments=[];for(let id=1;id<=9;id++){if(mask&(1<<(id-1)))assignments.push({player:id,team:bytes[id+1]});else check(bytes[id+1]===255,'Invalid unselected FFA byte');}const encoded=ffaBytes(assignments);check(encoded.every((value,index)=>value===bytes[index]),'Invalid FFA payload');return {mask,assignments};}
+function shape(op,target,size,version=2){const player=integer(target,1,9);return op===1?player&&size===8:op===2?player&&size===1:op===3?integer(target,0,7)&&size===12:op===4?!target&&size===32:op===5?!target&&size===4:op===6?player&&size===3:op===7?player&&size===1:op===8?!target&&size===3:op===9?player&&size===1:op===10?player&&size===29:version>=2&&op===11?!target&&size===32:version>=2&&op===12?!target&&size===0:version===3&&op===13?!target&&size===11:false;}
 let fallbackRequest=0;
 export function requestId(){if(globalThis.crypto?.getRandomValues){const value=new Uint32Array(1);do{globalThis.crypto.getRandomValues(value);}while(!value[0]);return value[0];}fallbackRequest=(fallbackRequest+1)>>>0;return fallbackRequest||++fallbackRequest;}
-export function encodeCommand({operation,target=0,expectedRevision=0,payload,requestId:id=requestId(),version=2}){
-  check([1,2].includes(version)&&payload instanceof Uint8Array&&payload.length<=128&&integer(id,1,0xffffffff)&&integer(expectedRevision,0,0xffffffff)&&shape(operation,target,payload.length,version),'Invalid control request');
-  check(!(version===1&&operation===6&&payload[0]===4),'Retired legacy action');
-  const bytes=new Uint8Array(20+payload.length),view=new DataView(bytes.buffer);bytes.set([76,71,67,version]);view.setUint32(4,id,true);bytes[8]=operation;bytes[9]=target;
-  view.setUint16(10,payload.length,true);view.setUint32(12,expectedRevision,true);bytes.set(payload,16);view.setUint32(bytes.length-4,crc32(bytes.subarray(0,-4)),true);return bytes;
+export function encodeCommand({operation,target=0,expectedRevision=0,payload,requestId:id=requestId(),version=2,mainPlayer,mainTerm}){
+  check([1,2,3].includes(version)&&payload instanceof Uint8Array&&payload.length<=(version===3?123:128)&&integer(id,1,0xffffffff)&&integer(expectedRevision,0,0xffffffff)&&shape(operation,target,payload.length,version),'Invalid control request');
+  check(!(version===1&&operation===6&&payload[0]===4),'Retired legacy action');if(operation===13)ffaFromBytes(payload);
+  const header=version===3?21:16;check(version!==3||(integer(mainPlayer,1,9)&&integer(mainTerm,1,0xffffffff)),'Capture the expected Main and generation');const bytes=new Uint8Array(header+4+payload.length),view=new DataView(bytes.buffer);bytes.set([76,71,67,version]);view.setUint32(4,id,true);bytes[8]=operation;bytes[9]=target;
+  view.setUint16(10,payload.length,true);view.setUint32(12,expectedRevision,true);if(version===3){bytes[16]=mainPlayer;view.setUint32(17,mainTerm,true);}bytes.set(payload,header);view.setUint32(bytes.length-4,crc32(bytes.subarray(0,-4)),true);return bytes;
 }
 export function decodeCommand(value){
   const bytes=value instanceof ArrayBuffer?new Uint8Array(value):value;check(bytes instanceof Uint8Array&&bytes.length>=20&&bytes.length<=148,'Invalid control frame length');
-  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),length=view.getUint16(10,true);
-  check(bytes[0]===76&&bytes[1]===71&&bytes[2]===67&&[1,2].includes(bytes[3])&&view.getUint32(4,true)!==0&&bytes.length===20+length&&shape(bytes[8],bytes[9],length,bytes[3])&&view.getUint32(bytes.length-4,true)===crc32(bytes.subarray(0,-4)),'Invalid control frame');
-  check(!(bytes[3]===1&&bytes[8]===6&&bytes[16]===4),'Retired legacy action');
-  return {version:bytes[3],requestId:view.getUint32(4,true),operation:bytes[8],target:bytes[9],expectedRevision:view.getUint32(12,true),payload:bytes.slice(16,-4)};
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),length=view.getUint16(10,true),header=bytes[3]===3?21:16;
+  check(bytes[0]===76&&bytes[1]===71&&bytes[2]===67&&[1,2,3].includes(bytes[3])&&view.getUint32(4,true)!==0&&bytes.length===header+4+length&&shape(bytes[8],bytes[9],length,bytes[3])&&view.getUint32(bytes.length-4,true)===crc32(bytes.subarray(0,-4)),'Invalid control frame');
+  check(!(bytes[3]===1&&bytes[8]===6&&bytes[16]===4),'Retired legacy action');if(bytes[3]===3)check(integer(bytes[16],1,9)&&view.getUint32(17,true)!==0,'Invalid expected Main proof');if(bytes[8]===13)ffaFromBytes(bytes.slice(header,-4));
+  return {version:bytes[3],requestId:view.getUint32(4,true),operation:bytes[8],target:bytes[9],expectedRevision:view.getUint32(12,true),payload:bytes.slice(header,-4),...(bytes[3]===3?{mainPlayer:bytes[16],mainTerm:view.getUint32(17,true)}:{})};
 }
 export function decodeAck(value,expectedVersion){
   const bytes=value instanceof ArrayBuffer?new Uint8Array(value):value;check(bytes instanceof Uint8Array&&bytes.length===20,'Invalid acknowledgement length');const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const id=view.getUint32(4,true),status=view.getUint16(8,true),code=view.getUint16(10,true);
-  check(bytes[0]===76&&bytes[1]===71&&bytes[2]===65&&[1,2].includes(bytes[3])&&(!expectedVersion||bytes[3]===expectedVersion)&&id!==0&&integer(status,100,599)&&code<=8&&view.getUint32(16,true)===crc32(bytes.subarray(0,16)),'Invalid acknowledgement');
+  check(bytes[0]===76&&bytes[1]===71&&bytes[2]===65&&[1,2,3].includes(bytes[3])&&(!expectedVersion||bytes[3]===expectedVersion)&&id!==0&&integer(status,100,599)&&code<=8&&view.getUint32(16,true)===crc32(bytes.subarray(0,16)),'Invalid acknowledgement');
   return {version:bytes[3],queued:status===202&&code===0,requestId:id,revision:view.getUint32(12,true),status,code};
 }
-export function namedCommand(kind,{player=0,team=0,name,color,lightsOff=false,rules,minutes=0,match=0,action,cheats=0,expectedRevision=0,requestId:id}={}){
+export function namedCommand(kind,{player=0,team=0,name,color,lightsOff=false,rules,minutes=0,match=0,action,cheats=0,expectedRevision=0,requestId:id,version=2,assignments,mainPlayer,mainTerm}={}){
   let payload,target=player;
   if(kind==='name')payload=nameBytes(name);
   else if(kind==='team'){check(integer(team,0,7),'Invalid team');payload=Uint8Array.of(team);}
   else if(kind==='teamEntry'){target=team;payload=teamBytes(name,color,lightsOff);}
   else if(kind==='rules'||kind==='defaults'){target=0;payload=rulesBytes(rules);}
   else if(kind==='resetRules'){target=0;payload=new Uint8Array();}
+  else if(kind==='freeForAll'){target=0;payload=ffaBytes(assignments);check(version===3,'FFA requires control version 3');}
   else if(kind==='cheats'){check(integer(cheats,0,7),'Invalid cheats');payload=Uint8Array.of(cheats);}
   else if(kind==='clock'){target=0;check(integer(minutes,-32768,32767)&&integer(match,0,65535),'Invalid clock adjustment');payload=new Uint8Array(4);const v=new DataView(payload.buffer);v.setInt16(0,minutes,true);v.setUint16(2,match,true);}
   else if(kind==='player'||kind==='match'){target=kind==='match'?0:player;const actions=kind==='match'?GLOBAL_ACTIONS:ACTIONS;check(actions[action]&&integer(match,0,65535),'Invalid action');payload=new Uint8Array(3);payload[0]=actions[action];new DataView(payload.buffer).setUint16(1,match,true);}
   else if(kind==='sound'){check(integer(action,1,28),'Invalid sound event');payload=Uint8Array.of(action);}
   else throw new Error('Unsupported named command');
-  return encodeCommand({operation:CONTROL_OPS[kind],target,expectedRevision,payload,...(id?{requestId:id}:{})});
+  return encodeCommand({operation:CONTROL_OPS[kind],target,expectedRevision,payload,version,mainPlayer,mainTerm,...(id?{requestId:id}:{})});
 }

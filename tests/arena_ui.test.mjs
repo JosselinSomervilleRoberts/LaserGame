@@ -10,8 +10,8 @@ test('4.2 readiness requires every participant component and actual confirmed co
   assert.equal(kitReady42(gun,[gun,{...targets[0],firmwareCode:400},targets[1]],meta),false);assert.equal(kitReady42(gun,[gun,...targets],{...meta,controlVersion:0}),false);
 });
 test('alive and dead rows retain actual RGB; offline and unsynced rows remain gray',()=>{
-  assert.match(gameRowStyle(gun,arena),/--row-color:#df665d/);
-  assert.match(gameRowStyle({...gun,alive:0},arena),/--row-color:#df665d/);
+  assert.match(gameRowStyle(gun,arena),/--row-color:#ff0000/);
+  assert.match(gameRowStyle({...gun,alive:0},arena),/--row-color:#ff0000/);
   for(const changes of [{online:false},{statusFresh:false},{setupRevs:{names:1,teams:2,rules:1}}])assert.equal(gameRowStyle({...gun,...changes},arena),'');
   assert.equal(colorSynced({...gun,setupRevs:{teams:2}},arena),false);
 });
@@ -19,6 +19,9 @@ test('team totals use current-match reported scores, never stale values or solo 
   const ds=[gun,{...gun,id:2,score:500,online:false},{...gun,id:3,team:2,score:80},{...gun,id:4,team:0,score:900},{...gun,id:5,team:3,match:9,score:1000}];
   const ranked=teamStandings(ds,arena,10);assert.deepEqual(ranked.map(d=>[d.id,d.score]),[[2,80],[1,null]]);assert.ok(!ranked.some(d=>d.id===0||d.id===3));
   assert.deepEqual(rankGamePlayers(ds,10).map(d=>d.id),[4,1,3,2]);
+});
+test('team zero aggregates only under explicit all-teams policy, never from its name or pink colour',()=>{
+  const ds=[{...gun,team:0,score:100,lives:3},{...gun,id:2,team:0,score:200,lives:2}];assert.equal(teamStandings(ds,arena,10,'score').length,0);assert.equal(teamStandings(ds,arena,10,'score','zero-is-solo').length,0);const all=teamStandings(ds,arena,10,'score','all-teams');assert.equal(all.length,1);assert.equal(all[0].id,0);assert.equal(all[0].score,300);assert.equal(all[0].lives,5);
 });
 test('Lives ranks and team totals use fresh remaining lives, never points or offline elimination',()=>{
   const ds=[{...gun,id:1,lives:1,score:9999},{...gun,id:2,team:2,lives:5,score:0},{...gun,id:3,lives:9,score:99999,online:false},{...gun,id:4,team:3,lives:2,disabled:true},{...gun,id:5,team:4,lives:null,score:20000}];
@@ -32,4 +35,7 @@ test('revision confirmation requires matching values and every affected gun',()=
   const pending={kind:'rules',mainPlayer:1,mainTerm:7,revision:2,players:[1,2],rules:{...DEFAULT_RULES,reloadMs:5000}},meta={mainPlayer:1,mainTerm:7,arena:{...arena,rules:pending.rules,revisions:{...arena.revisions,rules:2}}};
   assert.equal(settingsConfirmed(pending,[{...gun,setupRevs:{rules:2}},{...gun,id:2,setupRevs:{rules:1}}],meta),false);
   assert.equal(settingsConfirmed(pending,[{...gun,setupRevs:{rules:2}},{...gun,id:2,setupRevs:{rules:2}}],meta),true);assert.equal(settingsConfirmed(pending,[gun],{...meta,mainTerm:8}),false);
+});
+test('control3 team confirmation uses its applied ticket plus captured catalogue, not ticket as catalogue revision',()=>{
+  const pending={kind:'team',version:3,mainPlayer:1,mainTerm:7,player:1,team:0,revision:9,catalogueRevision:1},meta={mainPlayer:1,mainTerm:7,arena},state={...gun,team:0,adminRevision:8};assert.equal(settingsConfirmed(pending,[state],meta),false);assert.equal(settingsConfirmed(pending,[{...state,adminRevision:9}],meta),true);assert.equal(settingsConfirmed(pending,[{...state,adminRevision:9,setupRevs:{teams:2}}],meta),false);
 });

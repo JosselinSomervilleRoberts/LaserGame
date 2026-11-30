@@ -5,10 +5,20 @@ import static org.junit.Assert.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 public class ControlWireTest {
+  private byte[] portable(String name) throws Exception {
+    try (java.io.InputStream input = getClass().getResourceAsStream("/" + name + ".hex")) {
+      assertNotNull(input);
+      return HexFormat.of().parseHex(
+          new String(input.readAllBytes(), StandardCharsets.UTF_8).replaceAll("\\s", ""));
+    }
+  }
   private static void u16(byte[] bytes, int at, int value) {
     bytes[at] = (byte) value;
     bytes[at + 1] = (byte) (value >>> 8);
@@ -20,17 +30,19 @@ public class ControlWireTest {
     u32(bytes, bytes.length - 4, ControlWire.crc(bytes, bytes.length - 4));
   }
   private static byte[] command(int operation, int target, byte[] payload) {
-    byte[] bytes = new byte[payload.length + 20];
+    byte[] bytes = new byte[payload.length + 25];
     bytes[0] = 'L';
     bytes[1] = 'G';
     bytes[2] = 'C';
-    bytes[3] = 2;
+    bytes[3] = 3;
     u32(bytes, 4, 0xffffffffL);
     bytes[8] = (byte) operation;
     bytes[9] = (byte) target;
     u16(bytes, 10, payload.length);
     u32(bytes, 12, 0x80000001L);
-    System.arraycopy(payload, 0, bytes, 16, payload.length);
+    bytes[16] = 5;
+    u32(bytes, 17, 0x80000002L);
+    System.arraycopy(payload, 0, bytes, ControlWire.HEADER_BYTES, payload.length);
     crc(bytes);
     return bytes;
   }
@@ -39,7 +51,7 @@ public class ControlWireTest {
     bytes[0] = 'L';
     bytes[1] = 'G';
     bytes[2] = 'A';
-    bytes[3] = 2;
+    bytes[3] = 3;
     u32(bytes, 4, 0xffffffffL);
     u16(bytes, 8, status);
     u16(bytes, 10, code);
@@ -90,8 +102,10 @@ public class ControlWireTest {
     assertEquals(0x80000001L, decoded.expectedRevision);
     assertEquals(2, decoded.operation);
     assertEquals(9, decoded.target);
-    bytes[16] = 0;
-    assertEquals(7, decoded.bytes[16]);
+    assertEquals(5, decoded.expectedMainId);
+    assertEquals(0x80000002L, decoded.expectedMainTerm);
+    bytes[ControlWire.HEADER_BYTES] = 0;
+    assertEquals(7, decoded.bytes[ControlWire.HEADER_BYTES]);
     ControlWire.Command base64 =
         ControlWire.base64(Base64.getEncoder().encodeToString(decoded.bytes));
     assertArrayEquals(decoded.bytes, base64.bytes);
@@ -245,7 +259,7 @@ public class ControlWireTest {
   }
   @Test
   public void immutableCapabilityProofCannotAuthorizeAChangedNetworkGeneration() {
-    ControlWire.Proof proof = new ControlWire.Proof(10, true);
+    ControlWire.Proof proof = new ControlWire.Proof(10, true, 5, 42);
     assertTrue(proof.allows(10));
     assertFalse(proof.allows(11));
     assertFalse(new ControlWire.Proof(10, false).allows(10));
@@ -253,10 +267,110 @@ public class ControlWireTest {
     GameLink<String> link = new GameLink<>();
     GameLink.Ticket<String> first = link.select("wifi", "http://192.168.1.99", 9);
     assertTrue(link.confirm(first, 9));
-    ControlWire.Proof route = new ControlWire.Proof(first.generation, true);
+    ControlWire.Proof route = new ControlWire.Proof(first.generation, true, 5, 42);
     GameLink.Ticket<String> second = link.select("wifi", "http://192.168.1.98", 9);
     assertFalse(route.allows(second.generation));
     assertFalse(link.current(first));
+  }
+  @Test
+  public void queuedProofPinsMainAndTermWithoutRejectingAnOrdinaryHeartbeat() {
+    ControlWire.Proof captured = new ControlWire.Proof(10, true, 5, 42);
+    assertTrue(captured.sameAuthority(new ControlWire.Proof(10, true, 5, 42)));
+    assertFalse(captured.sameAuthority(new ControlWire.Proof(10, true, 6, 42)));
+    assertFalse(captured.sameAuthority(new ControlWire.Proof(10, true, 5, 43)));
+    assertFalse(captured.sameAuthority(new ControlWire.Proof(11, true, 5, 42)));
+    assertFalse(captured.sameAuthority(new ControlWire.Proof(10, false, 5, 42)));
+    assertTrue(captured.matches(10, 5, 42));
+    assertFalse(captured.matches(10, 5, 43));
+    assertFalse(new ControlWire.Proof(10, true).allows(10));
+    assertTrue(ControlWire.Proof.snapshot(10, true, 5, 0xffffffffL).matches(10, 5, 0xffffffffL));
+    for (Object term : new Object[] {"42", 0, -1, 1.5, 0x100000000L, true})
+      assertFalse(ControlWire.Proof.snapshot(10, true, 5, term).allows(10));
+    assertFalse(ControlWire.Proof.snapshot(10, true, "5", 42).allows(10));
+  }
+  @Test
+  public void controlHeaderRequiresExplicitCallerAuthorityAndRejectsOldUnscopedV3() {
+    for (int main : new int[] {0, 10, 255}) {
+      byte[] bad = command(2, 1, new byte[] {0});
+      bad[16] = (byte) main;
+      crc(bad);
+      invalid(bad);
+    }
+    byte[] bad = command(2, 1, new byte[] {0});
+    u32(bad, 17, 0);
+    crc(bad);
+    invalid(bad);
+    byte[] scoped = command(4, 0, rules()), old = new byte[scoped.length - 5];
+    System.arraycopy(scoped, 0, old, 0, 16);
+    System.arraycopy(scoped, 21, old, 16, scoped.length - 21);
+    crc(old);
+    invalid(old);
+    ControlWire.Command command = ControlWire.decode(
+        command(13, 0, new byte[] {(byte) 0xdf, 1, 0, 1, 2, 3, 4, (byte) 255, 5, 6, 7}));
+    assertFalse(new ControlWire.Proof(1, true, 5, 0x80000003L)
+            .matches(1, command.expectedMainId, command.expectedMainTerm));
+  }
+  @Test
+  public void actualCppScopedTeamZeroAndFfaFramesAndAcksMatchJava() throws Exception {
+    String[] kinds = {"team0", "ffa"};
+    long[] requests = {0x10203040L, 0x55667788L};
+    for (int i = 0; i < kinds.length; i++) {
+      ControlWire.Command command = ControlWire.decode(portable("control-v3-" + kinds[i]));
+      assertEquals(requests[i], command.requestId);
+      assertEquals(7, command.expectedRevision);
+      assertEquals(9, command.expectedMainId);
+      assertEquals(0x01020304L, command.expectedMainTerm);
+      assertEquals(i == 0 ? 2 : 13, command.operation);
+      assertEquals(i == 0 ? 1 : 0, command.target);
+      assertEquals(i == 0 ? 26 : 36, command.bytes.length);
+      if (i == 0)
+        assertEquals(0, command.bytes[21]);
+      else
+        assertEquals(479, ControlWire.u16(command.bytes, 21));
+      Map<String, Object> ack = ControlWire.ack(portable("ack-v3-" + kinds[i]), 202, requests[i]);
+      assertEquals(3, ack.get("version"));
+      assertEquals((long) i + 9, ack.get("revision"));
+    }
+  }
+  @Test
+  public void liveProofRequiresReadyMainAndAFreshCompatibleMainWhenFollowing() throws Exception {
+    JSONObject data = new JSONObject()
+                          .put("controlVersion", 3)
+                          .put("firmware", "4.3")
+                          .put("mainReady", true)
+                          .put("hostPlayer", 9)
+                          .put("mainPlayer", 9)
+                          .put("mainTerm", 42)
+                          .put("arena", new JSONObject().put("teamPolicy", "all-teams"))
+                          .put("meta", new JSONObject().put("teamPolicy", "zero-is-solo"));
+    assertTrue(ControlWire.Proof.report(10, data).matches(10, 9, 42));
+    for (Object ready : new Object[] {false, "true", JSONObject.NULL}) {
+      JSONObject bad = new JSONObject(data.toString()).put("mainReady", ready);
+      assertFalse(ControlWire.Proof.report(10, bad).allows(10));
+    }
+    data.put("hostPlayer", 1);
+    assertFalse(ControlWire.Proof.report(10, data).allows(10));
+    JSONObject main = new JSONObject()
+                          .put("kind", "gun")
+                          .put("id", 9)
+                          .put("online", true)
+                          .put("statusFresh", true)
+                          .put("protocol", 5)
+                          .put("firmwareCode", 403);
+    data.put("devices", new JSONArray().put(main));
+    assertTrue(ControlWire.Proof.report(10, data).allows(10));
+    for (String key : new String[] {"online", "statusFresh", "firmwareCode", "protocol"}) {
+      JSONObject old = new JSONObject(main.toString())
+                           .put(key,
+                               key.equals("firmwareCode")   ? 402
+                                   : key.equals("protocol") ? 4
+                                                            : false);
+      data.put("devices", new JSONArray().put(old));
+      assertFalse(ControlWire.Proof.report(10, data).allows(10));
+    }
+    main.put("firmwareCode", "403");
+    data.put("devices", new JSONArray().put(main));
+    assertFalse(ControlWire.Proof.report(10, data).allows(10));
   }
   @Test
   public void legacyBaseReturnCanNeverBeInterpretedAs42AdminKill() {
@@ -265,5 +379,34 @@ public class ControlWireTest {
     crc(legacy);
     invalid(legacy);
     assertEquals(6, ControlWire.decode(command(6, 1, new byte[] {4, 0, 0})).operation);
+  }
+  @Test
+  public void legacyNumericVersionsAreReadOnlyAndFfaRequiresEightUniqueSelectedTeams() {
+    for (int version : new int[] {1, 2}) {
+      byte[] old = command(2, 1, new byte[] {0});
+      old[3] = (byte) version;
+      crc(old);
+      invalid(old);
+      byte[] reply = ack(200, 0);
+      reply[3] = (byte) version;
+      crc(reply);
+      assertThrows(IllegalArgumentException.class, () -> ControlWire.ack(reply, 200, 0xffffffffL));
+    }
+    byte[] ffa = {(byte) 0xdf, 1, 0, 1, 2, 3, 4, (byte) 255, 5, 6, 7};
+    assertEquals(13, ControlWire.decode(command(13, 0, ffa)).operation);
+    invalid(command(13, 1, ffa));
+    invalid(command(13, 0, Arrays.copyOf(ffa, 10)));
+    for (int[] change : new int[][] {{0, 0}, {1, 2}, {2, 8}, {3, 0}, {7, 5}}) {
+      byte[] bad = ffa.clone();
+      bad[change[0]] = (byte) change[1];
+      invalid(command(13, 0, bad));
+    }
+    byte[] ninth = ffa.clone();
+    ninth[0] = (byte) 255;
+    ninth[7] = 0;
+    invalid(command(13, 0, ninth));
+    Map<String, Object> noOp = ControlWire.ack(ack(200, 0), 200, 0xffffffffL);
+    assertEquals(3, noOp.get("version"));
+    assertEquals(false, noOp.get("queued"));
   }
 }

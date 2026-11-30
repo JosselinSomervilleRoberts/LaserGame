@@ -401,7 +401,7 @@
       "gap": 65535,
       "factoryMac": "F4:CF:32:01:02:06",
       "sibling": null,
-      "name": "RYAN",
+      "name": "PLAYER6",
       "teamName": "CYAN",
       "color": "#00ffff",
       "actionKnown": true,
@@ -462,7 +462,7 @@
       "gap": 65535,
       "factoryMac": "F4:CF:32:01:02:07",
       "sibling": null,
-      "name": "KEVIN",
+      "name": "RYAN",
       "teamName": "CYAN",
       "color": "#00ffff",
       "actionKnown": true,
@@ -523,7 +523,7 @@
       "gap": 65535,
       "factoryMac": "F4:CF:32:01:02:08",
       "sibling": null,
-      "name": "CREED",
+      "name": "KEVIN",
       "teamName": "CYAN",
       "color": "#00ffff",
       "actionKnown": true,
@@ -584,7 +584,7 @@
       "gap": 65535,
       "factoryMac": "F4:CF:32:01:02:09",
       "sibling": null,
-      "name": "ANGELA",
+      "name": "CREED",
       "teamName": "CYAN",
       "color": "#00ffff",
       "actionKnown": true,
@@ -2282,10 +2282,10 @@
       "JIM",
       "DWIGHT",
       "TOBY",
+      "PLAYER6",
       "RYAN",
       "KEVIN",
-      "CREED",
-      "ANGELA"
+      "CREED"
     ],
     "teams": [
       {

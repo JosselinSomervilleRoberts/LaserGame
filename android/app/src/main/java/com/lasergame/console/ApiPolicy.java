@@ -3,6 +3,28 @@ package com.lasergame.console;
 /** Pure request allowlist. No arbitrary URLs can reach the native Wi-Fi bridge. */
 final class ApiPolicy {
   static final String ORIGIN = "http://192.168.4.1";
+  static String assetType(String path) {
+    if (path == null)
+      return null;
+    switch (path) {
+      case "/":
+        return "text/html";
+      case "/style.css":
+        return "text/css";
+      case "/app.js":
+      case "/transport.mjs":
+      case "/model.mjs":
+      case "/demo.mjs":
+      case "/updates.mjs":
+      case "/control-wire.mjs":
+      case "/arena.mjs":
+      case "/history.mjs":
+      case "/equipment-config.mjs":
+        return "text/javascript";
+      default:
+        return null;
+    }
+  }
   static boolean allowed(String path, String method) {
     return ("GET".equals(method)
                && ("/api/source".equals(path) || "/api/devices".equals(path)
@@ -25,8 +47,8 @@ final class ApiPolicy {
     return code <= 65535 ? code : 0;
   }
   static boolean controlCapability(Object marker, String firmware) {
-    return marker instanceof Number && ((Number) marker).doubleValue() == 2
-        && firmwareCode(firmware) >= 402;
+    return marker instanceof Number && ((Number) marker).doubleValue() == 3
+        && firmwareCode(firmware) >= 403;
   }
   static boolean hostId(int value) {
     return value >= 1 && value <= 9;

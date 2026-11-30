@@ -203,7 +203,7 @@ class Fleet {
       case StateReport42: {
         if (!isGun(from) || !entry->hasStatus || packet.session() != entry->match) break;
         const uint32_t local = packet.value >> 8, global = packet.term >> 8;
-        if (!local || !global || (packet.value & ~0xffffff03u) || (packet.term & ~0xffffff01u))
+        if (!local || !global || !(packet.value&128)||!(packet.term&128)||(packet.value & ~0xffffff83u) || (packet.term & ~0xffffff81u))
           break;
         if (local >= entry->adminRevision) {
           entry->adminRevision = local;

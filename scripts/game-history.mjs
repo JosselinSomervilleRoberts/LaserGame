@@ -20,12 +20,14 @@ function iso(value, nullable = false) {
 
 // Scores and lives determine the outcome. Unknown shot counts affect highlight
 // statistics only, never turn a known winner into an invented/incomplete score.
-export function resultWinner(players, mode, complete) {
+export function resultWinner(players, mode, complete, teamPolicy='zero-is-solo') {
   if (!complete) return null;
+  if(!['zero-is-solo','all-teams'].includes(teamPolicy))return null;
   const sides = new Map();
   for (const player of players) {
     if (!integer(player.team, 0, 7)) return null;
-    const kind = player.team ? 'team' : 'player', id = player.team || player.id;
+    const kind = teamPolicy==='all-teams'||player.team!==0 ? 'team' : 'player';
+    const id = kind==='team' ? player.team : player.id;
     const key = `${kind}:${id}`, value = mode === 'score' ? player.score : player.lives;
     if (!Number.isFinite(value)) return null;
     const side = sides.get(key) ?? {kind, id, value: 0};
@@ -41,8 +43,10 @@ export function resultWinner(players, mode, complete) {
 }
 
 export function validateResult(input) {
-  requireValue(input && input.version === 1 && input.demo === false && typeof input.id === 'string' &&
+  requireValue(input && [1,2].includes(input.version) && input.demo === false && typeof input.id === 'string' &&
     /^[a-zA-Z0-9:_-]{1,96}$/.test(input.id) && integer(input.match, 1, 65535) && ['score', 'lives'].includes(input.mode), 'Invalid history identity');
+  const teamPolicy=input.version===2?'all-teams':'zero-is-solo';
+  requireValue(input.version===2?input.teamPolicy==='all-teams':input.teamPolicy===undefined||input.teamPolicy==='zero-is-solo','Invalid history team policy');
   // Early 4.2 drafts used the same zero/reserved bit before hold-to-fire was
   // exposed. Absence in that local record means false, not an invented setting.
   const rules=input.rules&&{...input.rules,holdToFire:input.rules.holdToFire??false,
@@ -68,13 +72,13 @@ export function validateResult(input) {
   }).sort((a, b) => a.id - b.id);
   requireValue(!input.outcomeComplete || players.every(p => p.team !== null && (input.mode === 'score' ? p.score !== null : p.lives !== null)), 'Incomplete outcome cannot claim complete');
   requireValue(!input.statsComplete || players.every(p => p.kills !== null && p.deaths !== null && p.shots !== null), 'Incomplete statistics cannot claim complete');
-  const winner = resultWinner(players, input.mode, input.outcomeComplete);
+  const winner = resultWinner(players, input.mode, input.outcomeComplete,teamPolicy);
   requireValue(winner === null ? input.winner === null : input.winner?.kind === winner.kind && input.winner?.id === winner.id, 'Winner is inconsistent with the recorded outcome');
   const startedAt = iso(input.startedAt, true), endedAt = iso(input.endedAt);
   requireValue(!startedAt || Date.parse(endedAt) >= Date.parse(startedAt), 'Result ends before its start');
   // Construct only approved fields. Credentials or arbitrary client extras are
   // never carried into a stored result or export.
-  return {version: 1, id: input.id, match: input.match, mode: input.mode, demo: false,
+  return {version: input.version,...(input.version===2?{teamPolicy}:{}), id: input.id, match: input.match, mode: input.mode, demo: false,
     startedAt, endedAt, outcomeComplete: input.outcomeComplete, statsComplete: input.statsComplete,
     rules: Object.fromEntries(RULE_FIELDS.map(key => [key, rules[key]])), teams, players, winner};
 }
@@ -101,7 +105,7 @@ export class GameHistory {
       const index = data.games.findIndex(game => game.id === next.id);
       if (index >= 0) {
         const previous = data.games[index];
-        requireValue(previous.match === next.match && previous.mode === next.mode &&
+        requireValue(previous.version===next.version && previous.teamPolicy===next.teamPolicy && previous.match === next.match && previous.mode === next.mode &&
           previous.players.map(p => p.id).join() === next.players.map(p => p.id).join(), 'Game ID was reused for another match');
         requireValue(!previous.statsComplete || next.statsComplete, 'Complete statistics cannot regress');
         if (previous.outcomeComplete && (!next.outcomeComplete || JSON.stringify(previous.winner) !== JSON.stringify(next.winner))) throw invalid('A complete outcome cannot regress');
@@ -115,7 +119,7 @@ export class GameHistory {
         // Terminal identity/profile/date and known measurements are immutable.
         // A later report may only fill nulls, then recompute that frozen outcome.
         const enriched=validateResult({...previous,players,outcomeComplete,statsComplete,
-          winner:resultWinner(players,previous.mode,outcomeComplete)});
+          winner:resultWinner(players,previous.mode,outcomeComplete,previous.teamPolicy??'zero-is-solo')});
         if(JSON.stringify(enriched)===JSON.stringify(previous))return {saved:false,game:previous};
         data.games[index] = enriched;
       } else data.games.unshift(next);

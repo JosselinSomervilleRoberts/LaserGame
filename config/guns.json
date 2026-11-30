@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "guns": [
+    {"id": 1, "name": "MICHAEL"},
+    {"id": 2, "name": "PAM"},
+    {"id": 3, "name": "JIM"},
+    {"id": 4, "name": "DWIGHT"},
+    {"id": 5, "name": "TOBY"},
+    {"id": 7, "name": "RYAN"},
+    {"id": 8, "name": "KEVIN"},
+    {"id": 9, "name": "CREED"}
+  ]
+}

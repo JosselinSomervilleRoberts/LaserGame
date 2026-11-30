@@ -53,6 +53,7 @@ int opens=0,writes=0;
 struct File{explicit operator bool()const{return true;}size_t write(const uint8_t*,size_t size){++writes;return size;}void close(){}};
 struct {File open(const char*,const char*){++opens;return {};}}LittleFS;
 struct Context {
+  bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}
   Fleet fleet;uint8_t selfId=9;Mac host=gunMac(9);
   struct{uint8_t id=9;uint32_t generation=1;}role;
   struct{bool busy()const{return false;}bool metadata(const char*,ImageMeta&){return true;}}cache;
@@ -71,6 +72,9 @@ struct Context {
   Context(){auto& device=fleet.devices[32];device.mac=gunMac(18);device.mac.bytes[4]=0x50;device.seen=device.hasStatus=true;device.lastSeen=device.statusAt=device.capabilitiesAt=10000;device.onlineSince=8000;device.protocol=5;device.capabilities=15;}
 };
 int main(){
+  for(bool maintenance:{false,true}){reset();opens=writes=0;Context context;context.teamSetup=true;
+    const auto result=maintenance?context.maintenanceAction("target","18"):context.dispatchAction("target","18");
+    assert(result.status==409&&context.setupChecks==1&&opens==0&&writes==0&&context.commands==0&&sdkReads==0&&frees==0);}
   for(uint8_t slot=0;slot<40;++slot){assert(maintenanceAddress(slot,false)==20+slot%32);assert(maintenanceAddress(slot,true,UINT32_MAX)==1);assert(maintenanceAddress(slot,false,UINT32_MAX)==0);}
   assert(!maintenanceAddress(40,false)&&!maintenanceAddress(40,true)&&!maintenanceAddress(255,false));
   for(uint8_t preferred=0;preferred<32;++preferred){const uint32_t allButOne=~(uint32_t(1)<<preferred);for(uint8_t slot=0;slot<40;++slot)assert(maintenanceAddress(slot,false,allButOne)==20+preferred);}

@@ -86,12 +86,13 @@ struct RuntimeState42 {
     }
     return true;
   }
-  void begin(uint16_t id, const GameRules& rules, uint32_t now) {
+  void begin(uint16_t id, const GameRules& rules, uint32_t now, uint32_t baseline = 1) {
     match = id;
     started = true;
     alive = true;
     disabled = adminPaused = globalPaused = false;
-    localRevision = globalRevision = 1;
+    if (baseline > localRevision) localRevision = baseline;
+    globalRevision = baseline;
     budget = rules.livesMode() ? rules.lives - 1 : rules.lives;
     ammo = rules.ammoMax;
     shots = 0;
@@ -147,7 +148,8 @@ struct RuntimeState42 {
   }
   bool playerState(uint32_t word, const GameRules& rules, uint32_t now) {
     const uint32_t revision = word >> 8;
-    const uint8_t flags = word;
+    const uint8_t flags = uint8_t(word) & 127;
+    if (!(word & 128)) return false;
     if (!revision || revision <= localRevision || (flags & ~uint8_t(15)) || ((flags & 12) == 12))
       return false;
     localRevision = revision;
@@ -160,7 +162,8 @@ struct RuntimeState42 {
   }
   bool globalState(uint32_t word, uint32_t now) {
     const uint32_t revision = word >> 8;
-    const uint8_t flags = word;
+    const uint8_t flags = uint8_t(word) & 127;
+    if (!(word & 128)) return false;
     if (!revision || revision <= globalRevision || (flags & ~uint8_t(3))) return false;
     globalRevision = revision;
     globalPaused = flags & 1;
@@ -175,7 +178,7 @@ struct RuntimeState42 {
         shotRevision > kRevisionMax42)
       return false;
     uint8_t b[40] = {};
-    memcpy(b, "ST42", 4);
+    memcpy(b, "ST43", 4);
     profileWrite16(b + 4, match);
     b[6] =
         (disabled ? 1 : 0) | (adminPaused ? 2 : 0) | (globalPaused ? 4 : 0) | (clock.known ? 8 : 0);
@@ -195,8 +198,8 @@ struct RuntimeState42 {
   bool decode(const uint8_t* eeprom, size_t size, const GameRules& rules, uint32_t now) {
     if (!eeprom || size < 680) return false;
     const uint8_t* b = eeprom + 640;
-    if (memcmp(b, "ST42", 4) || b[7] != 1 || (b[6] & ~uint8_t(15)) || b[32] > 2 || b[33] > 1 ||
-        b[34] || b[35] || profileRead32(b + 36) != profileCrc41(b, 36))
+    if ((memcmp(b, "ST43", 4) && memcmp(b, "ST42", 4)) || b[7] != 1 || (b[6] & ~uint8_t(15)) ||
+        b[32] > 2 || b[33] > 1 || b[34] || b[35] || profileRead32(b + 36) != profileCrc41(b, 36))
       return false;
     const uint32_t local = profileRead32(b + 8), global = profileRead32(b + 12),
                    revision = profileRead32(b + 20);

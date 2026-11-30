@@ -16,9 +16,9 @@ async function until(check){
   for(let step=0;step<100;++step){if(check())return;await Promise.resolve();}
   assert.fail('Expected asynchronous fixture state was not reached');
 }
-const commandBytes=()=>namedCommand('player',{player:1,action:'stop',match:9,requestId:22});
+const commandBytes=()=>namedCommand('player',{version:3,mainPlayer:1,mainTerm:7,player:1,action:'stop',match:9,requestId:22});
 const snapshot=(extra={})=>({demo:false,protocol:5,hostPlayer:1,mainPlayer:1,mainTerm:7,
-  mainReady:true,controlVersion:2,devices:[],...extra});
+  mainReady:true,controlVersion:3,firmware:'4.3',arena:{teamPolicy:'all-teams'},devices:[],...extra});
 
 // Run the real HTTP request listener against in-memory request/response objects.
 // No listening socket, Wi-Fi request, serial process, firmware or real game is used.
@@ -37,7 +37,7 @@ function preview(t,{requestDevice}={}){
         if(path==='/api/command')writes.push({port,command:decodeCommand(options.body)});
         if(requestDevice){const result=await requestDevice({port,path,options});if(result)return result;}
         if(path==='/api/devices')return {status:200,text:JSON.stringify(snapshot())};
-        if(path==='/api/command')return {status:202,text:JSON.stringify({queued:true,version:2,
+        if(path==='/api/command')return {status:202,text:JSON.stringify({queued:true,version:3,
           requestId:decodeCommand(options.body).requestId,status:202,code:0,revision:1})};
         if(path==='/api/session')return {status:202,text:'{"queued":true}'};
         assert.fail('Unexpected fake hardware request '+path);
@@ -109,6 +109,21 @@ test('aborted or unauthorized command bodies send nothing and do not retain the 
     JSON.parse((await fixture.exchange('/api/source',{method:'GET'})).body),
     JSON.parse((await fixture.exchange('/api/debug/bundle',{method:'GET'})).body)]);
   assert.ok(!exports.includes('test-private-key'));assert.ok(!exports.includes('password'));
+});
+
+test('caller authority and a Main change during body collection are rejected before dispatch',async t=>{
+  let term=7;
+  const fixture=preview(t,{requestDevice:async({path})=>path==='/api/devices'?{status:200,text:JSON.stringify(snapshot({mainTerm:term}))}:null});
+  assert.equal((await fixture.connect('A')).status,200);
+  const stale=namedCommand('player',{version:3,mainPlayer:1,mainTerm:6,player:1,action:'stop',match:9});
+  const rejected=await fixture.exchange('/api/command',{body:stale,headers:{'content-type':CONTROL_MIME}});
+  assert.equal(JSON.parse(rejected.body).error.code,'SOURCE_CHANGED');assert.equal(fixture.writes.length,0);
+  const gate=deferred(),started=deferred(),bytes=commandBytes();
+  async function* chunks(){yield Buffer.from(bytes.slice(0,8));started.resolve();await gate.promise;yield Buffer.from(bytes.slice(8));}
+  const pending=fixture.exchange('/api/command',{headers:{'content-type':CONTROL_MIME},chunks:chunks()});
+  await started.promise;term=8;assert.equal((await fixture.exchange('/api/devices',{method:'GET'})).status,200);gate.resolve();
+  const response=await pending;assert.equal(JSON.parse(response.body).error.code,'SOURCE_CHANGED');
+  assert.equal(fixture.writes.length,0);
 });
 
 test('USB requires explicit reset consent; cancelled discovery cannot later claim Main or promote its source',async t=>{

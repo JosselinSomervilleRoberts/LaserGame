@@ -47,7 +47,7 @@ class SerialConsole {
               for(size_t i=0;valid&&i<length;i+=2){const int high=hexDigit(request.body[i]),low=hexDigit(request.body[i+1]);
                 if(high<0||low<0)valid=false;else bytes[i/2]=uint8_t(high*16+low);}
               ControlView41 command;
-              if(valid&&decodeControl42(bytes,length/2,command)&&
+              if(valid&&decodeControl43(bytes,length/2,command)&&
                  (command.operation==TestSound41||command.operation==EditSoundMap41)&&command.target!=api.selfId&&
                  api.beginLocalCommand41(bytes,length/2,millis())) {
                 localCommandId41=request.id;used=0;discarding=false;break;
