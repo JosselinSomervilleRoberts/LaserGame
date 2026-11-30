@@ -21,7 +21,8 @@ Prepared artifacts:
 Browser checks cover the compact desktop dialogs, eight configured IDs without
 Gun 6/Angela placeholders, eight real team colours, odd/even timer layouts,
 team-0 aggregation/results and a new Lives round. The local macOS 1.8 bundle
-was rebuilt, reinstalled and signature-verified. APK delivery is pending.
+was rebuilt, reinstalled and signature-verified. APK 1.8 was delivered to the
+[Slack self-DM](https://mistralai.slack.com/archives/D0809KEHSK0/p1796066495373849).
 These checks do not prove a physical phone install, LEDs, RF/IR or fleet OTA.
 
 No hardware was flashed, reset or provisioned in this software pass. Bootstrap
