@@ -1,5 +1,22 @@
 # Deployment checks
 
+## Gun 5 verification false failure · 2026-11-30
+
+Gun 5's image transfer, firmware version and reboot token 11768852 were verified,
+but the first build probe returned no usable identity. The updater incorrectly
+described that as a different installed build. A fresh nonce-bound read reported
+the correct `62a401be5c8f3980` fingerprint for Guns 2, 3 and 5.
+The laptop verifier now repeats only a missing identity read once, after
+rechecking the same receiver/token/version. A known different fingerprint still
+fails immediately; no firmware write is repeated. Missing identity is reported
+as unavailable, not mismatched. The exact reboot/report ordering of the original
+lost probe was not captured.
+
+46 focused update regressions pass, including a reboot-invalidated first probe
+and a genuinely wrong build. The loaded backend's live cache-only recheck marks
+Guns 2, 3 and 5 skipped/current, with zero copied bytes. No device was reflashed
+in this repair; firmware artifacts remain unchanged.
+
 ## Build-aware relay · 2026-11-30
 
 375 JavaScript tests, 21 Python tests, nine C++ suites and all five firmware

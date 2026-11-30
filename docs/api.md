@@ -133,6 +133,10 @@ requires the private password and stopped games, queues bounded identity probes
 in the loop, and returns unknown fingerprints until replies arrive. LGB1 binds
 host/Main/generation and nonce; old or mismatched results cannot skip a gun.
 USB uses the same frame as bounded `buildsWire` hex inside LG1.
+After a verified reboot, a missing identity reply permits one new nonce-bound
+read after the same receiver/token/version is rechecked. It never repeats the
+image or dispatch. A genuinely different fingerprint still fails verification;
+an unavailable report is not described as an installed-build mismatch.
 Cache replacements retain old verified images during the copy. Commit removes
 the old manifest before replacing image/manifest, so interruption never labels
 new bytes with an old digest. Failed cache copies identify the cache phase, not

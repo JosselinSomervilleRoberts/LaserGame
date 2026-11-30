@@ -15,8 +15,8 @@ test('build wire retains nonce, CRC and unknown identities without changing LGM4
   for(const mutate of [b=>b[14]=1,b=>b[6]=10,b=>b[8]=0,b=>b[25]^=1]){const b=frame();mutate(b);assert.throws(()=>decodeBuilds(b));}
   assert.throws(()=>decodeBuilds(frame().subarray(0,-1)));
 });
-function harness({current=true,wrongNonce=false,wrongScope=false,running=true,buildSupport=true}={}){
-  let token=90,updated=false;const posts=[],gets=[];
+function harness({current=true,wrongNonce=false,wrongScope=false,running=true,buildSupport=true,loseFirstBuild=false,wrongInstalled=false}={}){
+  let token=90,updated=false,lostNonce=0;const posts=[],gets=[];
   const board=id=>({kind:'gun',id,online:true,statusFresh:true,protocol:5,firmwareCode:403,updateReady:true,sharedUpdateReady:true,controlReady:true,playing:false});
   const devices=[board(2),board(3)];
   const report=()=>({mainPlayer:2,mainTerm:7,lastFlashToken:90,binaryCache:true,buildIdentity:buildSupport,buildNonce:5,dispatchImageGuard:true,runningImageRelay:running,runningImage:running?{size:image.length,md5}:null,cachedImages:{gun:null,target:null},cache:{receiving:false,initializing:false,received:0,total:0,error:''},relay:{token,state:5,sent:0,bytes:0,error:''},device:{kind:'gun',id:updated?3:2,online:true,firmwareCode:403,lastFlashToken:token}});
@@ -24,7 +24,8 @@ function harness({current=true,wrongNonce=false,wrongScope=false,running=true,bu
     if(!options){gets.push(path);if(path==='/api/devices')return {status:200,text:JSON.stringify({hostPlayer:2,mainPlayer:2,mainTerm:7,lastFlashToken:90,devices,relay:report().relay})};
       if(path==='/api/relay')return {status:200,text:JSON.stringify(report())};
       assert.ok(path.startsWith('/api/builds?nonce='));assert.equal(config.password,'test-password');const nonce=Number(new URLSearchParams(path.split('?')[1]).get('nonce'));
-      return {status:200,text:JSON.stringify({hostPlayer:2,mainPlayer:2,mainTerm:wrongScope?8:7,requestId:wrongNonce?nonce+1:nonce,builds:devices.map(d=>({kind:'gun',id:d.id,firmwareCode:403,fingerprint:d.id===2||current||updated?tag:null,ageMs:d.id===2||current||updated?0:null}))})};
+      if(updated&&loseFirstBuild&&!lostNonce)lostNonce=nonce;
+      return {status:200,text:JSON.stringify({hostPlayer:2,mainPlayer:2,mainTerm:wrongScope?8:7,requestId:wrongNonce?nonce+1:nonce,builds:devices.map(d=>{const known=d.id===2||current||updated&&nonce!==lostNonce;return {kind:'gun',id:d.id,firmwareCode:403,fingerprint:known?(updated&&d.id===3&&wrongInstalled?'0123456789abcdef':tag):null,ageMs:known?0:null};})})};
     }
     posts.push({path,body:options.body});assert.equal(config.password,'test-password');
     assert.equal(path,'/api/dispatch','Current/running images must not be copied again');const fields=new URLSearchParams(options.body);assert.equal(fields.get('id'),'3');assert.equal(fields.get('md5'),md5);
@@ -43,6 +44,15 @@ test('same version without matching build is updated from Main running flash, no
 });
 test('wrong nonce/scope preflight cannot create an active job or write firmware',async()=>{
   for(const options of [{wrongNonce:true},{wrongScope:true}]){const h=harness(options);await assert.rejects(h.updater.start({keys:['gun:2'],confirmed:true,password:'test-password'}));assert.equal(h.updater.active(),false);assert.equal(h.posts.length,0);}
+});
+test('a reboot-invalidated build probe retries identity once, without resending firmware',async()=>{
+  const h=harness({current:false,loseFirstBuild:true});await h.updater.start({keys:['gun:3'],confirmed:true,password:'test-password'});await finish(h.updater);
+  assert.equal(h.updater.status().state,'complete');assert.equal(h.posts.length,1);
+  assert.ok(new Set(h.gets.filter(p=>p.includes('?nonce='))).size>=3);
+});
+test('a genuinely wrong installed build fails verification without retrying the write',async()=>{
+  const h=harness({current:false,wrongInstalled:true});await h.updater.start({keys:['gun:3'],confirmed:true,password:'test-password'});await finish(h.updater);
+  assert.equal(h.updater.status().state,'failed');assert.equal(h.updater.status().failedPhase,'verifying');assert.equal(h.posts.length,1);assert.match(h.updater.status().error,/Installed build differs/);
 });
 test('normal batches reuse verified retained cache, without pretending an image was transferred',async()=>{
   const h=harness();h.updater.job={hostPlayer:2,term:7,devices:[{kind:'gun',id:3,state:'queued'}],state:'caching'};h.updater.updateDevice=async i=>{h.updater.job.devices[i].state='complete';};

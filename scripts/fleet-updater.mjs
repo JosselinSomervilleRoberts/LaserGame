@@ -296,8 +296,21 @@ export class FleetUpdater {
       }
     }
     if(!recovered)throw new Error('No verified firmware recovery; remaining devices were not updated');
-    if(image.buildIdentity){const builds=await this.probeBuilds(this.job,password,[device.id]),build=builds.builds.find(b=>b.kind===device.kind&&b.id===device.id);
-      if(build?.firmwareCode!==expectedFirmware||build.fingerprint?.toLowerCase()!==image.md5.slice(0,16))throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Receiver rebooted but its installed build did not match');}
+    if(image.buildIdentity){
+      this.job.state=device.state='verifying';let exact=false;
+      for(let attempt=0;attempt<2;attempt++){
+        const builds=await this.probeBuilds(this.job,password,[device.id]),build=builds.builds.find(b=>b.kind===device.kind&&b.id===device.id);
+        if(build?.fingerprint){
+          if(build.firmwareCode!==expectedFirmware||build.fingerprint.toLowerCase()!==image.md5.slice(0,16))throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Installed build differs from selected image: '+build.fingerprint);
+          exact=true;break;
+        }
+        // Reboot telemetry can invalidate the first identity probe. Retry only
+        // the read with a new nonce, never the image or dispatch operation.
+        if(!attempt){const still=await this.relayReport(device);
+          if(still.relay.state!==5||still.device?.lastFlashToken!==device.token||still.device.firmwareCode!==expectedFirmware)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Receiver changed during build verification');}
+      }
+      if(!exact)throw new ConnectionError('BUILD_REPORT_UNAVAILABLE','Upload and reboot verified, but the build report is unavailable. No firmware was resent');
+    }
     let data;
     if(main){this.job.state=device.state='verifying';data=await this.verifiedMainSnapshot(device,expectedFirmware,recovered);}
     device.state='complete';return {report:recovered,data};
