@@ -53,7 +53,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(after[96:232], before[96:232]); self.assertEqual(after[256:], before[256:])
         self.assertEqual(bytes(flash.blocks[0x3f8000][32+96:32+232]), before[96:232])
         self.assertEqual(uploader.inspect_config(after,'target')['id'], 21)
-        for offset in (0, 32, 76, 232, 250):
+        for offset in (0, 32, 76, 96, 115, 116, 135, 232, 250):
             rejected = Flash(); rejected.blocks[0x3fb000][offset] = 64
             data = rejected.read_flash(0x3fb000,4096); exact = {**PLAN,'checkpointSha256':hashlib.sha256(data).hexdigest()}
             with self.assertRaises(ValueError): uploader.provision_blank_target(rejected,data,PLAN['factory'],exact,lambda *_:None)

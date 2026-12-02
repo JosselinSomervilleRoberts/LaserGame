@@ -285,12 +285,13 @@ def provision_blank_target(device, before, factory, plan, bank_checkpoint):
     if "checkpointSha256" in plan:
         if hashlib.sha256(before).hexdigest() != plan["checkpointSha256"]:
             raise ValueError("Provisioning checkpoint changed; no configuration written")
-        # Current target fields stop at 95 and resume at 232. Preserve opaque
+        # 4.11 test/colour receipts extend target fields through byte 135.
+        # Preserve opaque
         # padding only for an explicitly factory/checkpoint-bound blank board.
-        meaningful = before[:96] + before[232:256]
+        meaningful = before[:136] + before[232:256]
         if not (all(value == 0 for value in meaningful) or all(value == 255 for value in meaningful)):
             raise ValueError("Provisioning checkpoint contains nonblank target fields")
-        payload = payload[:96] + before[96:232] + payload[232:]
+        payload = payload[:136] + before[136:232] + payload[232:]
     elif not (all(value == 0 for value in before[:256]) or all(value == 255 for value in before[:256])):
         raise ValueError("Provisioning requires a blank identity, not an existing configuration")
     state = inspect_board(device, before, "target", factory, bank_checkpoint)
