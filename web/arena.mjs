@@ -18,9 +18,20 @@ export function rgbaTint(color,amount=.14){const raw=color.slice(1),rgb=[0,2,4].
 export function lifeState(player,mode=null){if(player.receivingFirmware||player.updating)return 'transfer';if(!player.online||player.statusFresh===false)return 'offline';if(player.disabled===true)return 'disabled';if(player.paused===true)return 'paused';if(!player.playing)return 'idle';return player.alive===true||player.alive===1?'alive':mode==='score'||player.respawnsUnlimited===true||player.respawns>0||player.lives>0?'respawning':'out';}
 export function gameRowStyle(player,arena){return lifeState(player)!=='offline'&&colorSynced(player,arena)?'--row-color:'+playerTeam(player,arena).color+';--row-surface:'+rgbaTint(playerTeam(player,arena).color,.18):'';}
 export function kitReady42(player,devices,meta){
-  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer),minimum=meta.controlVersion>=4?(main?.firmwareCode>=409?409:408):meta.controlVersion===3?(main?.firmwareCode>=407?407:main?.firmwareCode>=406?406:main?.firmwareCode>=405?405:main?.firmwareCode>=404?404:403):402;
+  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer),minimum=meta.controlVersion>=4?(main?.firmwareCode>=410?410:main?.firmwareCode>=409?409:408):meta.controlVersion===3?(main?.firmwareCode>=407?407:main?.firmwareCode>=406?406:main?.firmwareCode>=405?405:main?.firmwareCode>=404?404:403):402;
+  if(main?.lowPower===true||meta.lowPower===true||player.lowPower===true||minimum>=410&&(main?.lowPower!==false||player.lowPower!==false))return false;
   if(![2,3,4].includes(meta.controlVersion)||(meta.controlVersion>=3&&meta.arena?.teamPolicy!=='all-teams')||!main?.online||main.statusFresh===false||main.protocol!==5||!Number.isInteger(main.firmwareCode)||main.firmwareCode<minimum||!player.online||player.statusFresh===false||player.protocol!==5||!Number.isInteger(player.firmwareCode)||player.firmwareCode<minimum||player.disabled===true||player.teamConfirmed!==true||!setupSynced(player,meta.arena)||!player.front||!player.back||player.usbUploading||player.usbUnavailableTarget)return false;
-  return ['Front','Back'].every(position=>devices.some(d=>d.kind==='target'&&d.gun===player.id&&d.position===position&&d.online&&d.statusFresh!==false&&d.finalized===true&&d.linked&&d.firmwareCode>=minimum));
+  return ['Front','Back'].every(position=>devices.some(d=>d.kind==='target'&&d.gun===player.id&&d.position===position&&d.online&&d.statusFresh!==false&&d.finalized===true&&d.linked&&d.firmwareCode>=minimum&&d.lowPower!==true&&(minimum<410||d.lowPower===false)));
+}
+export function lowPowerStartReason(devices,meta,selected=null){
+  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer);
+  if(main?.lowPower===true||meta.lowPower===true)return 'Low power is on';
+  if(main?.firmwareCode>=410&&main.lowPower!==false)return 'Waiting for Main power state';
+  const players=selected??devices.filter(d=>d.kind==='gun'&&d.online).map(d=>d.id),ids=new Set(players);
+  const selectedDevices=devices.filter(d=>d.kind==='gun'?ids.has(d.id):d.kind==='target'&&ids.has(d.gun));
+  if(selectedDevices.some(d=>d.lowPower===true))return 'Turn low power off for selected kits';
+  if(main?.firmwareCode>=410&&selectedDevices.some(d=>d.online&&d.statusFresh!==false&&d.firmwareCode>=410&&d.lowPower!==false))return 'Waiting for equipment power state';
+  return '';
 }
 export function gameValueKnown(d,match,mode='score'){
   return d.kind==='gun'&&d.match===match&&d.online&&d.statusFresh!==false&&!d.usbUploading&&!d.monitoringPaused&&(mode==='lives'?Number.isInteger(d.lives)&&d.lives>=0&&d.lives<=255:d.scoreFresh===true&&Number.isFinite(d.score));

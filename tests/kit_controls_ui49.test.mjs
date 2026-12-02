@@ -19,7 +19,7 @@ function context(extra={}){
     byId:id=>{if(!elements.has(id))elements.set(id,{disabled:false,textContent:'',style:{},value:''});return elements.get(id);},confirm:()=>true,render(){},loadSourceHint:async()=>{},AbortSignal,
     Date:{now:()=>clock},setTimeout:(resolve,delay)=>{clock+=delay;resolve();},Promise,sourceInfo:null,currentView:'scores',feedHealthy:true,canConfigure42:()=>true,
     requestPacked:async(kind,parameters)=>{calls.push({kind,parameters});return {status:200,revision:kind==='makeMain'?13:1};},...extra};
-  vm.createContext(c);vm.runInContext(['maintenanceStopped','kitResetPlan','maintenanceScopeCurrent','mainFollowReport','updateKitMaintenanceAccess','resetKitStatus','resetAllKits','makeSelectedMain'].map(block).join('\n'),c);
+  vm.createContext(c);vm.runInContext(['maintenanceStopped','maintenanceFirmwareFloor','kitResetPlan','maintenanceScopeCurrent','mainFollowReport','updateKitMaintenanceAccess','resetKitStatus','resetAllKits','makeSelectedMain'].map(block).join('\n'),c);
   return {c,elements,calls,setClock:value=>{clock=value;}};
 }
 test('maintenance commands are LGC4-only, exact-scoped and validate target identity/hue/revision',()=>{

@@ -7,7 +7,7 @@ import {createDemoSource,demoStatsPreview} from './demo.mjs';
 import {apiFetch as fetch,isAndroid} from './transport.mjs';
 import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused} from './updates.mjs';
 import {CONTROL_MIME,namedCommand,decodeCommand,ACK_MESSAGES,nameValue,colorValue,validRules,rulesBytes,rulesFromBytes,rulesEqual} from './control-wire.mjs';
-import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS,presetRules,rgbaTint,killAccuracy,kdRatio,validArena,playerName,playerTeam,colorSynced,setupSynced,kitReady42,lifeState,gameRowStyle,gameValueKnown,gameStatsKnown,scopeGameReports,rankGamePlayers,teamStandings,matchClock,formatClock,settingsConfirmed} from './arena.mjs';
+import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS,presetRules,rgbaTint,killAccuracy,kdRatio,validArena,playerName,playerTeam,colorSynced,setupSynced,kitReady42,lowPowerStartReason,lifeState,gameRowStyle,gameValueKnown,gameStatsKnown,scopeGameReports,rankGamePlayers,teamStandings,matchClock,formatClock,settingsConfirmed} from './arena.mjs';
 
 const byId = id => document.getElementById(id);
 async function responseError(response,fallback) {
@@ -141,7 +141,8 @@ function selectView(view) {
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active',button.dataset.view === view));
   byId('pageTitle').textContent = {scores:'Equipment',game:'Game',history:'History',debug:'Device debug',guide:'Guide'}[view];
   byId('matchButton').hidden = !['scores','game'].includes(view);if(view==='history'&&dataMode==='real')loadHistory();
-  for(const id of ['teamsButton','rulesButton','clearCheats','synchronizeGame','resetKits'])byId(id).hidden=!['scores','game'].includes(view);
+  for(const id of ['teamsButton','rulesButton','clearCheats','synchronizeGame','resetKits','lowPowerButton'])byId(id).hidden=!['scores','game'].includes(view);
+  byId('startBlockReason').hidden=!['scores','game'].includes(view)||!byId('startBlockReason').textContent;
   renderStats();
 }
 function renderStats(){
@@ -166,7 +167,7 @@ function renderStats(){
 function inspectStats(index){if(!statsRendered?.timeline||!Number.isInteger(index)||!statsRendered.timeline.samples[index])return;const at=statsRendered.timeline.samples[index][0];if(statsCursorAt===at)return;statsCursorAt=at;renderStats();}
 function canConfigure42(kind='rules',player=0){
   if(dataMode==='real'&&connectionType==='usb'&&meta.hostPlayer!==meta.mainPlayer)return false;
-  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer),minimum=408;
+  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer),minimum=main?.firmwareCode>=410?410:408;
   const cancelling=kind==='cancel-start'&&pending?.action==='start'&&pending.generation===generation&&pending.mainPlayer===meta.mainPlayer&&pending.mainTerm===meta.mainTerm&&main?.firmwareCode>=408;
   if(pendingSetup||meta.setup?.busy===true||busy||pending&&!cancelling||pendingSetting||pendingClock||pendingUpdate||!feedHealthy||meta.controlVersion!==4||meta.arena?.teamPolicy!=='all-teams'||!validArena(meta.arena)||!main?.online||main.statusFresh===false||!Number.isInteger(main.firmwareCode)||main.firmwareCode<minimum||meta.mainReady===false)return false;
   if(kind==='name'&&player&&!devices.some(d=>d.kind==='gun'&&d.id===player))return false;
@@ -176,7 +177,7 @@ function canConfigure42(kind='rules',player=0){
 const mainMark=id=>id===meta.mainPlayer?'<span class="main-mark" title="Main / Admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/></svg>Main</span>':'';
 function setupState(d,reports){
   if(d.receivingFirmware||d.updating||d.monitoringPaused||!d.online)return deviceState(d);
-  const main=devices.find(device=>device.kind==='gun'&&device.id===meta.mainPlayer),minimum=meta.controlVersion>=4?408:meta.controlVersion>=3?(main?.firmwareCode>=406?406:main?.firmwareCode>=405?405:main?.firmwareCode>=408?404:403):402;if(d.firmwareCode<minimum||!Number.isInteger(d.firmwareCode))return 'Needs '+(minimum===408?'4.8':minimum===406?'4.6':minimum===405?'4.5':minimum===404?'4.4':minimum===403?'4.3':'4.2');
+  const main=devices.find(device=>device.kind==='gun'&&device.id===meta.mainPlayer),minimum=meta.controlVersion>=4?(main?.firmwareCode>=410?410:408):meta.controlVersion>=3?(main?.firmwareCode>=406?406:main?.firmwareCode>=405?405:main?.firmwareCode>=408?404:403):402;if(d.firmwareCode<minimum||!Number.isInteger(d.firmwareCode))return 'Needs '+Math.floor(minimum/100)+'.'+minimum%100;
   if(!validArena(meta.arena)||!setupSynced(d,meta.arena))return 'Sync pending';
   if(d.teamConfirmed!==true)return 'Choose team';
   return kitReady42(d,reports,meta)?'Ready':deviceState(d);
@@ -240,6 +241,7 @@ function render() {
   byId('rulesButton').disabled=busy;byId('teamsButton').disabled=!canConfigure42('teamEntry');
   renderConnection();
   updateKitMaintenanceAccess();
+  updateLowPowerAccess();
   byId('disconnectButton').hidden=!connectionLive||dataMode!=='real';
   byId('disconnectButton').disabled=busy||!!pendingUpdate;
   byId('credentialsNote').hidden=true;
@@ -259,6 +261,10 @@ function render() {
   const playing = guns.filter(d => d.online && d.playing),activeDescriptor=meta.meta?.descriptorKnown===true&&meta.meta.gameEnded===false;
   byId('matchButton').textContent = pending?.action==='start'?'Cancel start':activeDescriptor&&meta.controlVersion>=3&&meta.meta?.teamPolicy==='zero-is-solo'?'Stop legacy game':playing.length||activeDescriptor ? 'Stop game' : 'Start game';
   byId('matchButton').disabled = !canConfigure42(pending?.action==='start'?'cancel-start':'match') || !(pending?.action==='start'||playing.length || activeDescriptor || guns.some(d=>kitReady42(d,displayDevices,meta)));
+  const startPowerReason=!playing.length&&!activeDescriptor&&!pending?lowPowerStartReason(displayDevices,meta):'';
+  if(startPowerReason)byId('matchButton').disabled=true;
+  byId('matchButton').title=startPowerReason;
+  byId('startBlockReason').textContent=startPowerReason;byId('startBlockReason').hidden=!startPowerReason;
   byId('applyAllVolume').disabled=!canConfigure42()||!devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=408);
   byId('confirmStop').disabled=!canConfigure42('match');
   byId('matchLabel').textContent = current ? (playing.length?'Match ':'Last match ') + current.toString(16).toUpperCase().padStart(4,'0') : playing.length?'Match unknown':'No active match';
@@ -310,6 +316,7 @@ async function submitSetting(kind,parameters,expectedRevision){
   finally{busy=false;render();}
 }
 function canEditSettings(player=settingsPlayer){return canConfigure42('team',player??0);}
+function maintenanceFirmwareFloor(){return devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=410)?410:dataMode==='demo'?408:409;}
 function updateSettingsAccess(){
   updateKitMaintenanceAccess();
   byId('applyAllVolume').disabled=!canConfigure42()||!devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=408);
@@ -329,7 +336,7 @@ function updateSettingsAccess(){
   byId('settingsLights').textContent=gun?.lights?'Lights off':'Lights on';
   byId('settingsEditNote').hidden=true;
   byId('teamConfirmation').textContent=gun?.teamConfirmed===true?'Team confirmed':gun?.online?'Choose and confirm a team':'Player offline';
-  byId('makeMain').disabled=!canConfigure42()||meta.kitControls49!==true||!maintenanceStopped()||!gun?.online||gun.statusFresh===false||gun.kitControls49!==true||!(gun.firmwareCode>=(dataMode==='demo'?408:409))||settingsPlayer===meta.mainPlayer;
+  byId('makeMain').disabled=!canConfigure42()||meta.kitControls49!==true||!maintenanceStopped()||!gun?.online||gun.statusFresh===false||gun.kitControls49!==true||!(gun.firmwareCode>=maintenanceFirmwareFloor())||settingsPlayer===meta.mainPlayer;
   byId('makeMain').textContent=settingsPlayer===meta.mainPlayer?'Current Main':'Make Main';
 }
 function maintenanceStopped(){return meta.meta?.gameEnded!==false&&!devices.some(d=>d.kind==='gun'&&d.online&&d.playing);}
@@ -353,13 +360,46 @@ function kitResetPlan(equipment,mainPlayer,minimum=409){
 }
 function updateKitMaintenanceAccess(){
   byId('resetKits').hidden=!['scores','game'].includes(currentView);
-  let reason='';try{kitResetPlan(devices,meta.mainPlayer,dataMode==='demo'?408:409);}catch(error){reason=error.message;}
+  let reason='';try{kitResetPlan(devices,meta.mainPlayer,maintenanceFirmwareFloor());}catch(error){reason=error.message;}
   if(!reason&&meta.kitControls49!==true)reason='Main needs the kit-controls update';
   byId('resetKits').disabled=!canConfigure42()||meta.kitControls49!==true||!maintenanceStopped()||!!reason;
-  byId('resetKits').title=!maintenanceStopped()?'Stop the game before resetting kits':meta.kitControls49!==true||devices.some(d=>d.online&&d.kitControls49!==true)?'Update connected firmware to enable kit reset':reason||!feedHealthy?'Waiting for equipment reports':'Forget online gun–target pairings; keep physical identities';
+  byId('resetKits').title=!maintenanceStopped()?'Stop the game before resetting kits':meta.kitControls49!==true||devices.some(d=>d.online&&(d.kitControls49!==true||!(d.firmwareCode>=maintenanceFirmwareFloor())))?'Update connected firmware to enable kit reset':reason||!feedHealthy?'Waiting for equipment reports':'Forget online gun–target pairings; keep physical identities';
   const status=byId('resetKitsStatus');status.hidden=!status.textContent||!['scores','game'].includes(currentView);
 }
 function resetKitStatus(text){const status=byId('resetKitsStatus');status.textContent=text;status.hidden=!text||!['scores','game'].includes(currentView);}
+function lowPowerActive(){return meta.lowPower===true||devices.some(d=>d.online&&(d.lowPower===true||d.firmwareCode>=410&&d.lowPower!==false));}
+function updateLowPowerAccess(){
+  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer),online=devices.filter(d=>d.online),current=dataMode==='demo'||main?.firmwareCode>=410&&online.every(d=>d.firmwareCode>=410),mainKnown=typeof meta.lowPower==='boolean',fresh=online.every(d=>d.statusFresh!==false),unknownPeer=online.some(d=>typeof d.lowPower!=='boolean');
+  const button=byId('lowPowerButton');button.hidden=!['scores','game'].includes(currentView);button.textContent=lowPowerActive()?'Low power off':'Low power on';
+  button.disabled=!canConfigure42()||!maintenanceStopped()||!current||!mainKnown||!fresh;
+  button.title=!maintenanceStopped()?'Stop the game before changing low power':!current?'Update connected firmware to enable low power':!mainKnown||!fresh?'Waiting for equipment power state':unknownPeer?'Confirm low power off on connected equipment':busy?'Waiting for the current action':'Switch all connected equipment into or out of low power';
+  const status=byId('lowPowerStatus');status.hidden=!status.textContent||!['scores','game'].includes(currentView);
+}
+function lowPowerStatus(text){const status=byId('lowPowerStatus');status.textContent=text;status.hidden=!text||!['scores','game'].includes(currentView);}
+function lowPowerConfirmed(scope,selected,enabled,snapshot){
+  return snapshot.mainPlayer===scope.mainPlayer&&snapshot.mainTerm===scope.mainTerm&&snapshot.lowPower===enabled&&
+    (!scope.gameId||snapshot.meta?.gameId===scope.gameId)&&selected.every(key=>snapshot.devices?.some(d=>d.kind+':'+d.id===key&&d.online&&d.statusFresh!==false&&d.lowPower===enabled));
+}
+async function toggleLowPower(){
+  if(byId('lowPowerButton').disabled)return;
+  const enabled=!lowPowerActive(),scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,
+    ...(meta.meta?.descriptorKnown===true?{gameId:meta.meta.gameId}:{})},selected=devices.filter(d=>d.online&&['gun','target'].includes(d.kind)).map(d=>d.kind+':'+d.id);
+  busy=true;render();lowPowerStatus(enabled?'Enabling low power…':'Disabling low power…');
+  try{
+    const ack=await requestPacked('lowPower',{enabled,mainPlayer:scope.mainPlayer,mainTerm:scope.mainTerm},6500);
+    if(scope.generation!==generation||scope.mode!==dataMode||!maintenanceScopeCurrent(scope)||ack.status!==200||!Number.isInteger(ack.revision)||ack.revision<1)throw new Error('Low-power application reply is not confirmed');
+    const deadline=Date.now()+5000;
+    while(Date.now()<deadline){
+      if(scope.generation!==generation||scope.mode!==dataMode||!maintenanceScopeCurrent(scope))throw new Error('Source or Main changed; low power was not repeated');
+      if(dataMode==='demo'){const snapshot=demo.snapshot();if(lowPowerConfirmed(scope,selected,enabled,snapshot)){devices=snapshot.devices;meta=snapshot;break;}}
+      else{try{const response=await fetch('/api/devices',{cache:'no-store',signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))});if(response.ok){const snapshot=await response.json();if(lowPowerConfirmed(scope,selected,enabled,snapshot)){devices=snapshot.devices;meta=snapshot;feedHealthy=true;break;}}}catch{}}
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    if(!lowPowerConfirmed(scope,selected,enabled,meta))throw new Error('Application ACK received, but fresh power reports are incomplete');
+    lowPowerStatus(enabled?'Low power on · all selected equipment confirmed':'Low power off · all selected equipment confirmed');
+  }catch(error){lowPowerStatus('Low power not fully confirmed · '+error.message+' · State may be partial; no command was repeated');}
+  finally{busy=false;render();}
+}
 function maintenanceScopeCurrent(scope){return scope.generation===generation&&scope.mode===dataMode&&scope.mainPlayer===meta.mainPlayer&&scope.mainTerm===meta.mainTerm&&(!scope.gameId||scope.gameId===meta.meta?.gameId)&&maintenanceStopped();}
 function mainFollowReport(scope,selectedMain,snapshot){
   const expectedHost=['gun','usb'].includes(scope.routeKind)?scope.hostPlayer:selectedMain;
@@ -370,7 +410,7 @@ async function resetAllKits(){
   if(byId('resetKits').disabled)return;
   const scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,
     ...(meta.meta?.descriptorKnown===true?{gameId:meta.meta.gameId}:{})},done=[];
-  let plan;try{plan=kitResetPlan(devices,scope.mainPlayer,dataMode==='demo'?408:409);}catch(error){resetKitStatus(error.message);return;}
+  let plan;try{plan=kitResetPlan(devices,scope.mainPlayer,maintenanceFirmwareFloor());}catch(error){resetKitStatus(error.message);return;}
   const offline=[...new Set([...devices.filter(d=>!d.online&&['gun','target'].includes(d.kind)).map(d=>(d.kind==='gun'?'G':'T')+d.id),...plan.unreachable.map(id=>'T'+id)])];
   if(!confirm('Reset '+plan.length+' online devices and forget their gun–target pairings? IDs, physical siblings, names and history stay unchanged.'+(offline.length?' Offline devices stay unchanged: '+offline.join(', '):'')))return;
   if(!maintenanceScopeCurrent(scope)){resetKitStatus('Source, Main or game changed; nothing was reset');return;}
@@ -599,6 +639,7 @@ async function adjustTime(minutes){
   catch(error){byId('notice').textContent=error.message;}finally{busy=false;render();}
 }
 async function control(action,player=null,stopConfirmed=false){
+  if(action==='start'){const reason=lowPowerStartReason(devices,meta,player===null?null:[player]);if(reason){byId('notice').textContent=reason;return;}}
   if(player===null&&['pause','resume'].includes(action)&&!(meta.meta?.descriptorKnown===true&&meta.meta?.gameEnded===false)){byId('notice').textContent='No active game to pause or resume';return;}
   const cancelling=action==='stop'&&player===null&&pending?.action==='start';
   if(!canConfigure42(cancelling?'cancel-start':player===null?'match':'player',player??0))return;
@@ -859,6 +900,7 @@ byId('pauseGame').addEventListener('click',()=>control(meta.globalAdmin?.paused?
 byId('clearCheats').addEventListener('click',()=>control('clear-cheats'));
 byId('synchronizeGame').addEventListener('click',()=>control('synchronize'));
 byId('resetKits').addEventListener('click',resetAllKits);
+byId('lowPowerButton').addEventListener('click',toggleLowPower);
 byId('makeMain').addEventListener('click',makeSelectedMain);
 byId('resetRules').addEventListener('click',()=>defaultRules('resetRules'));
 byId('makeDefault').addEventListener('click',()=>defaultRules('defaults'));

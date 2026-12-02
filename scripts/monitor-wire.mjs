@@ -42,7 +42,7 @@ export function decodeMonitor(value) {
   check(
       u8(0) === 76 && u8(1) === 71 && u8(2) === 77 && u8(3) >= 1 && u8(3) <= 5,
       'Wrong monitor magic/version');
-  const version = u8(3), modern = version >= 2, latest = version >= 3, current = version >= 4, expanded=version===5,
+  const version = u8(3), modern = version >= 2, latest = version >= 3, current = version >= 4, expanded=version===5,powerAware=expanded&&u16(14)>=410,
         players=expanded?15:9,teamsCount=expanded?16:8,maskLimit=expanded?32767:511,
         header = current ? 168 : latest ? 164 : 136,
         record = latest ? 96 :
@@ -244,14 +244,14 @@ export function decodeMonitor(value) {
         'Invalid/duplicate monitor device');
     seen.add(kind + ':' + id);
     check(
-        (expanded?u8(at+3)<=1:!u8(at+3)) && !u8(at + 11) && (latest || !(bits & 0x8000)) && (!fresh || known) &&
+        (expanded?u8(at+3)<=(powerAware?7:1):!u8(at+3)) && !u8(at + 11) && (latest || !(bits & 0x8000)) && (!fresh || known) &&
             (!(bits & 64) || (bits & 32)) && (!(bits & 512) || (bits & 256)),
         'Invalid device flags');
     if (known)
       check(
           kind === 1 ?
               ((status >>> (expanded?17:16)) & (expanded?127:255)) <= (modern ? 99 : 50) :
-              !(status & 0xff00f000) && (status & 255) % (expanded?16:32) === 0 && ((status >>> 16) & 255) <= players,
+              !(status & (powerAware?0xff00e000:0xff00f000)) && (status & 255) % (expanded?16:32) === 0 && ((status >>> 16) & 255) <= players,
           'Invalid telemetry');
     const d = {
       mac: '32:32:32:32:' + (kind === 1 ? '32' : '50') + ':' + id.toString(16).padStart(2, '0'),
@@ -274,6 +274,7 @@ export function decodeMonitor(value) {
       gap: bits & 8 ? u32(at + 36) : null
     };
     if(expanded&&(u8(at+3)&1))d.kitControls49=true;
+    if(powerAware)d.lowPower=d.firmwareCode>=410&&d.online&&fresh&&(u8(at+3)&4)?!!(u8(at+3)&2):null;
     if (kind === 1) {
       Object.assign(d, {
         team: latest && !known ? null : (status >>> 13) & (expanded?15:7),
@@ -415,5 +416,6 @@ export function decodeMonitor(value) {
     };
   }
   if(data.devices.some(d=>d.kind==='gun'&&d.id===data.mainPlayer&&d.online&&d.statusFresh&&d.kitControls49))data.kitControls49=true;
+  if(powerAware)data.lowPower=data.devices.find(d=>d.kind==='gun'&&d.id===data.mainPlayer)?.lowPower??null;
   return data;
 }

@@ -193,6 +193,9 @@ final class ControlWire {
       case 16:
         if(u32(bytes,12)!=0)throw invalid("Main selection");
         break;
+      case 17:
+        if(u8(bytes,header)>1||u32(bytes,12)!=0)throw invalid("low power");
+        break;
       default:
         break;
     }
@@ -252,6 +255,8 @@ final class ControlWire {
         return version==4&&target==0&&size==3;
       case 16:
         return version==4&&player&&size==0;
+      case 17:
+        return version==4&&target==0&&size==1;
       default:
         return false;
     }

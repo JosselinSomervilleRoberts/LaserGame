@@ -74,6 +74,15 @@ public class Arena48WireTest {
     byte[] invalid=current.clone();invalid[168+14*96+3]=2;seal(invalid);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(invalid));
     byte[] legacy=oldMonitor();legacy[168+3]=1;seal(legacy);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(legacy));
   }
+  @Test public void lowPowerControlsUseOneBooleanAndPowerReportsKeepUnknownAsNull()throws Exception{
+    byte[] command=new byte[26];command[0]='L';command[1]='G';command[2]='C';command[3]=4;u32(command,4,42);command[8]=17;u16(command,10,1);command[16]=15;u32(command,17,123);command[21]=1;seal(command);
+    assertEquals(17,ControlWire.decode(command).operation);
+    for(int[] change:new int[][]{{21,2},{9,1},{12,1},{3,3}}){byte[] bad=command.clone();bad[change[0]]=(byte)change[1];seal(bad);assertThrows(IllegalArgumentException.class,()->ControlWire.decode(bad));}
+    byte[] frame=monitor5();u16(frame,14,410);for(int i=0;i<48;i++){int at=168+i*96;u16(frame,at+6,410);frame[at+3]=4;}seal(frame);
+    assertEquals(false,MonitorWire.decode(frame).get("lowPower"));int at=168+14*96;frame[at+3]=6;seal(frame);assertEquals(true,MonitorWire.decode(frame).get("lowPower"));
+    frame[at+3]=2;seal(frame);assertNull(MonitorWire.decode(frame).get("lowPower"));frame[at+3]=8;seal(frame);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(frame));
+    byte[] old=monitor5();old[at+3]=4;seal(old);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(old));
+  }
   @Test public void currentHistoryHasSixteenTeamsAndARealPlayer15()throws Exception{
     JSONObject result=GameHistoryTest.result("expanded");result.put("version",3).put("teamPolicy","all-teams");
     JSONArray teams=result.getJSONArray("teams");for(int i=8;i<16;i++)teams.put(new JSONObject().put("id",i).put("name","TEAM"+i).put("color","#112233").put("lightsOff",false));

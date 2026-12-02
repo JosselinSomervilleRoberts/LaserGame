@@ -148,6 +148,10 @@ final class MonitorWire {
           &&Boolean.TRUE.equals(device.get("online"))&&Boolean.TRUE.equals(device.get("statusFresh"))
           &&Boolean.TRUE.equals(device.get("kitControls49"));
     }))result.put("kitControls49",true);
+    if(expanded&&f.u16(14)>=410){Object power=null;for(Object value:reports){
+      @SuppressWarnings("unchecked") Map<String,Object> device=(Map<String,Object>)value;
+      if("gun".equals(device.get("kind"))&&device.get("id").equals(result.get("mainPlayer"))){power=device.get("lowPower");break;}
+    }result.put("lowPower",power);}
     if (latest)
       validateSiblings(reports);
     List<Object> trace = new ArrayList<>(events);
@@ -161,9 +165,9 @@ final class MonitorWire {
   }
 
   private static Map<String, Object> device(Frame f, int at, boolean modern, boolean latest) {
-    boolean expanded=f.u8(3)==5;int players=expanded?15:9;
+    boolean expanded=f.u8(3)==5,powerAware=expanded&&f.u16(14)>=410;int players=expanded?15:9;
     int kind = f.u8(at), id = f.u8(at + 1), flags = f.u16(at + 4);
-    if (!identity(kind, id,players) || (expanded?f.u8(at+3)>1:f.u8(at + 3) != 0) || f.u8(at + 11) != 0
+    if (!identity(kind, id,players) || (expanded?f.u8(at+3)>(powerAware?7:1):f.u8(at + 3) != 0) || f.u8(at + 11) != 0
         || !latest && (flags & 0x8000) != 0 || (bit(flags, 1) && !bit(flags, 14))
         || (bit(flags, 6) && !bit(flags, 5)) || (bit(flags, 9) && !bit(flags, 8)))
       throw invalid("device flags/identity");
@@ -171,7 +175,7 @@ final class MonitorWire {
     boolean gun = kind == 1, known = bit(flags, 14), fresh = bit(flags, 1);
     if (known
         && (gun ? ((status >>> (expanded?17:16)) & (expanded?127:255)) > (modern ? 99 : 50)
-                : (status & 0xff00f000L) != 0 || (status & 255) % (expanded?16:32) != 0
+                : (status & (powerAware?0xff00e000L:0xff00f000L)) != 0 || (status & 255) % (expanded?16:32) != 0
                     || ((status >>> 16) & 255) > players))
       throw invalid("telemetry");
     String type = gun ? "gun" : "target";
@@ -184,6 +188,7 @@ final class MonitorWire {
         "heap", bit(flags, 3) ? f.u32(at + 32) : null, "gap",
         bit(flags, 3) ? f.u32(at + 36) : null);
     if(expanded&&(f.u8(at+3)&1)!=0)result.put("kitControls49",true);
+    if(powerAware)result.put("lowPower",f.u16(at+6)>=410&&bit(flags,0)&&fresh&&(f.u8(at+3)&4)!=0?(f.u8(at+3)&2)!=0:null);
     if (gun) {
       result.put("team", latest && !known ? null : (status >>> 13) & (expanded?15:7));
       result.put("remainingMs", bit(flags, 7) ? f.u32(at + 40) : null);
