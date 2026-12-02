@@ -342,12 +342,14 @@ function kitResetPlan(equipment,mainPlayer,minimum=409){
   if(!online.some(d=>d.kind==='gun'&&d.id===mainPlayer))throw new Error('Main is unavailable');
   const kits=targetKits(equipment).filter(k=>k.members.some(d=>keys.has('target:'+d.id)));
   if(kits.length>16)throw new Error('Distinct idle colors support at most 16 target pairs');
-  for(const kit of kits)if(kit.conflict||!kit.siblingKnown||kit.members.length!==2||kit.members.some(d=>!keys.has('target:'+d.id)))
-    throw new Error('Need both sibling targets online: '+kit.members.map(d=>'T'+d.id).join(' / '));
+  for(const kit of kits)if(kit.conflict||!kit.siblingKnown||kit.members.length!==2)
+    throw new Error('Need validated sibling identities: '+kit.members.map(d=>'T'+d.id).join(' / '));
   const targets=kits.sort((a,b)=>Math.min(...a.members.map(d=>d.id))-Math.min(...b.members.map(d=>d.id))).flatMap((kit,index)=>
-    kit.members.map(d=>({deviceKind:'target',deviceId:d.id,hue:index*16})));
+    kit.members.filter(d=>keys.has('target:'+d.id)).map(d=>({deviceKind:'target',deviceId:d.id,hue:index*16})));
   const guns=online.filter(d=>d.kind==='gun').sort((a,b)=>a.id-b.id).map(d=>({deviceKind:'gun',deviceId:d.id,hue:(d.id-1)*16}));
-  return [...guns.filter(d=>d.deviceId!==mainPlayer),...targets,...guns.filter(d=>d.deviceId===mainPlayer)];
+  const plan=[...guns.filter(d=>d.deviceId!==mainPlayer),...targets,...guns.filter(d=>d.deviceId===mainPlayer)];
+  plan.unreachable=kits.flatMap(kit=>kit.members.filter(d=>!keys.has('target:'+d.id)).map(d=>d.id));
+  return plan;
 }
 function updateKitMaintenanceAccess(){
   byId('kitMaintenance').hidden=!['scores','game'].includes(currentView);
@@ -371,7 +373,7 @@ async function resetAllKits(){
   const scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,
     ...(meta.meta?.descriptorKnown===true?{gameId:meta.meta.gameId}:{})},done=[];
   let plan;try{plan=kitResetPlan(devices,scope.mainPlayer,dataMode==='demo'?408:409);}catch(error){byId('resetKitsStatus').textContent=error.message;return;}
-  const offline=devices.filter(d=>!d.online&&['gun','target'].includes(d.kind)).map(d=>(d.kind==='gun'?'G':'T')+d.id);
+  const offline=[...new Set([...devices.filter(d=>!d.online&&['gun','target'].includes(d.kind)).map(d=>(d.kind==='gun'?'G':'T')+d.id),...plan.unreachable.map(id=>'T'+id)])];
   if(!confirm('Reset '+plan.length+' online devices and forget their gun–target pairings? IDs, physical siblings, names and history stay unchanged.'+(offline.length?' Offline devices stay unchanged: '+offline.join(', '):'')))return;
   if(!maintenanceScopeCurrent(scope)){byId('resetKitsStatus').textContent='Source, Main or game changed; nothing was reset';return;}
   const deadline=Date.now()+30000;busy=true;render();
@@ -382,8 +384,8 @@ async function resetAllKits(){
     const ack=await requestPacked('resetDevice',{...item,mainPlayer:scope.mainPlayer,mainTerm:scope.mainTerm},Math.max(1,Math.min(5000,deadline-Date.now())));
     if(!maintenanceScopeCurrent(scope)||Date.now()>=deadline||ack.status!==200||!Number.isInteger(ack.revision)||ack.revision<1)throw new Error('Last reset is not confirmed');
     done.push((item.deviceKind==='gun'?'G':'T')+item.deviceId);byId('resetKitsStatus').textContent='Reset '+done.length+'/'+plan.length+' · '+done.join(', ');
-  }byId('resetKitsStatus').textContent='Reset confirmed: '+done.join(', ')+(offline.length?' · Offline unchanged: '+offline.join(', '):'');
-  }catch(error){byId('resetKitsStatus').textContent=error.message+' · Confirmed: '+(done.join(', ')||'none')+' · Remaining were not retried';}
+  }byId('resetKitsStatus').textContent='Online reset confirmed: '+done.join(', ')+(offline.length?' · Unreachable unchanged: '+offline.join(', ')+' (no automatic reset on return)':'');
+  }catch(error){byId('resetKitsStatus').textContent=error.message+' · Confirmed: '+(done.join(', ')||'none')+' · Remaining were not retried'+(offline.length?' · Unreachable unchanged: '+offline.join(', '):'');}
   finally{busy=false;render();}
 }
 async function makeSelectedMain(){

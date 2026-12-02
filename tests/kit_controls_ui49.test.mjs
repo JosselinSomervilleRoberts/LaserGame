@@ -41,7 +41,14 @@ test('reset plan uses complete physical pairs, legal unique hues, and Main last 
   const {c}=context(),equipment=[gun(15),gun(2),target(42,7,{position:'Back'}),target(7,42,{position:'Front'}),target(5,6,{position:'Front'}),target(6,5,{position:'Back'})],before=structuredClone(equipment);
   const plan=Array.from(c.kitResetPlan(equipment,15));assert.deepEqual(equipment,before);assert.equal(plan.at(-1).deviceId,15);assert.equal(plan.at(-1).deviceKind,'gun');
   const hues=plan.filter(d=>d.deviceKind==='target');assert.equal(hues.find(d=>d.deviceId===5).hue,hues.find(d=>d.deviceId===6).hue);assert.equal(hues.find(d=>d.deviceId===7).hue,hues.find(d=>d.deviceId===42).hue);assert.notEqual(hues[0].hue,hues[2].hue);assert(plan.every(d=>d.hue%16===0&&d.hue<=240));
-  for(const bad of [[gun(1),target(5,null)], [gun(1),target(5,6),target(6,5,{online:false})], [gun(1),target(5,6),target(6,7)], [gun(1),gun(1)], [gun(1,{kitControls49:false})], [gun(1,{playing:1})], [gun(1,{statusFresh:false})]])assert.throws(()=>c.kitResetPlan(bad,1));
+  for(const bad of [[gun(1),target(5,null)], [gun(1),target(5,6),target(6,7)], [gun(1),gun(1)], [gun(1,{kitControls49:false})], [gun(1,{playing:1})], [gun(1,{statusFresh:false})]])assert.throws(()=>c.kitResetPlan(bad,1));
+});
+test('a validated missing sibling is reported unreachable and never reset or invented online',async()=>{
+  const h=context(),missing={kind:'target',id:21,online:false,statusFresh:false,position:null},equipment=[gun(1),target(5,6,{position:'Front'}),target(6,5,{position:'Back'}),target(22,21,{position:'Back'})];
+  const before=structuredClone(equipment),plan=h.c.kitResetPlan(equipment,1);assert.deepEqual(equipment,before);assert.deepEqual(Array.from(plan.unreachable),[21]);assert(plan.some(d=>d.deviceId===22));assert(!plan.some(d=>d.deviceKind==='target'&&d.deviceId===21));
+  const withOffline=h.c.kitResetPlan([...equipment,missing],1);assert.deepEqual(Array.from(withOffline.unreachable),[21]);
+  let confirmation='';h.c.devices=equipment;h.c.confirm=text=>{confirmation=text;return true;};await h.c.resetAllKits();assert.match(confirmation,/Offline devices stay unchanged: T21/);assert(!h.calls.some(call=>call.parameters.deviceId===21));assert.match(h.c.byId('resetKitsStatus').textContent,/Unreachable unchanged: T21 \(no automatic reset on return\)/);
+  h.c.devices.push(target(21,22,{position:'Front'}));assert.equal(h.calls.length,4);
 });
 test('reset confirmation cancels stale intent and never resets a device which joined later',async()=>{
   const canceled=context({confirm:()=>false});await canceled.c.resetAllKits();assert.equal(canceled.calls.length,0);
