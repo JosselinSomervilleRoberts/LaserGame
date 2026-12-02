@@ -3,7 +3,9 @@
 #include <ESP8266WiFi.h>
 #include <espnow.h>
 #include <EEPROM.h>
+#include <eagle_soc.h>
 #include "protocol.h"
+#include "hardware_metadata42.h"
 #include "radio_reports.h"
 #include "access_point.h"
 #include "storage_commit.h"
@@ -31,10 +33,8 @@ class Radio {
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
     if(!factoryCaptured){
       factoryCaptured=true;
-      uint8_t raw[6]={};WiFi.macAddress(raw);const Mac candidate(raw);
-      if(candidate.valid()&&!(candidate.bytes[0]&1)&&!isGun(candidate)&&!isTarget(candidate)){
-        factoryMac=candidate;factoryKnown=true;
-      }
+      factoryKnown=factoryMacFromOtp49(READ_PERI_REG(0x3ff00050),READ_PERI_REG(0x3ff00054),
+                                      READ_PERI_REG(0x3ff0005c),ESP.getChipId(),factoryMac);
     }
     head=tail=0;
     memset(inFlight,0,sizeof(inFlight));

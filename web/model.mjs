@@ -68,7 +68,11 @@ export function targetKits(devices){
   for(const [id,owners] of claims)if(owners.length>1){conflicts.add(id);for(const owner of owners)conflicts.add(owner);}
   for(const d of targets){const id=sibling(d),peer=byId.get(id);if(peer&&((sibling(peer)!==null&&sibling(peer)!==d.id)||(d.position&&peer.position&&d.position===peer.position))){conflicts.add(d.id);conflicts.add(peer.id);}}
   for(const d of targets){
-    if(used.has(d.id))continue;used.add(d.id);const id=conflicts.has(d.id)?null:sibling(d),peer=id===null?null:byId.get(id);
+    if(used.has(d.id))continue;used.add(d.id);
+    // One validated physical claim is sufficient for grouping, even when its
+    // sibling sorts first and has not reported its own metadata yet.
+    const reverse=claims.get(d.id),claimed=sibling(d)??(reverse?.length===1?reverse[0]:null);
+    const id=conflicts.has(d.id)||conflicts.has(claimed)?null:claimed,peer=id===null?null:byId.get(id);
     const members=[d];if(id!==null&&!used.has(id)&&!conflicts.has(id)){members.push(peer??{kind:'target',id,sibling:d.id,seen:false,online:false,statusFresh:false,position:null});used.add(id);}
     const owners=members.map(t=>targetAssociated(t)?t.gun:null),owner=owners.every(value=>value!==null&&value===owners[0])?owners[0]:null;
     kits.push({key:members.map(t=>t.id).sort((a,b)=>a-b).join(':'),members,owner,siblingKnown:id!==null,conflict:conflicts.has(d.id),online:members.filter(t=>t.online).length});
