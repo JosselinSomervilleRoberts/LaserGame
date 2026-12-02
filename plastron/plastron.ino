@@ -148,6 +148,8 @@ void handleIr(uint32_t now) {
   // an old raw buffer become another hit on the next loop iteration.
   results = decode_results{};
   const bool decoded = irrecv.decode(&results);
+  // save_buffer=true rearms in decode(). A second resume() here would discard
+  // any next frame that started while we were reading the immutable copy.
   // Unsafe remains unattributed, but noise pulses and household remote frames
   // are not shots. The receiver demodulates carrier; only envelope is measurable.
   const bool unsafe = connection.online && connection.match && (connection.state & (1u << 17)) &&
@@ -157,7 +159,6 @@ void handleIr(uint32_t now) {
   if(!unsafe||decoder!=3||hitDelivery.pending||!rateReady)unsafeConfirm49.reset();
   if (unsafe && results.rawbuf) {
     uint16_t frame=0;const bool shaped=lasergame::unsafeIrShape49(irrecv,results,frame,decoder);
-    irrecv.resume();
     if(!shaped){unsafeConfirm49.reset();return;}
     if (!hitDelivery.pending && rateReady&&unsafeConfirm49.accept(frame,connection.gun.bytes[5],connection.preparedToken,connection.match,now,decoder==3)) {
       hadHit = true; lastHit = now; hitDelivery.beginUnsafe(connection.position, now, connection.match);
@@ -168,7 +169,6 @@ void handleIr(uint32_t now) {
   lasergame::Shot shot;
   uint32_t value = 0;
   const bool valid = lasergame::decodeIrCapture44(irrecv, results, shot, value, bool(connection.state & (1u << 16)),decoder);
-  irrecv.resume();
   if (!valid) return;
   if (shot.weapon == 0) {
     if (shot.channel && connection.readyToPair(now)) radio.tune(shot.channel);

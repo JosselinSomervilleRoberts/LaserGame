@@ -27,7 +27,7 @@ phone-installation, runtime-heap or ghost-rate acceptance.
 | Prepared role | Fixed DRAM | Image bytes | SHA256 |
 | --- | --- | --- | --- |
 | Gun4.9 | 52,240 /57,344 | 592,320 | `e2bf69309e183d1aa2a76bbed56a6684731e5c1c1b34a4e95d4564c3fbfb0ff6` |
-| Target4.9 | 36,480 /49,152 | 402,320 | `dda8a08d19ce975e59c4ad2f128d7dcc797496d9160f242cdfb6e7cf5afba002` |
+| Target4.9 | 36,480 /49,152 | 402,304 | `14a4d650733cd249bf6772d186047ce44d1fb441083e1ae4e1feaada9ac62401` |
 
 Private APK `output/LaserGame-1.19.apk` is versionCode20, SHA256
 `469e74232e285af07bda0d7caba13074ecbdbdaa8fd519afc5fb731d9ba8f539`.

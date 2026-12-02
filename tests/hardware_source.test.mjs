@@ -30,7 +30,8 @@ test('IR14 receiver uses only a fresh capture and preserves servicing before LED
   const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
   assert.match(target,/results = decode_results\{\};\s*const bool decoded = irrecv.decode\(&results\);/);
   assert.match(target,/decodeIrCapture44\(irrecv, results, shot, value, bool\(connection.state & \(1u << 16\)\),decoder\)/);
-  assert.match(target,/irrecv.resume\(\);\s*if \(!valid\) return;/);
+  assert.match(target,/IRrecv irrecv\(kRecvPin, 40, 15, true\)/);
+  assert.doesNotMatch(target,/irrecv\.resume\(\)/); // Saved-buffer decode already rearms; don't clear the next IRQ capture.
 });
 test('LCD connection labels use each target link independently without weakening kit readiness',()=>{
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
