@@ -58,7 +58,9 @@ test('IR capture and Wi-Fi servicing retain pinned timing, bounded queues and sa
   assert.match(protocol,/kHeartbeatMs = 500/);assert.match(protocol,/kLobbyHeartbeatMs = 1000/);assert.match(protocol,/kTimeoutMs = 3000/);
   assert.match(radio,/Received inbox\[32\]/);assert.match(radio,/sizeof\(Received\)<=32/);
   assert.match(target,/FASTLED_ALLOW_INTERRUPTS 0/);assert.match(target,/kLedCount = 9/);
-  assert.match(target,/elapsed\(now, lastIrActivity, 20\)/);assert.match(target,/elapsed\(now, lastLedUpdate, 50\)/);
+  assert.match(target,/targetLedFrameDue49\(now,lastLedUpdate,lastIrActivity\)/);
+  const policy=readFileSync('lib/LaserGame/power_policy.h','utf8');
+  assert.match(policy,/now-lastIr\)>=20/);assert.match(policy,/now-lastFrame\)>=50/);
   assert.match(target,/const bool unsafe =[^;]+1u << 17/);assert.match(target,/decodeIrCapture44\([^;]+1u << 16/);
   assert.match(readFileSync('lib/LaserGame/game_profile.h','utf8'),/kFireFloorMs42 = 80/);
   assert.match(readFileSync('lib/LaserGame/game_profile.h','utf8'),/fireIntervalMs = 120/);

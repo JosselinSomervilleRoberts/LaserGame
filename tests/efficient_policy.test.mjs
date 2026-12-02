@@ -67,3 +67,22 @@ int main(){auto errors=std::make_shared<ACErrorTracker>();AsyncClient old;now=60
 `);
   assert.match(tcp.slice(tcp.indexOf('void AsyncClient::_sent('),tcp.indexOf('void AsyncClient::_recv(')),/_rx_last_packet = millis\(\)/);
 });
+test('IR noise cannot starve target LED frames, ordinary shot gaps retain priority and capture/decode work stays bounded',()=>{
+ const target=readFileSync('plastron/plastron.ino','utf8'),pio=readFileSync('platformio.ini','utf8');
+ assert.match(target,/IRrecv irrecv\(kRecvPin, 40, 15, true\)/);assert.match(target,/targetLedFrameDue49\(now,lastLedUpdate,lastIrActivity\)/);
+ assert.match(target,/phase=\(now\/50\)%kLedCount/);assert.doesNotMatch(target,/currentLed\s*=/);
+ assert.match(pio,/\[env:plastron\][\s\S]*?-D_IR_ENABLE_DEFAULT_=false[\s\S]*?-DDECODE_HASH=true/);
+ compile('test_target_led_fairness49',`
+#include <cassert>
+#include <initializer_list>
+#include "power_policy.h"
+using namespace lasergame;
+int main(){for(uint32_t start:{0u,UINT32_MAX-100u}){
+ uint32_t frame=start;unsigned frames=0;
+ for(uint32_t delta=0;delta<=1000;delta++)if(targetLedFrameDue49(start+delta,frame,start+delta)){frame=start+delta;frames++;}
+ assert(frames==10); // A stuck-low/flooded input still advances, with 0.27% LED duty bound.
+ assert(!targetLedFrameDue49(start+49,start,start));assert(!targetLedFrameDue49(start+99,start,start+80));
+ assert(targetLedFrameDue49(start+100,start,start+100));assert(targetLedFrameDue49(start+63,start,start+43));
+}}
+`);
+});

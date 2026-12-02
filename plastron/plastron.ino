@@ -8,6 +8,7 @@
 #include <ir_receiver.h>
 #include <installed_image.h>
 #include "report_schedule.h"
+#include "power_policy.h"
 #include <connection.h>
 #include <device_config.h>
 #include <flash_audit.h>
@@ -17,9 +18,7 @@
 #include <network_routes.h>
 #include <radio.h>
 #include <relay_receiver.h>
-#include <report_schedule.h>
 #include <report_delivery.h>
-#include "report_delivery.h"
 #include <update_mode.h>
 
 constexpr uint16_t kLedPin = 4, kRecvPin = 2;
@@ -27,7 +26,9 @@ constexpr uint8_t kPowerLed = 14, kAliveLed = 12, kLinkLed = 13;
 constexpr uint8_t kLedCount = 9;
 static_assert(kLedCount <= 12, "Reassess IR timing before increasing the LED strip");
 CRGB leds[kLedCount];
-IRrecv irrecv(kRecvPin);
+// Enough for IR14 plus a few noise edges, not long household remote frames.
+// A saved capture remains immutable while IRQ collection resumes immediately.
+IRrecv irrecv(kRecvPin, 40, 15, true);
 decode_results results;
 lasergame::Radio radio;
 lasergame::TargetConnection connection;
@@ -43,7 +44,6 @@ uint8_t selfId = 0;
 uint32_t lastLedUpdate = 0, lastHit = 0, lastTelemetry = 0;
 uint32_t deathAnimationStarted = 0;
 bool wasAlive = true, deathAnimation = false, hadHit = false;
-uint8_t currentLed = 0;
 uint32_t lastService = 0, maxServiceGap = 0;
 uint32_t lastIrActivity = 0;
 lasergame::ReportSchedule<9> reports41;
@@ -114,14 +114,13 @@ void showLeds(uint32_t now) {
   digitalWrite(kAliveLed, usable && alive);
   // Keep a nine-pixel frame atomic (~270 us), but never send it mid-IR frame.
   // A new NEC leader beginning here is 9 ms and tolerates this short delay.
-  if (!lasergame::elapsed(now, lastIrActivity, 20)) return;
   if (wasAlive && !alive) {
     deathAnimation = true;
     deathAnimationStarted = now;
   }
   wasAlive = alive;
   // Nonblocking animation: service IR and radio every loop.
-  if (!lasergame::elapsed(now, lastLedUpdate, 50)) return;
+  if (!lasergame::targetLedFrameDue49(now,lastLedUpdate,lastIrActivity)) return;
   lastLedUpdate = now;
   fill_solid(leds, kLedCount, CRGB::Black);
   if (!usable) {
@@ -137,8 +136,8 @@ void showLeds(uint32_t now) {
   } else if (alive && lights) {
     deathAnimation = false;
     fill_solid(leds, kLedCount, color);
-    for (uint8_t gap = 0; gap < 5; ++gap) leds[(currentLed + gap) % kLedCount] = CRGB::Black;
-    currentLed = (currentLed + 1) % kLedCount;
+    const uint8_t phase=(now/50)%kLedCount;
+    for (uint8_t gap = 0; gap < 5; ++gap) leds[(phase + gap) % kLedCount] = CRGB::Black;
   }
   FastLED.show();
 }

@@ -7,6 +7,11 @@ constexpr uint16_t kArenaBeaconMs = 250;
 constexpr uint16_t kHttpIdleSeconds = 15;
 static_assert(kArenaBeaconMs >= 100&&kArenaBeaconMs<=60000, "ESP8266 beacon interval range");
 static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeout or team indicators");
+inline bool targetLedFrameDue49(uint32_t now,uint32_t lastFrame,uint32_t lastIr){
+  // Normal NEC gaps get priority. Continuous noise cannot freeze a nine-pixel
+  // (~270-us) LED frame forever; animation position is computed from time.
+  return uint32_t(now-lastFrame)>=50&&(uint32_t(now-lastIr)>=20||uint32_t(now-lastFrame)>=100);
+}
 
 template<class Client>
 inline void boundApiClient(Client* client){
