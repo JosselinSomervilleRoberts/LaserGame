@@ -1231,7 +1231,7 @@ void verifierConnexion() {
   usbConsole.service(fieldConsole);
   // Preserve menu/broadcast payloads while handling incoming game events.
   const Packet previous = myData;
-  const uint32_t now = millis();
+  uint32_t now = millis();
   Packet failureReport;
   if(game42.normalizeScoreBudget(fieldConsole.arena.rules(),now))persistState42();
   if (relayReceiver.nextFailureReport(now, failureReport))
@@ -1289,6 +1289,9 @@ void verifierConnexion() {
   uint8_t processed = 0;
   bool discoveryReplied47=false;
   while (processed++ < 16 && radio.pop(event)) {
+    // Local publishers/persistence can advance millis within this pass. Never
+    // feed an older loop timestamp back into presence/diagnostic expiry.
+    now = millis();
     if(event.packet.idMessage==lasergame::kMetadataRequest47){
       // Discovery is read-only. Unknown boot is allowed; stale writes/ACKs are
       // still scoped. Do not invalidate every metadata report for one query.
@@ -1452,6 +1455,7 @@ void verifierConnexion() {
     memcpy(slot == 0 ? addressCibleAvant : addressCibleArriere, peer.mac.bytes, 6);
   }
   if (changed) lasergame::commitStorage();
+  now = millis();
   const bool frontReady = connection.peers[0].online && connection.peers[0].committed;
   const bool backReady = connection.peers[1].online && connection.peers[1].committed;
   if (connectedCibleAvant != frontReady || connectedCibleArriere != backReady) {

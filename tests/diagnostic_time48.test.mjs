@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
 
 test('compact diagnostic clocks preserve freshness, history and ordering across both timer wraps',()=>{
   mkdirSync('.build',{recursive:true});
@@ -87,4 +88,31 @@ int main(){
 }
 `});
   execFileSync('.build/test_diagnostic_time48');
+});
+test('gun refreshes its serviced clock after local metadata and persistence before observing packets and own samples',()=>{
+  const gun=readFileSync('gun/gun.ino','utf8');
+  const start=gun.indexOf('void verifierConnexion() {'),end=gun.indexOf('void drawHold(',start),loop=gun.slice(start,end);
+  assert.match(loop,/uint32_t now = millis\(\);/);assert.doesNotMatch(loop,/const uint32_t now = millis\(\);/);
+  const receive=loop.indexOf('while (processed++ < 16 && radio.pop(event))');
+  assert.match(loop.slice(receive,loop.indexOf('fieldConsole.observe(event, now)',receive)),/now = millis\(\);/);
+  assert.match(loop.slice(loop.indexOf('if (changed) lasergame::commitStorage();'),loop.indexOf('const uint32_t liveStatus')),/now = millis\(\);/);
+  mkdirSync('.build',{recursive:true});
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_local_time49','-'],{input:`
+#include <cassert>
+#include <initializer_list>
+#include "fleet.h"
+using namespace lasergame;
+int main(){for(uint32_t start:{1000u,65530u,UINT32_MAX-1000u}){
+ Fleet f;ReportState47 state;const auto self=gunMac(1);f.receive(self,Packet(Telemetry,0),start);
+ assert(f.receiveHealth47(self,healthReport47(7,15000,10,41),start,state));
+ for(uint32_t step=0;step<3000;++step){
+   const uint32_t publishedAt=start+step+1;f.receive(self,Packet(Firmware,408),publishedAt);
+   // The serviced producer now resamples after the metadata publication.
+   f.receive(self,Packet(Telemetry,0),publishedAt);
+   const auto* d=f.find(self);assert(d&&d->onlineSince==start);
+   assert(f.measurementFresh47(state,*d,MeasurementKind48::Resources,publishedAt));
+ }
+ assert(f.find(self)->readyForMain(1,12,start+3000));
+}}
+`});execFileSync('.build/test_local_time49');
 });
