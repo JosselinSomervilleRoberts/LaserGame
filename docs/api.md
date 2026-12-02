@@ -386,6 +386,15 @@ change scoring, winners, game descriptors or firmware communication.
 
 ## Update recovery controls
 
+`metadataReconcile410:true` identifies bounded refresh after explicit update
+synchronization. Main sends three paced Main-claim/read-only-154 pairs in the
+existing queue; acknowledged cached metadata is requested again even when the
+receiver already knows Main. Fresh receiver reports, not the sends, prove readiness.
+Select Main once to install this tier. Its exact reboot/build, fresh full feed
+and marker precede reconciliation of the unchanged receiver selection, including
+initially unknown firmware/capabilities. Unknown receivers never dispatch early.
+Active descriptors and observed-round fences block reconciliation/epoch changes.
+
 The gun-only `dispatchMemory49:true` capability isolates dispatch admission from
 monitoring contention. After learning it from the full `/api/relay`, the laptop
 uses `/api/relay?scope=1` for receiver preflight, explicit-busy rechecks and

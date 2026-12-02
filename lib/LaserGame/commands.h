@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.h"
+#include "radio_reports.h"
 
 namespace lasergame {
 struct Command {
@@ -9,6 +10,7 @@ struct Command {
   uint8_t authority = 0;
   bool announceMain = false;
   uint32_t lastSend = 0;
+  bool resyncMetadata()const{return packet.idMessage==MainClaim&&validPlayer48(authority)&&packet.value==authority&&packet.term;}
 };
 struct CommandQueue {
   // Nine fixed gun slots plus the selected probe, claim and update targets.
@@ -24,7 +26,7 @@ struct CommandQueue {
     auto& entry = items[player - 1];
     entry.to = gunMac(player); entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
     entry.authority=authority;
-    entry.announceMain=packet.idMessage==RelayUpdate;
+    entry.announceMain=packet.idMessage==RelayUpdate||entry.resyncMetadata();
     return true;
   }
   bool addDevice(const Mac& mac, const Packet& packet, uint32_t now, uint8_t authority=0) {
@@ -35,7 +37,7 @@ struct CommandQueue {
       auto& entry = items[i];
       entry.to = mac; entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
       entry.authority=authority;
-      entry.announceMain=packet.idMessage==RelayUpdate;
+      entry.announceMain=packet.idMessage==RelayUpdate||entry.resyncMetadata();
       return true;
     }
     return false;
@@ -45,14 +47,15 @@ struct CommandQueue {
   }
   bool next(uint32_t now, Outgoing& outgoing) {
     for (auto& entry : items) if (entry.remaining && elapsed(now, entry.lastSend, entry.packet.idMessage==RelayUpdate?125:250)) {
-      // A receiver may have missed Main's broadcast while scanning. Announce
-      // directly before each bounded update attempt; keep one send per loop.
+      // Updates announce Main before pulling. Explicit reconciliation also
+      // asks for fresh metadata, even when the receiver already knows Main.
+      // Reuse this phase: three paced pairs, one send per loop, no extra slot.
       if(entry.announceMain) {
         outgoing={entry.to,Packet(MainClaim,entry.authority)};
         outgoing.packet.term=entry.packet.term;entry.announceMain=false;
       } else {
-        outgoing = {entry.to, entry.packet};
-        --entry.remaining;entry.announceMain=entry.packet.idMessage==RelayUpdate;
+        outgoing = {entry.to, entry.resyncMetadata()?Packet(kMetadataRequest47,0):entry.packet};
+        --entry.remaining;entry.announceMain=entry.packet.idMessage==RelayUpdate||entry.resyncMetadata();
       }
       entry.lastSend = now;
       return true; // One send per loop, not a broadcast burst.

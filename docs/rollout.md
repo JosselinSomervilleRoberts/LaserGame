@@ -38,11 +38,25 @@ nonblank identity/pairing/power/Main/update fields.
 
 The actual board then failed the exact checkpoint guard. Three repeated mirror
 reads on the same handle at115200 were inconsistent, even though each read's
-MD5 matched the stub's corresponding bytes. Programming was stopped: no target
-configuration or firmware was written, no normal application boot was attempted,
-and Target21 is not claimed recovered/provisioned. This is evidence of unstable
-board power/flash access, not proof of a particular broken component. Stable
-reads and a new inspection are required before attempting recovery again.
+MD5 matched the stub's corresponding bytes. That MD5 covers the already-read
+buffer; it is not independent proof of stable flash cells.
+
+Read-only diagnostics decoded the initial flash clock as20MHz with basic
+single-I/O mode. At10MHz, raw0x03 reads of the first256 bytes matched, but full
+4096-byte reads had different hashes. A bounded four-byte reader exhausted its
+deadline before a third full pass; a64-byte reader completed three full passes.
+Requesting1MHz with PRE9/N7 was changed by the ROM path to PRE9/N3, giving an
+observed2MHz register0x243043; its three full-sector raw hashes still differed.
+No meaningful target configuration variation was observed in those captures,
+but the preserved sector tail was inconsistent across sessions. A partial or
+majority-voted capture was not substituted for the required full checkpoint.
+
+All volatile controller registers were restored and the board was left in its
+bootloader. No image/configuration programming occurred during any attempt, and
+no normal application boot was attempted. Target21 is not claimed recovered or
+provisioned. Power/cable/flash access needs physical inspection and stable reads
+before another recovery attempt; neither these results nor stable short reads
+prove a dead flash chip or a specific faulty component.
 
 Host verification passed552 JavaScript regressions and45 Python tests, including
 unstable-read rejection before programming/reset. These checks do not establish

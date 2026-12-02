@@ -1709,7 +1709,7 @@ class Console {
                     F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
                     F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
     result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F(",\"apClients\":")+String(WiFi.softAPgetStationNum())+F(",\"largeSnapshot\":")+String(SnapshotResponse::largeBusy()?F("true"):F("false"))+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
-    result+=F(",\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
+    result+=F(",\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
     if(!device)return result+F("null}");
     result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
               F("\",\"id\":") + String(relayDevice.bytes[5]) +
@@ -2119,7 +2119,7 @@ class Console {
     if(!parseDeviceId(fields.get("id"),id)||!fields.get("term")||!requestId(fields.get("term"),expected)||!fields.get("main")||!requestId(fields.get("main"),main))return apiError(400,F("Invalid synchronization request"));
     if(!ImageCache::kindValid(kind)||(!strcmp(kind,"gun")&&id>kPlayers))return apiError(400,F("Invalid synchronization device"));
     if(selfId!=role.id||main!=role.id||expected!=role.generation)return apiError(409,F("Main changed; synchronization cancelled"));
-    if(cache.busy()||relayBusy()||fleet.anyPlaying(millis())||setupBusy43()||commandPending41()||commandExecuting41)return apiError(409,F("Stop games and finish pending operations first"));
+    if((mainChangeBlocked410&&mainChangeBlocked410())||(descriptor42.valid()&&!descriptor42.ended)||cache.busy()||relayBusy()||fleet.anyPlaying(millis())||setupBusy43()||commandPending41()||commandExecuting41)return apiError(409,F("Stop games and finish pending operations first"));
     Mac target=gunMac(id);if(!strcmp(kind,"target"))target.bytes[4]=0x50;const uint32_t now=millis();const auto* device=fleet.find(target);
     if(!device||!(device->capabilities&8)||!fleet.capabilitiesFresh47(reporting47,*device,now))return apiError(409,F("Target update capability is not fresh"));
     uint32_t maximum=role.generation;bool changed=false;

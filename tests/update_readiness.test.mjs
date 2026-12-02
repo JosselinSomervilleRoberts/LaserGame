@@ -6,14 +6,14 @@ const keys=['target:8','target:5','gun:7'];
 const device=(kind,id)=>({kind,id,online:true,statusFresh:true,playing:0,protocol:5,firmwareCode:409,updateReady:true,sharedUpdateReady:true,controlReady:true});
 const frame=()=>({hostPlayer:4,mainPlayer:4,mainTerm:12,meta:{descriptorKnown:true,gameId:'040000000c000009',gameEnded:true},devices:[device('gun',4),device('gun',7),device('target',5),device('target',8)]});
 function harness(report=()=>frame()){
-  let clock=0,reads=0,runs=0,images=0;const writes=[];
-  const updater=new FleetUpdater({now:()=>clock,wait:async ms=>{clock+=ms;},image:kind=>{++images;return {path:kind,firmwareCode:400};},read:()=>Buffer.alloc(4096,233),request:async(config,path,options)=>{
+  let clock=0,reads=0,runs=0,images=0,imageReads=0;const writes=[];
+  const updater=new FleetUpdater({now:()=>clock,wait:async ms=>{clock+=ms;},image:kind=>{++images;return {path:kind,firmwareCode:400};},read:()=>{++imageReads;return Buffer.alloc(4096,233);},request:async(config,path,options)=>{
     if(options){writes.push(path);assert.equal(path,'/api/reconcile');return {status:200,text:JSON.stringify({hostPlayer:4,mainTerm:12})};}
     if(path==='/api/relay')return {status:200,text:JSON.stringify({mainPlayer:4,mainTerm:12,lastFlashToken:0,relay:{token:0,state:0,sent:0,bytes:0,error:''},device:null,reconcileUpdates:true})};
     assert.equal(path,'/api/devices');++reads;const data=report(reads,ms=>{clock=ms;});return data?.status?data:{status:200,text:JSON.stringify(data)};
   }});
   updater.run=async()=>{++runs;updater.job.state='complete';};
-  return {updater,writes,get reads(){return reads;},get runs(){return runs;},get images(){return images;},get clock(){return clock;}};
+  return {updater,writes,get reads(){return reads;},get runs(){return runs;},get images(){return images;},get imageReads(){return imageReads;},get clock(){return clock;}};
 }
 const input=()=>({confirmed:true,keys:[...keys],expectedHostPlayer:4,expectedMainTerm:12,password:'private-ready-test'});
 
@@ -30,7 +30,7 @@ test('report loss after one explicit synchronization waits read-only and never r
 test('sustained missing reports fail with named IDs and no dispatch after at most 60 reads/30 seconds',async()=>{
   const h=harness(()=>{const d=frame();d.devices.find(x=>x.id===8).updateReady=false;return d;});
   await assert.rejects(h.updater.start(input()),error=>error.code==='UPDATE_REPORTS_UNAVAILABLE'&&error.message.includes('Target 8')&&error.message.includes('No firmware was dispatched'));
-  assert.equal(h.reads,60);assert.equal(h.clock,29500);assert.equal(h.runs,0);assert.equal(h.images,0);assert.deepEqual(h.writes,[]);assert.equal(h.updater.job,null);assert.equal(h.updater.password,'');assert.equal(h.updater.active(),false);
+  assert.equal(h.reads,60);assert.equal(h.clock,29500);assert.equal(h.runs,0);assert.equal(h.imageReads,0);assert.deepEqual(h.writes,[]);assert.equal(h.updater.job,null);assert.equal(h.updater.password,'');assert.equal(h.updater.active(),false);
 });
 test('malformed, duplicate or out-of-range selections reject before any snapshot',async()=>{
   for(const selection of [null,[],['gun:0'],['gun:16'],['gun:07'],['target:255'],['target:0'],['target:05'],['gateway:1'],['gun:7','gun:7'],[7],['gun:7\n'],Array(1)]){
@@ -53,13 +53,13 @@ test('API host, Main, generation and known terminal-game changes halt the readin
 });
 test('the original known terminal game remains pinned across an explicit synchronization',async()=>{
   const h=harness(read=>{const d=frame();if(read===1)d.devices.find(x=>x.id===8).controlReady=false;else d.meta.gameId='040000000c000010';return d;});
-  await assert.rejects(h.updater.start(input()),{code:'SOURCE_CHANGED'});assert.deepEqual(h.writes,['/api/reconcile']);assert.equal(h.reads,2);assert.equal(h.images,0);assert.equal(h.updater.password,'');
+  await assert.rejects(h.updater.start(input()),{code:'SOURCE_CHANGED'});assert.deepEqual(h.writes,['/api/reconcile']);assert.equal(h.reads,2);assert.equal(h.imageReads,0);assert.equal(h.runs,0);assert.equal(h.updater.job,null);assert.equal(h.updater.password,'');
 });
 test('deadline expiry after a slow read and a frozen clock both remain bounded before image preparation',async()=>{
   const slow=harness((read,advance)=>{const d=frame();if(read===1)d.devices.find(x=>x.id===8).updateReady=false;else advance(31000);return d;});
-  await assert.rejects(slow.updater.start(input()),{code:'UPDATE_REPORTS_UNAVAILABLE'});assert.equal(slow.reads,2);assert.equal(slow.images,0);assert.deepEqual(slow.writes,[]);
+  await assert.rejects(slow.updater.start(input()),{code:'UPDATE_REPORTS_UNAVAILABLE'});assert.equal(slow.reads,2);assert.equal(slow.imageReads,0);assert.deepEqual(slow.writes,[]);
   const frozen=harness(()=>{const d=frame();d.devices.find(x=>x.id===8).updateReady=false;return d;});frozen.updater.wait=async()=>{};
-  await assert.rejects(frozen.updater.start(input()),{code:'UPDATE_REPORTS_UNAVAILABLE'});assert.equal(frozen.reads,60);assert.equal(frozen.images,0);
+  await assert.rejects(frozen.updater.start(input()),{code:'UPDATE_REPORTS_UNAVAILABLE'});assert.equal(frozen.reads,60);assert.equal(frozen.imageReads,0);
 });
 test('temporary busy reads reuse only snapshots and persistent busy also exhausts the same 60-read bound',async()=>{
   const temporary=harness(read=>read<3?{status:503,text:'busy'}:frame());await temporary.updater.start(input());assert.equal(temporary.reads,3);assert.equal(temporary.clock,1000);assert.deepEqual(temporary.writes,[]);

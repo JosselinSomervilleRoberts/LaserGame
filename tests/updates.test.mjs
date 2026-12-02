@@ -278,5 +278,5 @@ test('forty-device firmware selection remains bounded and updates Main last',asy
   const keys=devices.map(d=>d.kind+':'+d.id);await updater.start({confirmed:true,keys,password:'test'});await settle(updater);
   assert.equal(updater.status().state,'complete');assert.equal(updater.status().devices.length,40);assert.equal(updater.status().lastKnownDevices.length,40);
   const dispatches=posts.filter(p=>p.path==='/api/dispatch');assert.equal(dispatches.length,40);assert.equal(dispatches.at(-1).body.get('kind'),'gun');assert.equal(dispatches.at(-1).body.get('id'),'5');
-  const rejected=harness();await assert.rejects(rejected.updater.start({confirmed:true,keys:[...keys,'target:32'],password:'test'}),{code:'INVALID_SELECTION'});assert.equal(rejected.gets.length,0);assert.equal(rejected.posts.length,0);
+  const rejected=harness();await assert.rejects(rejected.updater.start({confirmed:true,keys:Array.from({length:49},(_,i)=>'target:'+(i+1)),password:'test'}),{code:'INVALID_SELECTION'});assert.equal(rejected.gets.length,0);assert.equal(rejected.posts.length,0);
 });
