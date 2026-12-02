@@ -85,7 +85,7 @@ int main(){
  d.mode=1;f=Fleet();add(f,1,0,0,0,false);add(f,15,15,0,0,true);
  assert(roundResult49(f,d,15,1000)==RoundResult49::Win&&roundResult49(f,d,1,1000)==RoundResult49::Lose);
  f.find(gunMac(15))->status&=~(1u<<11);assert(roundResult49(f,d,1,1000)==RoundResult49::Draw);
- add(f,1,0,0,3,true);add(f,15,15,0,2,true);assert(roundResult49(f,d,1,1000)==RoundResult49::Win);
+ add(f,1,0,0,3,true);add(f,15,15,0,2,true);assert(roundResult49(f,d,1,1000)==RoundResult49::Draw&&roundResult49(f,d,15,1000)==RoundResult49::Draw); // Manual stop with multiple surviving sides agrees with history.
  add(f,1,0,0,255,true);assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);
  for(uint32_t at:{0u,UINT32_MAX-1000u}){
    DisplayState41 state;DisplayView41 view;state.error("Score pending","Background retry",at);state.beginResult(at);

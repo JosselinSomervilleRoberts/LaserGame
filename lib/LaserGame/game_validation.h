@@ -24,11 +24,13 @@ inline RoundResult49 roundResult49(const Fleet& fleet,const GameDescriptor42& de
       infinite=infinite||budget==255;totals[team]+=budget+uint16_t(alive);
     }
   }
-  if(descriptor.mode&&!surviving)return RoundResult49::Draw;
+  if(descriptor.mode){
+    if(infinite)return RoundResult49::Unknown;
+    if(!surviving||(surviving&(surviving-1)))return RoundResult49::Draw;
+    return surviving&(uint16_t(1)<<selfTeam)?RoundResult49::Win:RoundResult49::Lose;
+  }
   uint16_t winners=0;
-  if(descriptor.mode&&!(surviving&(surviving-1)))winners=surviving;
-  else{
-    if(descriptor.mode&&infinite)return RoundResult49::Unknown;
+  {
     int64_t best=INT64_MIN;
     for(uint8_t team=0;team<kTeams;++team)if(teams&(uint16_t(1)<<team)){
       if(totals[team]>best){best=totals[team];winners=uint16_t(1)<<team;}
