@@ -1559,7 +1559,7 @@ class Console {
   String relaySnapshot() const {
     const auto* device = fleet.find(relayDevice);
     const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
-    String result = F("{\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
+    String result = F("{\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
                     String(cache.receiving ? F("true") : F("false")) +
                     F(",\"initializing\":") + String(cache.initializing ? F("true") : F("false")) +
                     F(",\"total\":") + String(cache.expected) +

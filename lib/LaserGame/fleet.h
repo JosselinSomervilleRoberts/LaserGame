@@ -187,9 +187,13 @@ class Fleet {
     // Compare source uptime on the original millis scale so a delayed pre-wrap
     // sample cannot replace a post-wrap sample. Duplicate samples do not age anew.
     if(boot==incomingBoot&&entry->hasUptime&&!newerReport47(uptime*1000,entry->uptime*1000))return false;
-    if(boot&&boot!=incomingBoot){retired=boot;entry->capabilities=0;entry->hasUptime=false;
-      entry->mainPlayer=0;entry->mainGeneration=0;entry->firmware=0;
-      if(isGun(source))builds[source.bytes[5]-1]=GunBuildIdentity();else if(source.bytes[5]==buildTargetId)targetBuild=GunBuildIdentity();}
+    if(boot&&boot!=incomingBoot){retired=boot;entry->hasUptime=false;
+      // A gun's new kit scope already invalidated its previous boot metadata.
+      // The first later health sample must not erase freshly ACKed firmware or
+      // a verified build again. Targets/legacy guns still learn boots here.
+      if(!isGun(source)||!kitBoot47[source.bytes[5]-1]){
+        entry->capabilities=0;entry->mainPlayer=0;entry->mainGeneration=0;entry->firmware=0;
+        if(isGun(source))builds[source.bytes[5]-1]=GunBuildIdentity();else if(source.bytes[5]==buildTargetId)targetBuild=GunBuildIdentity();}}
     boot=incomingBoot;entry->expireMeasurements(now);
     // Measurements are not presence proof and never keep a dead board online.
     entry->rx=uint16_t(report.packet.value);entry->drops=report.packet.value>>16;

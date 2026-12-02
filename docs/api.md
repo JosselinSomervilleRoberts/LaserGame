@@ -22,6 +22,12 @@ bounded to their original layouts, not silently upgraded to current authority.
 New history records are version3; old winners/names/colours remain unchanged.
 
 Updates bootstrap an explicitly selected Main via arena15V1/scopedTelemetryV2.
+The `healthScope49` gun-image/relay marker repairs post-reboot report ordering:
+after a new gun kit scope invalidates old metadata, its first later health sample
+cannot clear already accepted firmware/capabilities/builds again. Targets and
+legacy/no-scope guns still use health-bound invalidation. Select Main explicitly
+to install this observer fix before newer gun receivers; version409 alone is not
+proof. No IR/radio field, EEPROM or fixed-RAM layout changes.
 The current API Main self-updates locally: its fresh online/capability and pinned
 HTTP authority/image checks remain required, but its own radio `controlReady`
 observation does not block that update or trigger self-reconciliation. Other

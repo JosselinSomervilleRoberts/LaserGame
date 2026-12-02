@@ -31,14 +31,27 @@ test('IR4.9 bootstrap never adds an unselected Main or infers support from versi
     assert.deepEqual(updater.status().devices.map(d=>d.kind+':'+d.id),supported?['target:3','gun:9']:['gun:9','target:3']);
   }
 });
-test('selected IR4.9 Main must recover its decoder proof before any receiver cache or dispatch',async()=>{
-  for(const recovered of [false,true]){
+test('health-scope hotfix bootstraps only an explicitly selected Main, not a matching version label',async()=>{
+  const devices=[{kind:'gun',id:9},{kind:'gun',id:1}].map(d=>({...d,online:true,protocol:5,playing:false,firmwareCode:409,updateReady:true,sharedUpdateReady:true,controlReady:true}));
+  for(const supported of [false,true]){
+    const updater=new FleetUpdater({image:kind=>({path:kind,firmwareCode:409,buildIdentity:true,healthScope49:true}),read:()=>Buffer.alloc(4096,233)});
+    updater.snapshot=async()=>({hostPlayer:9,mainPlayer:9,mainTerm:10,devices});
+    updater.readRelay=async()=>({mainPlayer:9,mainTerm:10,buildIdentity:true,targetBuildIdentity:true,relayFirstBody:true,fleetMemoryV2:true,relayFailureReport:true,runtimeMemoryV3:true,arena15V1:true,scopedTelemetryV2:true,healthScope49:supported});
+    updater.selectedBuilds=async()=>({builds:[]});updater.run=async()=>{updater.job.state='complete';};
+    const input={confirmed:true,password:'test-password',keys:['gun:1']};
+    if(!supported)await assert.rejects(updater.start(input),{code:'BUILD_IDENTITY_REQUIRED'});
+    await updater.start({...input,keys:['gun:1','gun:9']});assert.equal(updater.status().bootstrapMain,!supported);
+    assert.deepEqual(updater.status().devices.map(d=>d.id),supported?[1,9]:[9,1]);
+  }
+});
+test('selected 4.9 Main must recover its IR/health decoder proof before any receiver cache or dispatch',async()=>{
+  for(const feature of ['irTiming49','healthScope49'])for(const recovered of [false,true]){
     const devices=[{kind:'gun',id:9},{kind:'target',id:3}].map(d=>({...d,online:true,protocol:5,playing:false,firmwareCode:409,updateReady:true,sharedUpdateReady:true,controlReady:true}));
     const data={hostPlayer:9,mainPlayer:9,mainTerm:10,devices},report={mainPlayer:9,mainTerm:10,buildIdentity:true,targetBuildIdentity:true,relayFirstBody:true,fleetMemoryV2:true,relayFailureReport:true,runtimeMemoryV3:true,arena15V1:true,scopedTelemetryV2:true};
-    const events=[],updater=new FleetUpdater({image:kind=>({path:kind,firmwareCode:409,buildIdentity:true,irTiming49:true}),read:()=>Buffer.alloc(4096,233)});
+    const events=[],updater=new FleetUpdater({image:kind=>({path:kind,firmwareCode:409,buildIdentity:true,[feature]:true}),read:()=>Buffer.alloc(4096,233)});
     updater.snapshot=async()=>data;updater.readRelay=async()=>report;updater.capabilities=async()=>report;
     updater.selectedBuilds=async()=>({builds:[]});updater.cacheImages=async(password,images)=>{events.push(...images.map(i=>'cache:'+i.kind));};
-    updater.updateDevice=async index=>{events.push('update:'+updater.job.devices[index].kind);updater.job.devices[index].state='complete';return {data,report:{...report,irTiming49:recovered}};};
+    updater.updateDevice=async index=>{events.push('update:'+updater.job.devices[index].kind);updater.job.devices[index].state='complete';return {data,report:{...report,[feature]:recovered}};};
     await updater.start({confirmed:true,password:'test-password',keys:['target:3','gun:9']});
     for(let i=0;i<100&&updater.active();i++)await new Promise(resolve=>setImmediate(resolve));
     assert.equal(updater.status().state,recovered?'complete':'failed');

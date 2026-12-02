@@ -2,6 +2,13 @@
 
 ## Current 4.9 additions
 
+The gun-only `healthScope49` hotfix preserves current-boot firmware/capabilities/
+build observations when the first health packet follows an already-proven new
+kit boot. Kit scope remains the gun boot fence; targets/legacy guns retain health
+boot invalidation and old/duplicate health samples reject. This adds no radio
+fields or traffic. Bootstrap only the explicitly selected Main before newer gun
+receivers, and verify its fresh full feed and capability, not the409 label alone.
+
 New starts require Main, participant guns and both targets at 409. The 4.8
 player/team/wire/EEPROM limits below remain unchanged. Bootstrap only an
 explicitly selected Main via `irTiming49`, with verified build/reboot/full-feed

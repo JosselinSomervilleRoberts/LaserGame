@@ -57,3 +57,26 @@ int main(){
   assert.match(readFileSync('lib/LaserGame/protocol.h','utf8'),/kHeartbeatMs = 500/);
   assert.match(readFileSync('lib/LaserGame/protocol.h','utf8'),/kLobbyHeartbeatMs = 1000/);
 });
+test('new gun scope then ACKed firmware/build survives the first later health sample; legacy boots still invalidate',()=>{
+  mkdirSync('.build',{recursive:true});
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_health_scope49','-'],{input:`
+#include <cassert>
+#include "fleet.h"
+using namespace lasergame;
+int main(){Fleet f;ReportState47 s;const Mac gun=gunMac(1);
+ assert(f.receiveKitScope47(gun,kitScope47(7,100,1),s));
+ assert(f.receiveKit47(gun,kitReport47(0,0,40u<<8,0,0,0,0,7,100,0,0,2),1000,s));
+ assert(f.receiveHealth47(gun,healthReport47(1,18000,10,100),1001,s));
+ assert(f.receiveKitScope47(gun,kitScope47(7,200,1),s));auto* d=f.find(gun);assert(!d->firmware&&!d->capabilities);
+ assert(f.receiveKit47(gun,kitReport47(0,0,40u<<8,0,0,0,0,7,200,0,0,2),1100,s));
+ f.receive(gun,Packet(Firmware,409),1101);Packet cap(Capabilities,15);cap.inSession(4);cap.term=12;f.receive(gun,cap,1101);
+ f.builds[0].fingerprint=123;f.builds[0].firmware=409;
+ assert(f.receiveHealth47(gun,healthReport47(2,18000,1,200),1102,s));
+ assert(d->firmware==409&&d->capabilities==15&&d->mainPlayer==4&&d->mainGeneration==12&&f.builds[0].fingerprint==123);
+ assert(!f.receiveHealth47(gun,healthReport47(3,18000,11,100),1103,s)&&d->firmware==409);
+ Fleet legacy;ReportState47 old;legacy.receive(gun,Packet(Telemetry,0),1000);
+ assert(legacy.receiveHealth47(gun,healthReport47(1,18000,10,100),1001,old));legacy.receive(gun,Packet(Firmware,407),1002);
+ assert(legacy.receiveHealth47(gun,healthReport47(2,18000,1,200),1003,old));assert(!legacy.find(gun)->firmware);
+}
+`});execFileSync('.build/test_health_scope49');
+});
