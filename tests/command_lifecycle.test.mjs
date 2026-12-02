@@ -22,6 +22,7 @@ test('actual Console commands own binary ACKs, fence admission/authority and exe
 #include <string>
 #include <vector>
 #include "command_forward.h"
+#include "power_policy.h"
 using namespace lasergame;using std::min;
 bool failAllocation=false;
 void* operator new(std::size_t size,const std::nothrow_t&) noexcept {return failAllocation?nullptr:std::malloc(size);}
@@ -39,7 +40,7 @@ struct IPAddress {uint8_t bytes[4];uint8_t operator[](size_t at)const{return byt
 const int WL_CONNECTED=3;
 struct {int status()const{return WL_CONNECTED;}IPAddress subnetMask()const{return {{255,255,255,0}};}IPAddress localIP()const{return {{192,168,1,99}};}} WiFi;
 bool arenaClient(uint8_t a,uint8_t b,uint8_t c,uint8_t d){return a==192&&b==168&&c==4&&d>=2&&d<=254;}
-struct Client {IPAddress ip{{192,168,4,200}};IPAddress remoteIP()const{return ip;}};
+struct Client {IPAddress ip{{192,168,4,200}};IPAddress remoteIP()const{return ip;}void setNoDelay(bool){}void setRxTimeout(uint32_t){}};
 struct Header {String text;const String& value()const{return text;}};
 struct AsyncWebServerRequest {
   Client peer;Header mime{String(kControlMime41)},intent{String("1")};bool hasIntent=true,hasMime=true;size_t total=25;
@@ -54,10 +55,10 @@ struct AsyncWebServerRequest {
   void send(AsyncWebServerResponse* value){assert(!status&&!response);response=value;value->_respond(this);}
 };
 void AsyncAbstractResponse::_respond(AsyncWebServerRequest* request){started=true;request->status=_code;}
-struct Received {Mac from;Packet packet;};
+struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Sent {Mac to;Packet packet;};
 struct Radio {bool ready=true;std::vector<Sent> sent;bool send(const Mac& to,const Packet& packet){sent.push_back({to,packet});return true;}};
-struct Device {bool live=true;uint16_t firmware=403;bool online(uint32_t)const{return live;}};
+struct Device {bool live=true;uint16_t firmware=408;bool online(uint32_t)const{return live;}};
 struct Fleet {Device target;bool present=true;const Device* find(const Mac&)const{return present?&target:nullptr;}};
 uint32_t clockNow=0;uint32_t millis(){return clockNow;}
 ${block('struct CommandResult41')};
@@ -84,13 +85,13 @@ std::vector<uint8_t> ackBody(AsyncWebServerRequest& request){
   return std::vector<uint8_t>(bytes,bytes+count);
 }
 int main(){
-  uint8_t bytes[128],name[8]={'A',0};size_t size=encodeControl43(bytes,sizeof(bytes),1234,RenamePlayer41,1,0,name,8,9,57);assert(size==33&&bytes[16]==9&&controlRead32(bytes+17)==57);
+  uint8_t bytes[128],name[8]={'A',0};size_t size=encodeControl48(bytes,sizeof(bytes),1234,RenamePlayer41,1,0,name,8,9,57);assert(size==33&&bytes[16]==9&&controlRead32(bytes+17)==57);
   {
     Context context;Radio radio;context.commandRadio41(radio);context.commandHandler41=apply;AsyncWebServerRequest request;
     admit(context,request,bytes,size);assert(request.response&&!request.status);context.serviceCommand41(0);
-    auto ack=ackBody(request);assert(request.status==202&&ack[3]==3&&ack[9]==0&&controlRead32(ack.data()+4)==1234&&controlRead32(ack.data()+16)==controlCrc41(ack.data(),16));assert(calls[9]==1);
+    auto ack=ackBody(request);assert(request.status==202&&ack[3]==4&&ack[9]==0&&controlRead32(ack.data()+4)==1234&&controlRead32(ack.data()+16)==controlCrc41(ack.data(),16));assert(calls[9]==1);
     AsyncWebServerRequest duplicate;admit(context,duplicate,bytes,size);context.serviceCommand41(1);assert(duplicate.status==202&&calls[9]==1);
-    name[0]='B';encodeControl43(bytes,sizeof(bytes),1234,RenamePlayer41,1,0,name,8,9,57);AsyncWebServerRequest conflict;
+    name[0]='B';encodeControl48(bytes,sizeof(bytes),1234,RenamePlayer41,1,0,name,8,9,57);AsyncWebServerRequest conflict;
     admit(context,conflict,bytes,size);context.serviceCommand41(2);assert(conflict.status==409&&calls[9]==1);assert(controlRead16(ackBody(conflict).data()+10)==AckConflict41);
   }
   {
@@ -103,7 +104,7 @@ int main(){
     assert(request.status==409&&radio.sent.empty()&&calls[5]==0);assert(controlRead16(ackBody(request).data()+10)==AckNotMain41);
   }
   {
-    uint8_t stale[128];const size_t count=encodeControl43(stale,sizeof(stale),1235,RenamePlayer41,1,0,name,8,8,57);
+    uint8_t stale[128];const size_t count=encodeControl48(stale,sizeof(stale),1235,RenamePlayer41,1,0,name,8,8,57);
     Context context;context.selfId=5;Radio radio;context.commandRadio41(radio);AsyncWebServerRequest request;
     admit(context,request,stale,count);context.serviceCommand41(1);assert(request.status==409&&radio.sent.empty()&&calls[5]==0);
   }
@@ -139,7 +140,7 @@ int main(){
     // Dispatch can start later than HTTP admission. A late RX callback must
     // not extend the original request budget to the sender's later deadline.
     Context source;source.selfId=5;Radio radio;source.commandRadio41(radio);
-    clockNow=0;size=encodeControl43(bytes,sizeof(bytes),5678,RenamePlayer41,1,0,name,8,9,57);
+    clockNow=0;size=encodeControl48(bytes,sizeof(bytes),5678,RenamePlayer41,1,0,name,8,9,57);
     AsyncWebServerRequest request;admit(source,request,bytes,size);source.serviceCommand41(2000);
     Packet revision(kForwardRevision41,9);revision.term=5678;
     source.observeCommand41({gunMac(9),revision},6500);
@@ -149,7 +150,7 @@ int main(){
     assert(controlRead16(ackBody(request).data()+10)==AckTimeout41);
   }
   {
-    const uint8_t track=7;size=encodeControl43(bytes,sizeof(bytes),4321,TestSound41,2,0,&track,1,9,57);
+    const uint8_t track=7;size=encodeControl48(bytes,sizeof(bytes),4321,TestSound41,2,0,&track,1,9,57);
     Context source,main,target;source.selfId=5;target.selfId=2;Radio radios[3];Context* contexts[]={&source,&main,&target};
     for(int i=0;i<3;++i){contexts[i]->commandRadio41(radios[i]);contexts[i]->commandHandler41=apply;}
     AsyncWebServerRequest request;admit(source,request,bytes,size);bool dropped=false;

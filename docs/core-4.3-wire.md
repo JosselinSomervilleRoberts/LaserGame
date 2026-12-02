@@ -2,6 +2,10 @@
 
 Approved eight-real-team contract. ESP8266, radio v5 and its 12-byte envelope remain unchanged for OTA.
 The 4.2 contract continues to describe historical data and older equipment.
+Firmware 4.6 retains this settings/radio policy. Its 14-bit IR format, optional
+rule bit 6 / state bit 15 for repair, Lives-only rule bit 7 / state bit 16 for
+unsafe capture, and 406 gameplay-start requirement supersede the clauses below; see
+[the current protocol](protocol.md#ir-hits-and-scores).
 
 ## Compatibility boundary
 

@@ -75,7 +75,7 @@ public class GameLinkTest {
   public void invalidHostAndCancelledReplyCannotConnect() {
     GameLink<String> link = new GameLink<>();
     GameLink.Ticket<String> first = link.select("wifi");
-    assertFalse(link.confirm(first, 10));
+    assertFalse(link.confirm(first, 16));
     link.clear();
     assertFalse(link.confirm(first, 5));
     assertFalse(link.connected());

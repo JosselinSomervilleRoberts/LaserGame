@@ -29,11 +29,17 @@ final class HomeDiscovery {
   private final ArrayDeque<NsdServiceInfo> queue = new ArrayDeque<>();
   private Network network;
   private NsdManager.DiscoveryListener discovery;
-  private boolean resolving, closed;
+  private boolean closed;
+  private final ResolveFence resolution = new ResolveFence();
+  private NsdManager.ResolveListener pendingResolve;
+  private final android.net.wifi.WifiManager.MulticastLock multicast;
+  private long multicastWindow;
   private long epoch, lastStart, lastRefresh;
-  HomeDiscovery(NsdManager manager, Listener listener) {
+  HomeDiscovery(NsdManager manager, android.net.wifi.WifiManager wifi, Listener listener) {
     this.manager = manager;
     this.listener = listener;
+    multicast = wifi == null ? null : wifi.createMulticastLock("LaserGame-home-discovery");
+    if (multicast != null) multicast.setReferenceCounted(false);
   }
   void follow(Network candidate) {
     main.post(() -> {
@@ -87,6 +93,7 @@ final class HomeDiscovery {
           || SystemClock.elapsedRealtime() - lastRefresh < 5000)
         return;
       lastRefresh = SystemClock.elapsedRealtime();
+      receiveMulticast();
       for (NsdServiceInfo info : services.values()) enqueue(info, candidate, epoch);
     });
   }
@@ -105,6 +112,7 @@ final class HomeDiscovery {
     });
   }
   private void start(Network candidate, long token) {
+    receiveMulticast();
     NsdManager.DiscoveryListener callbacks = new NsdManager.DiscoveryListener() {
       public void onDiscoveryStarted(String type) {}
       public void onDiscoveryStopped(String type) {
@@ -165,38 +173,44 @@ final class HomeDiscovery {
     resolveNext(candidate, token);
   }
   private void resolveNext(Network candidate, long token) {
-    if (resolving || queue.isEmpty() || !current(candidate, token))
+    if (resolution.busy() || queue.isEmpty() || !current(candidate, token))
       return;
     NsdServiceInfo requested = queue.remove();
-    resolving = true;
+    final long attempt = resolution.begin(SystemClock.elapsedRealtime());
+    receiveMulticast();
+    final NsdManager.ResolveListener callbacks = new NsdManager.ResolveListener() {
+      public void onResolveFailed(NsdServiceInfo info, int code) {
+        main.post(() -> finished(null, requested, candidate, token, attempt));
+      }
+      public void onServiceResolved(NsdServiceInfo info) {
+        main.post(() -> finished(info, requested, candidate, token, attempt));
+      }
+    };
+    pendingResolve = callbacks;
     try {
-      manager.resolveService(requested, new NsdManager.ResolveListener() {
-        public void onResolveFailed(NsdServiceInfo info, int code) {
-          main.post(() -> finished(null, requested, candidate, token));
-        }
-        public void onServiceResolved(NsdServiceInfo info) {
-          main.post(() -> finished(info, requested, candidate, token));
-        }
-      });
+      manager.resolveService(requested, callbacks);
+      main.postDelayed(() -> {
+        if (!current(candidate, token)
+            || !resolution.expired(attempt, SystemClock.elapsedRealtime())) return;
+        cancelResolve();
+        finished(null, requested, candidate, token, attempt);
+      }, 8000);
     } catch (IllegalArgumentException | IllegalStateException error) {
-      finished(null, requested, candidate, token);
+      finished(null, requested, candidate, token, attempt);
     }
   }
   private void finished(
-      NsdServiceInfo info, NsdServiceInfo requested, Network candidate, long token) {
-    if (!current(candidate, token))
+      NsdServiceInfo info, NsdServiceInfo requested, Network candidate, long token, long attempt) {
+    if (!current(candidate, token) || !resolution.complete(attempt))
       return;
-    resolving = false;
+    pendingResolve = null;
     if (info != null
-        && services.get(
-               ApiPolicy.serviceGun(requested.getServiceName(), requested.getServiceType()))
-            == requested) {
+        && services.containsKey(ApiPolicy.serviceGun(requested.getServiceName(), requested.getServiceType()))
+        && ApiPolicy.serviceGun(info.getServiceName(), info.getServiceType())
+            == ApiPolicy.serviceGun(requested.getServiceName(), requested.getServiceType())) {
       java.util.List<java.net.InetAddress> addresses;
-      if (Build.VERSION.SDK_INT >= 34)
-        addresses = info.getHostAddresses();
-      else
-        addresses =
-            info.getHost() == null ? java.util.List.of() : java.util.List.of(info.getHost());
+      addresses = HomeEndpoints.addresses(
+          Build.VERSION.SDK_INT >= 34 ? info.getHostAddresses() : java.util.List.of(), info.getHost());
       for (java.net.InetAddress host : addresses) {
         String address = host.getHostAddress();
         if (!listener.allowed(candidate, address, info.getPort()))
@@ -212,6 +226,9 @@ final class HomeDiscovery {
     resolveNext(candidate, token);
   }
   private void stopNow() {
+    cancelResolve();
+    resolution.clear();
+    releaseMulticast();
     if (discovery != null)
       try {
         manager.stopServiceDiscovery(discovery);
@@ -222,6 +239,23 @@ final class HomeDiscovery {
     endpoints.clear();
     services.clear();
     queue.clear();
-    resolving = false;
+  }
+  private void cancelResolve() {
+    if (pendingResolve != null && Build.VERSION.SDK_INT >= 34)
+      try { manager.stopServiceResolution(pendingResolve); }
+      catch (IllegalArgumentException | IllegalStateException ignored) {}
+    pendingResolve = null;
+  }
+  private void receiveMulticast() {
+    if (multicast == null) return;
+    try {
+      if (!multicast.isHeld()) multicast.acquire();
+      long window = ++multicastWindow;
+      main.postDelayed(() -> { if (window == multicastWindow) releaseMulticast(); }, 8000);
+    } catch (SecurityException ignored) {}
+  }
+  private void releaseMulticast() {
+    multicastWindow++;
+    if (multicast != null && multicast.isHeld()) multicast.release();
   }
 }

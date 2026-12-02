@@ -8,8 +8,9 @@
 #include "connection.h"
 #include "lcd41.h"
 #include <string>
-#include "change_report.h"
+#include "report_schedule.h"
 using namespace lasergame;
+Packet pingState(uint32_t challenge,uint32_t state){Packet p(Ping,challenge);p.term=state|kPingStateMarker;return p;}
 int main() {
   ChangeReport changes;
   assert(changes.due(1,0));assert(!changes.due(1,1000));
@@ -66,7 +67,7 @@ int main() {
   assert(!target.readyToPair(5099)); assert(target.readyToPair(5100));
   target.tick(5100); assert(target.gun==gunMac(5)&&target.paired);
   target.receive(gunMac(5),Packet(Accept,1),5200);
-  target.receive(gunMac(5),Packet(Ping,77),5200);
+  target.receive(gunMac(5),pingState(77,target.state),5200);
   assert(target.online&&target.gun==gunMac(5));
   assert(!target.readyToPair(5200));
   target.state=targetState(32,true,true,true,true);
@@ -76,7 +77,7 @@ int main() {
   staleCommit.preparedToken=55;staleCommit.transactionPhase=2;staleCommit.lastSeen=100;
   auto finalize=Packet(PairCommit,5);finalize.term=55;
   staleCommit.receive(gunMac(5),finalize,3100);assert(staleCommit.pending&&!staleCommit.paired);
-  staleCommit.receive(gunMac(5),Packet(Ping,66),3101);
+  staleCommit.receive(gunMac(5),pingState(66,staleCommit.state),3101);
   staleCommit.receive(gunMac(5),finalize,3101);assert(!staleCommit.pending&&staleCommit.paired);
   Shot shot; assert(decodeShot(encodeShot(1,0,1,0,6,0),shot)&&shot.channel==6);
   assert(!decodeShot(encodeShot(1,1,1,0,6,0),shot));
@@ -88,12 +89,12 @@ int main() {
   identityTarget.receive(Mac(apBytes),Packet(Ping,123),6002);
   assert(!identityTarget.accepted && !identityTarget.online && !identityTarget.out.count);
   identityTarget.receive(gunMac(5),Packet(Accept,1),6003);
-  identityTarget.receive(gunMac(5),Packet(Ping,123),6004);
+  identityTarget.receive(gunMac(5),pingState(123,identityTarget.state),6004);
   assert(identityTarget.online && identityTarget.out.count==1 && identityTarget.out.items[0].packet.idMessage==Pong);
   DisplayView41 lcd;DisplayState41 display;lcd.gun=5;lcd.main=5;lcd.name="TOBY";
   auto frame=formatLcd41(display,lcd,5000);
   auto line=[](const LcdFrame41& value,uint8_t row){return std::string(value.rows[row],14);};
-  assert(line(frame,0).find("DECO FRONT --")==0&&line(frame,1).find("DECO BACK --")==0);
+  assert(line(frame,0).find("DECO FRONT --")==0&&line(frame,1).find("DECO BACK  --")==0);
   lcd.playing=true;lcd.team=2;lcd.front=lcd.back=true;lcd.clockKnown=true;
   lcd.remainingMs=754000;lcd.ammo=40;lcd.respawns=3;lcd.score=100;
   frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("12:34 TOBY")==0);
@@ -101,7 +102,7 @@ int main() {
   lcd.clockKnown=false;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("--:--")==0);
   lcd.clockKnown=true;lcd.untimed=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("FREE")==0);
   lcd.untimed=false;lcd.alive=false;lcd.actionMs=8000;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("RESPAWN 8s")==0);
-  lcd.respawns=0;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("OUT TOBY")==0);
+  lcd.respawns=0;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("OUT")==std::string::npos);
   lcd.alive=true;lcd.reloading=true;lcd.actionMs=1500;lcd.actionTotalMs=2000;
   frame=formatLcd41(display,lcd,5000);assert(frame.bank==LcdBank41::Progress&&std::string(frame.rows[0],16)=="   RELOADING    ");
   lcd.reloading=false;lcd.paused=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("PAUSED BY ADMI")==0);

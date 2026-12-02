@@ -8,7 +8,7 @@ public class ApiPolicyTest {
     assertEquals("text/html", ApiPolicy.assetType("/"));
     assertEquals("text/css", ApiPolicy.assetType("/style.css"));
     for (String file : new String[] {"app.js", "transport.mjs", "model.mjs", "demo.mjs",
-             "updates.mjs", "control-wire.mjs", "arena.mjs", "history.mjs", "equipment-config.mjs"})
+             "updates.mjs", "control-wire.mjs", "arena.mjs", "history.mjs", "equipment-config.mjs", "lcd-icons.mjs", "lcd-icon-view.mjs"})
       assertEquals("text/javascript", ApiPolicy.assetType("/" + file));
     for (String path :
         new String[] {"/config/guns.json", "/private.json", "../equipment-config.mjs",
@@ -20,7 +20,8 @@ public class ApiPolicyTest {
   public void radioDeviceIdentityIsBoundedAndRoleSpecific() {
     assertTrue(ApiPolicy.device("gun", 5, "32:32:32:32:32:05"));
     assertTrue(ApiPolicy.device("target", 254, "32:32:32:32:50:fe"));
-    assertFalse(ApiPolicy.device("gun", 10, "32:32:32:32:32:0a"));
+    assertTrue(ApiPolicy.device("gun", 15, "32:32:32:32:32:0f"));
+    assertFalse(ApiPolicy.device("gun", 16, "32:32:32:32:32:10"));
     assertFalse(ApiPolicy.device("target", 255, "32:32:32:32:50:ff"));
     assertFalse(ApiPolicy.device("gun", 5, "32:32:32:32:50:05"));
     assertFalse(ApiPolicy.device("other", 5, "32:32:32:32:32:05"));
@@ -63,7 +64,8 @@ public class ApiPolicyTest {
     for (String label : new String[] {"v4.1", "4.100", "999.99", "4.1 extra", "4", "", "-4.1"})
       assertEquals(0, ApiPolicy.firmwareCode(label));
     assertEquals(0, ApiPolicy.firmwareCode(null));
-    assertTrue(ApiPolicy.controlCapability(3, "4.3"));
+    assertTrue(ApiPolicy.controlCapability(4, "4.8"));
+    assertFalse(ApiPolicy.controlCapability(3, "4.3"));
     assertFalse(ApiPolicy.controlCapability(3, "4.2"));
     assertFalse(ApiPolicy.controlCapability(2, "4.3"));
     assertFalse(ApiPolicy.controlCapability(1, "4.1"));
@@ -75,7 +77,8 @@ public class ApiPolicyTest {
   public void discoveredHostIdentity() {
     assertTrue(ApiPolicy.hostId(5));
     assertFalse(ApiPolicy.hostId(0));
-    assertFalse(ApiPolicy.hostId(10));
+    assertTrue(ApiPolicy.hostId(15));
+    assertFalse(ApiPolicy.hostId(16));
   }
   @Test
   public void connectedArenaSubnetOnly() {
@@ -109,7 +112,8 @@ public class ApiPolicyTest {
   public void onlyLaserGameServiceIdentityIsAccepted() {
     assertEquals(5, ApiPolicy.serviceGun("lasergame-gun-5", "_lasergame._tcp."));
     assertEquals(0, ApiPolicy.serviceGun("lasergame-gun-0", "_lasergame._tcp."));
-    assertEquals(0, ApiPolicy.serviceGun("lasergame-gun-10", "_lasergame._tcp."));
+    assertEquals(15, ApiPolicy.serviceGun("lasergame-gun-15", "_lasergame._tcp."));
+    assertEquals(0, ApiPolicy.serviceGun("lasergame-gun-16", "_lasergame._tcp."));
     assertEquals(0, ApiPolicy.serviceGun("lasergame-gun-5", "_http._tcp."));
     assertEquals(0, ApiPolicy.serviceGun("someone-else", "_lasergame._tcp."));
   }

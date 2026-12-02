@@ -13,7 +13,7 @@ test('names and RGB fields are exact and never silently truncated',()=>{
 test('complete rule datasets keep ranges and reserved bytes, including signed points',()=>{
   const rules={...DEFAULT_RULES,respawnMs:600000,reloadMs:100,fireIntervalMs:5000,ammoMax:99,killFront:-32768,deathBack:32767};
   assert.equal(validRules(rules),true);assert.deepEqual(rulesFromBytes(rulesBytes(rules)),rules);assert.ok(rulesBytes(rules).slice(24).every(value=>value===0));
-  for(const changes of [{respawnMs:600001},{reloadMs:99},{fireIntervalMs:119},{ammoMax:100},{lives:256},{killFront:-32769},{lights:1}])assert.equal(validRules({...rules,...changes}),false);
+  for(const changes of [{respawnMs:600001},{reloadMs:99},{fireIntervalMs:79},{ammoMax:100},{lives:256},{killFront:-32769},{lights:1}])assert.equal(validRules({...rules,...changes}),false);
   const bad=rulesBytes(rules);bad[31]=1;assert.throws(()=>rulesFromBytes(bad));
 });
 test('LGC/LGA bytes match the actual C++ codec and standard CRC32',()=>{

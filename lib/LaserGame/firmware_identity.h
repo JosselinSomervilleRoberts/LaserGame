@@ -14,10 +14,11 @@ inline uint64_t firmwareFingerprint(const char* md5) {
 }
 struct GunBuildIdentity {
   uint64_t fingerprint=0;
-  uint32_t at=0;
+  // The pending probe and its accepted identity are mutually exclusive.
+  union{uint32_t at=0;uint32_t probeAt;};
   uint16_t firmware=0;
   uint16_t nonce=0;
-  uint32_t probeAt=0,lastSend=0,mainTerm=0;
+  uint32_t mainTerm=0;
   uint8_t attempts=0;
   bool pending=false;
 };

@@ -86,7 +86,7 @@ public class RulePresetsTest {
     JSONObject data = presets.change(save(input));
     assertEquals("<b>Quiet</b>", data.getJSONArray("presets").getJSONObject(4).getString("name"));
     assertFalse(new String(storage.bytes, StandardCharsets.UTF_8).contains("private"));
-    assertEquals(17, data.getJSONArray("presets").getJSONObject(4).getJSONObject("rules").length());
+    assertEquals(19, data.getJSONArray("presets").getJSONObject(4).getJSONObject("rules").length());
     assertEquals("Équipe",
         RulePresets.validate(preset("unicode").put("name", "\u00a0Équipe\u00a0"))
             .getString("name"));
@@ -107,11 +107,38 @@ public class RulePresetsTest {
       assertThrows(IllegalArgumentException.class, () -> presets.change(save(input)));
     }
     JSONObject input = preset("bad");
-    input.getJSONObject("rules").put("fireIntervalMs", 119);
+    input.getJSONObject("rules").put("fireIntervalMs", 79);
     assertThrows(IllegalArgumentException.class, () -> presets.change(save(input)));
     input.getJSONObject("rules").put("fireIntervalMs", 120).put("killFront", -32769);
     assertThrows(IllegalArgumentException.class, () -> presets.change(save(input)));
     assertEquals(0, storage.writes);
+  }
+  @Test
+  public void oldPresetsRemainStrictAndNewCorrectionAnd80msRulesRoundTrip() throws Exception {
+    JSONObject old = RulePresets.validate(preset("old")).getJSONObject("rules");
+    assertFalse(old.getBoolean("irCorrection"));
+    JSONObject input = preset("new");
+    input.getJSONObject("rules").put("irCorrection", true).put("fireIntervalMs", 80);
+    JSONObject next = RulePresets.validate(input).getJSONObject("rules");
+    assertTrue(next.getBoolean("irCorrection"));
+    assertEquals(80, next.getInt("fireIntervalMs"));
+    input.getJSONObject("rules").put("irCorrection", "true");
+    assertThrows(IllegalArgumentException.class, () -> RulePresets.validate(input));
+  }
+  @Test public void freshBuiltInPresetsEnableCorrectionWithoutUnsafeReception() throws Exception {
+    JSONObject data = new RulePresets(new Memory()).read();
+    for (int i = 0; i < data.getJSONArray("presets").length(); i++) {
+      JSONObject rules = data.getJSONArray("presets").getJSONObject(i).getJSONObject("rules");
+      assertTrue(rules.getBoolean("irCorrection"));
+      assertFalse(rules.getBoolean("unsafeIr"));
+    }
+  }
+  @Test public void unsafeReceptionIsLivesOnlyAndPreservedInSavedPresets() throws Exception {
+    JSONObject input = preset("unsafe");
+    input.getJSONObject("rules").put("unsafeIr", true).put("mode", "lives").put("lives", 5).put("minutes", 0);
+    assertTrue(RulePresets.validate(input).getJSONObject("rules").getBoolean("unsafeIr"));
+    input.getJSONObject("rules").put("mode", "score").put("minutes", 20);
+    assertThrows(IllegalArgumentException.class, () -> RulePresets.validate(input));
   }
   @Test
   public void identifiersNamesCountsAndRequestSizeStayBounded() throws Exception {

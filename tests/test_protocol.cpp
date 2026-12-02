@@ -31,7 +31,8 @@ struct Arena {
     // Clear before delivering: replies can enqueue into the original sender.
     std::vector<Outgoing> messages(out.items, out.items + out.count);
     out.count = 0;
-    for (const auto& message : messages) {
+    for (auto message : messages) {
+      if(dropId==State&&message.packet.idMessage==Ping&&(message.packet.term&kPingStateMarker)){message.packet.term=0;message.packet.inSession(0);}
       if (message.packet.idMessage == dropId) continue;
       if (message.packet.idMessage==PairCommit &&
           ((dropFrontPrepareEcho && from==targetMac(1) && message.packet.value==2) ||
@@ -64,16 +65,16 @@ static void protocolTests() {
     if (size != sizeof(Packet)) CHECK(!decodePacket(reinterpret_cast<uint8_t*>(&original), size, decoded));
   CHECK(!decodePacket(nullptr, sizeof(Packet), decoded));
   CHECK(!Mac().valid());
-  CHECK(isGun(gunMac(9)) && !isGun(gunMac(10)));
+  CHECK(isGun(gunMac(15)) && !isGun(gunMac(0)) && !isGun(gunMac(16)));
   CHECK(isTarget(targetMac(1)) && !isTarget(targetMac(0)));
   CHECK(elapsed(30, UINT32_MAX - 20, 50));
   CHECK(!elapsed(30, UINT32_MAX - 20, 52));
   Shot shot;
   uint8_t target;
-  for (uint8_t player = 1; player <= 9; ++player)
-    for (uint8_t weapon = 0; weapon <= 3; ++weapon)
+  for (uint8_t player = 1; player <= kPlayers; ++player)
+    for (uint8_t weapon = 0; weapon <= 1; ++weapon)
       for (uint8_t role = 1; role <= 2; ++role)
-        for (uint8_t team = 0; team < 8; ++team) {
+        for (uint8_t team = 0; team < kTeams; ++team) {
           const uint32_t value = encodeShot(player, weapon, role, team);
           CHECK(decodeShot(value, shot));
           CHECK(shot.player == player && shot.weapon == weapon && shot.role == role && shot.team == team);
@@ -82,14 +83,14 @@ static void protocolTests() {
         }
   CHECK(!decodeShot(UINT64_MAX, shot));
   CHECK(!decodeShot(encodeShot(0,1,1,0), shot));
-  CHECK(!decodeShot(encodeShot(10,1,1,0), shot));
+  CHECK(!decodeShot(encodeShot(16,1,1,0), shot));
   CHECK(!decodeShot(encodeShot(1,4,1,0), shot));
   CHECK(!decodeShot(encodeShot(1,1,0,0), shot));
-  CHECK(!decodeShot(encodeShot(1,1,1,8), shot));
+  CHECK(!decodeShot(encodeShot(1,1,1,16), shot));
   CHECK(!decodeHit(0x11100103, shot, target));
   Outbox out;
   for (int i = 0; i < 30; ++i) out.send(gunMac(1), Ping, i);
-  CHECK(out.count == 24 && out.dropped == 6);
+  CHECK(out.count == Outbox::kCapacity && out.dropped == 30-Outbox::kCapacity);
 }
 
 static void connectionTests() {
@@ -292,7 +293,7 @@ static void pairingTransactionTests() {
   CHECK(partialFront.restorePairRecord(savedFront,100));CHECK(partialBack.restorePairRecord(savedBack,100));
   partialFront.pairFromIr(gunMac(2),5100);
   partialFront.receive(gunMac(2),Packet(Accept,1),5100);
-  partialFront.receive(gunMac(2),Packet(Ping,42),5100);partialFront.tick(5100);
+  {Packet p(Ping,42);p.term=partialFront.state|kPingStateMarker;partialFront.receive(gunMac(2),p,5100);}partialFront.tick(5100);
   for(uint8_t i=0;i<partialFront.out.count;++i)if(partialFront.out.items[i].to==targetMac(2))
     partialBack.receive(targetMac(1),partialFront.out.items[i].packet,5100);
   CHECK(partialFront.pending&&partialBack.pending);

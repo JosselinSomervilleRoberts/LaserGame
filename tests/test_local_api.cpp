@@ -64,7 +64,7 @@ int main() {
   count=encodeControl41(bytes,sizeof(bytes),2,PlayerAction41,9,1,action,sizeof(action));
   assert(count==23&&!decodeControl43(bytes,count,command));
   for(uint8_t target:{uint8_t(0),uint8_t(10),uint8_t(255)})assert(!encodeControl43(bytes,sizeof(bytes),2,PlayerAction41,target,1,action,sizeof(action),1,7));
-  GameRules invalidRules=defaults;invalidRules.fireIntervalMs=119;assert(!invalidRules.valid());
+  GameRules invalidRules=defaults;invalidRules.fireIntervalMs=79;assert(!invalidRules.valid());
   invalidRules=GameRules::preset(GameMode42::Lives);assert(invalidRules.valid()&&!invalidRules.minutes&&invalidRules.lives==5);
   invalidRules.lives=0;assert(!invalidRules.valid());
   uint8_t ack[20];encodeAck43(ack,UINT32_MAX,202,AckOk41,7);

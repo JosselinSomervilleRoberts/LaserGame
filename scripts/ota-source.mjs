@@ -20,7 +20,7 @@ export function firmwareImage(kind){
     if(policy.version!==1)throw new Error('Invalid policy');
     verifyFirmwareBudget(JSON.parse(readFileSync(path.replace(/firmware\.bin$/,'firmware-budget.json'),'utf8')),role,image,readFileSync(path.replace(/\.bin$/,'.elf')),policy.environments[role]);
   }catch(error){if(error.code==='FIRMWARE_BUDGET')throw error;throw new ConnectionError('FIRMWARE_BUDGET','Firmware memory check is missing or unreadable. Rebuild before uploading.');}
-  return {path,role,bytes:image.length,firmwareCode,sha256:createHash('sha256').update(image).digest('hex'),buildIdentity:kind==='gun'&&image.includes(Buffer.from('/api/builds'))};
+  return {path,role,bytes:image.length,firmwareCode,sha256:createHash('sha256').update(image).digest('hex'),scopedTelemetryV1:image.includes(Buffer.from('protocol5 scopedTelemetryV1')),scopedTelemetryV2:image.includes(Buffer.from('scopedTelemetryV2')),arena15V1:image.includes(Buffer.from('arena15V1')),buildIdentity:kind==='gun'?image.includes(Buffer.from('/api/builds')):image.includes(Buffer.from('Target build identity v1'))};
 }
 export function configuredPassword(){
   try{const text=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=text.match(/^\s*#define\s+LASERGAME_PASSWORD\s+("(?:[^"\\]|\\.)*")/m);if(match)return JSON.parse(match[1]);}catch{}
@@ -38,7 +38,7 @@ export class OtaUploads {
   status(){return this.job??{state:'idle'};}
   async start(input){
     if(['checking','uploading'].includes(this.job?.state))throw new ConnectionError('OTA_BUSY','One upload is already in progress.');
-    if(!['gun','target'].includes(input.kind)||!Number.isInteger(input.id)||input.id<1||input.id>(input.kind==='gun'?9:254)||input.confirmed!==true)throw new ConnectionError('INVALID_DEVICE','Confirm a valid selected device before uploading.');
+    if(!['gun','target'].includes(input.kind)||!Number.isInteger(input.id)||input.id<1||input.id>(input.kind==='gun'?15:254)||input.confirmed!==true)throw new ConnectionError('INVALID_DEVICE','Confirm a valid selected device before uploading.');
     const password=input.password||configuredPassword();
     if(typeof password!=='string'||!password.length||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Enter the OTA password, or configure it privately on this laptop.');
     this.job={state:'checking',kind:input.kind,id:input.id,progress:0,ap:'lasergame-'+input.kind+'-'+input.id};

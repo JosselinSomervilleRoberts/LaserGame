@@ -3,7 +3,7 @@ import * as controls from '../web/control-wire.mjs';
 export const MONITOR_MIME = 'application/vnd.lasergame.monitor';
 export const MONITOR_HEADER_BYTES = 136, MONITOR_DEVICE_BYTES = 56, MONITOR_EVENT_BYTES = 21;
 export const MONITOR_MAX_BYTES = 3050, MONITOR_V2_MAX_BYTES = 4062, MONITOR_V3_MAX_BYTES = 4994,
-             MONITOR_V4_MAX_BYTES = 4998;
+             MONITOR_V4_MAX_BYTES = 4998, MONITOR_V5_MAX_BYTES = 5910;
 export class MonitorWireError extends Error {
   constructor(message) {
     super(message);
@@ -38,6 +38,8 @@ function rules42(bytes) {
     holdToFire: !!(bytes[13] & 8),
     disableShootingSound: !!(bytes[13] & 16),
     disableKillConfirmationSound: !!(bytes[13] & 32),
+    irCorrection: !!(bytes[13] & 64),
+    unsafeIr: !!(bytes[13] & 128),
     killFront: v.getInt16(16, true),
     killBack: v.getInt16(18, true),
     deathFront: v.getInt16(20, true),
@@ -45,16 +47,16 @@ function rules42(bytes) {
   };
   check(
       bytes[11] <= 1 && r.respawnMs <= 600000 && r.reloadMs >= 100 && r.reloadMs <= 60000 &&
-          r.fireIntervalMs >= 120 && r.fireIntervalMs <= 5000 && r.ammoMax >= 1 &&
+          r.fireIntervalMs >= 80 && r.fireIntervalMs <= 5000 && r.ammoMax >= 1 &&
           r.ammoMax <= 99 && (r.mode === 'score' ? r.minutes >= 1 : r.lives >= 1) &&
-          !(bytes[13] & ~63) && !bytes[15] && bytes.slice(24).every(byte => byte === 0),
+          !(bytes[13] & ~255) && (!r.unsafeIr || r.mode === 'lives') && !bytes[15] && bytes.slice(24).every(byte => byte === 0),
       'Invalid 4.2 rules');
   return r;
 }
 export function decodeMonitor(value) {
   const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : value;
   check(
-      bytes instanceof Uint8Array && bytes.length >= 136 && bytes.length <= MONITOR_V4_MAX_BYTES,
+      bytes instanceof Uint8Array && bytes.length >= 136 && bytes.length <= MONITOR_V5_MAX_BYTES,
       'Invalid monitor frame size');
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length), u8 = at => v.getUint8(at),
         u16 = at => v.getUint16(at, true), u32 = at => v.getUint32(at, true),
@@ -64,19 +66,20 @@ export function decodeMonitor(value) {
           .join(':')[upper ? 'toUpperCase' : 'toLowerCase']();
   const ip = at => Array.from(bytes.subarray(at, at + 4)).join('.');
   check(
-      u8(0) === 76 && u8(1) === 71 && u8(2) === 77 && u8(3) >= 1 && u8(3) <= 4,
+      u8(0) === 76 && u8(1) === 71 && u8(2) === 77 && u8(3) >= 1 && u8(3) <= 5,
       'Wrong monitor magic/version');
-  const version = u8(3), modern = version >= 2, latest = version >= 3, current = version === 4,
+  const version = u8(3), modern = version >= 2, latest = version >= 3, current = version >= 4, expanded=version===5,
+        players=expanded?15:9,teamsCount=expanded?16:8,maskLimit=expanded?32767:511,
         header = current ? 168 : latest ? 164 : 136,
         record = latest ? 96 :
       modern            ? 76 :
                           56,
-        profileSize = latest ? 248 :
+        profileSize = expanded ? 392 : latest ? 248 :
       modern                 ? 212 :
                                0;
   check(
       bytes.length >= header &&
-          bytes.length <= (current ? 4998 : latest     ? 4994 :
+          bytes.length <= (expanded ? 5910 : current ? 4998 : latest     ? 4994 :
                                modern ? 4062 :
                                         3050),
       'Invalid versioned monitor size');
@@ -85,7 +88,7 @@ export function decodeMonitor(value) {
         homeLen = latest ? u8(149) : 0, apLen = latest ? u8(150) : 0, flags = u16(12),
         cacheFlags = u8(116);
   check(
-      count <= 40 && events <= 20 && relayLen <= 127 && cacheLen <= 127 && homeLen <= 32 &&
+      count <= (expanded?48:40) && events <= 20 && relayLen <= 127 && cacheLen <= 127 && homeLen <= 32 &&
           apLen <= 32,
       'Invalid monitor counts');
   check(
@@ -98,9 +101,9 @@ export function decodeMonitor(value) {
       !(flags & ~15) && !(cacheFlags & ~3) && !u8(95) && (modern ? u16(134) <= 255 : !u16(134)),
       'Nonzero reserved monitor bits');
   check(
-      u8(8) >= 1 && u8(8) <= 9 && u8(9) >= 1 && u8(9) <= 9 && u8(10) >= 1 && u8(10) <= 13 &&
+      u8(8) >= 1 && u8(8) <= players && u8(9) >= 1 && u8(9) <= players && u8(10) >= 1 && u8(10) <= 13 &&
           u8(11) === 5 && u32(16) !== 0 &&
-          u16(14) >= (current ? 403 : latest     ? 402 :
+          u16(14) >= (expanded ? 408 : current ? 403 : latest     ? 402 :
                           modern ? 401 :
                                    400) &&
           u8(23) <= 3,
@@ -113,7 +116,7 @@ export function decodeMonitor(value) {
   check(
       updateToken ?
           ((updateKind === 1 || updateKind === 2) && updateId >= 1 &&
-           updateId <= (updateKind === 1 ? 9 : 254) && updateState >= 1 && updateState <= 5) :
+           updateId <= (updateKind === 1 ? players : 254) && updateState >= 1 && updateState <= 5) :
           !updateKind && !updateId && !updateState,
       'Invalid maintenance state');
   const text = (at, length) => {
@@ -183,10 +186,10 @@ export function decodeMonitor(value) {
   if (modern) {
     const names = [], teams = [];
     try {
-      for (let i = 0; i < 9; i++)
+      for (let i = 0; i < players; i++)
         names.push(controls.readNameField(bytes.slice(profileAt + i * 8, profileAt + i * 8 + 8)));
-      for (let id = 0; id < 8; id++) {
-        const at = profileAt + 72 + id * 12;
+      for (let id = 0; id < teamsCount; id++) {
+        const at = profileAt + players*8 + id * 12;
         check(latest ? !(u8(at + 11) & ~1) : !u8(at + 11), 'Invalid team flags');
         teams.push({
           id,
@@ -197,22 +200,22 @@ export function decodeMonitor(value) {
           ...(latest ? {lightsOff: !!(u8(at + 11) & 1)} : {})
         });
       }
-      const revAt = profileAt + (latest ? 232 : 200),
+      const rulesAt=players*8+teamsCount*12,revAt = profileAt + (latest ? rulesAt+64 : 200),
             revisions = {names: u32(revAt), teams: u32(revAt + 4), rules: u32(revAt + 8)};
       if (latest) revisions.defaults = u32(revAt + 12);
       check(Object.values(revisions).every(value => value !== 0), 'Invalid profile revisions');
       const legacyRules = controls.rulesFromBytes41 ?? controls.rulesFromBytes;
-      const rules = latest ? rules42(bytes.slice(profileAt + 168, profileAt + 200)) :
+      const rules = latest ? rules42(bytes.slice(profileAt + rulesAt, profileAt + rulesAt+32)) :
                              legacyRules(bytes.slice(profileAt + 168, profileAt + 200));
       data.arena = {
         names,
         teams,
         teamPolicy:'zero-is-solo',
         rules,
-        ...(latest ? {defaults: rules42(bytes.slice(profileAt + 200, profileAt + 232))} : {}),
+        ...(latest ? {defaults: rules42(bytes.slice(profileAt + rulesAt+32, profileAt + rulesAt+64))} : {}),
         revisions
       };
-      data.controlVersion = current ? 3 : latest ? 2 : 1;
+      data.controlVersion = expanded ? 4 : current ? 3 : latest ? 2 : 1;
       data.clockEpoch = u16(134);
     } catch (error) {
       throw new MonitorWireError(error.message);
@@ -224,9 +227,9 @@ export function decodeMonitor(value) {
           mask = u16(160);
     check(
         !(adminFlags & ~3) && !(descriptor & ~3) && (!(descriptor & 2) || known) && u8(142) <= 1 &&
-            u8(148) === (current ? 3 : 2) && (current || !u8(151) && !u16(162)) && mask <= 511 && revision <= 0xffffff &&
+            u8(148) === (expanded?4:current ? 3 : 2) && (current || !u8(151) && !u16(162)) && mask <= maskLimit && revision <= 0xffffff &&
             (!adminKnown || revision !== 0) &&
-            (known ? ((high >>> 24) >= 1 && (high >>> 24) <= 9 && (low & 0xffffff) !== 0 &&
+            (known ? ((high >>> 24) >= 1 && (high >>> 24) <= players && (low & 0xffffff) !== 0 &&
                       (((high & 0xffffff) * 256) + (low >>> 24)) !== 0 && mask !== 0) :
                      low === 0 && high === 0 && mask === 0) &&
             (data.home.connected || homeLen === 0) && u32(144) === data.arena.revisions.rules,
@@ -235,7 +238,7 @@ export function decodeMonitor(value) {
     check(known||!(policy&2),'Unknown descriptor policy');
     if(current){
       const setupKnown=!!(policy&4),busy=!!(policy&8),failed=!!(policy&16),error=policy>>>5,pending=u16(162),requestId=u32(164);
-      check(pending<=511&&error<=6&&!(busy&&failed)&&
+      check(pending<=maskLimit&&error<=6&&!(busy&&failed)&&
         (setupKnown ? (busy ? error===0&&pending>0&&requestId>0 : failed ? error>0&&pending>0&&requestId>0 : error===0&&pending===0) : !(policy&248)&&pending===0&&requestId===0),'Invalid setup state');
       data.setup={known:setupKnown,busy:setupKnown?busy:null,failed:setupKnown?failed:null,errorCode:setupKnown?error:null,mask:setupKnown?pending:null,requestId:setupKnown?requestId:null};
     }
@@ -262,7 +265,7 @@ export function decodeMonitor(value) {
     const at = header + index * record, kind = u8(at), id = u8(at + 1), bits = u16(at + 4),
           status = u32(at + 16), known = !!(bits & 0x4000), fresh = !!(bits & 2);
     check(
-        (kind === 1 || kind === 2) && id >= 1 && id <= (kind === 1 ? 9 : 254) &&
+        (kind === 1 || kind === 2) && id >= 1 && id <= (kind === 1 ? players : 254) &&
             !seen.has(kind + ':' + id),
         'Invalid/duplicate monitor device');
     seen.add(kind + ':' + id);
@@ -273,8 +276,8 @@ export function decodeMonitor(value) {
     if (known)
       check(
           kind === 1 ?
-              ((status >>> 16) & 255) <= (modern ? 99 : 50) :
-              !(status & 0xff00f000) && (status & 255) % 32 === 0 && ((status >>> 16) & 255) <= 9,
+              ((status >>> (expanded?17:16)) & (expanded?127:255)) <= (modern ? 99 : 50) :
+              !(status & 0xff00f000) && (status & 255) % (expanded?16:32) === 0 && ((status >>> 16) & 255) <= players,
           'Invalid telemetry');
     const d = {
       mac: '32:32:32:32:' + (kind === 1 ? '32' : '50') + ':' + id.toString(16).padStart(2, '0'),
@@ -298,7 +301,7 @@ export function decodeMonitor(value) {
     };
     if (kind === 1) {
       Object.assign(d, {
-        team: latest && !known ? null : (status >>> 13) & 7,
+        team: latest && !known ? null : (status >>> 13) & (expanded?15:7),
         remainingMs: bits & 128 ? u32(at + 40) : null,
         front: fresh && !!(status & 256) ? 1 : 0,
         back: fresh && !!(status & 512) ? 1 : 0,
@@ -309,7 +312,7 @@ export function decodeMonitor(value) {
             fresh && !!(status & 2048) ? 1 :
                                          0,
         lights: status & 4096 ? 1 : 0,
-        ammo: fresh ? (status >>> 16) & 255 : null,
+        ammo: fresh ? (status >>> (expanded?17:16)) & (expanded?127:255) : null,
         respawns: fresh ? status >>> 24 : null,
         score: bits & 32 ? i32(at + 44) : null,
         kills: bits & 32 ? u16(at + 48) : null,
@@ -390,7 +393,9 @@ export function decodeMonitor(value) {
             'Invalid factory/sibling metadata');
         d.factoryMac = metadata ? mac(at + 88, true) : null;
         d.sibling = metadata && kind === 2 ? u8(at + 94) : null;
-        if (kind === 2) d.position = metadata ? (u8(at + 95) === 1 ? 'Front' : 'Back') : null;
+        // Position is also explicit in target telemetry. Missing factory-MAC
+        // metadata must not hide an otherwise known front/back link.
+        if (kind === 2 && metadata) d.position = u8(at + 95) === 1 ? 'Front' : 'Back';
         if (kind === 1) {
           const same = data.meta.descriptorKnown && d.match === data.match,
                 lives = data.meta.mode === 'lives', budget = status >>> 24,

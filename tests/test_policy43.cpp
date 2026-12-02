@@ -19,7 +19,7 @@ int main() {
          !verifiedSelfJob43(true, true, 42, 42, 9, 10, false));
   ArenaSettings profile;
   assert(!strcmp(profile.team(0)->name, "PINK") && profile.team(0)->color() == 0xef60a6);
-  assert(kFirmwareCode == 403 && kProtocolVersion == 5 && sizeof(Packet) == 12);
+  assert(kFirmwareCode == 408 && kProtocolVersion == 5 && sizeof(Packet) == 12);
   uint8_t eeprom[768];
   memset(eeprom, 0xa9, sizeof(eeprom));
   assert(profile.setPlayerName(9, "CUSTOM") && profile.encodePersistent(eeprom, 768));
@@ -82,33 +82,33 @@ int main() {
   assert(!loaded.decode(eeprom, 768));
   journal.issued = kTicketMax43;
   assert(!journal.reserve(1, ticket));
-  uint8_t desired[11];
+  uint8_t desired[kPlayers+2];
   memset(desired, 255, sizeof(desired));
   uint16_t mask = 0;
   uint8_t team = 0;
-  for (uint8_t id = 1; id <= 9; ++id)
+  for (uint8_t id = 1; id <= kPlayers; ++id)
     if (id != 6) {
       mask |= 1u << (id - 1);
       desired[id + 1] = team++;
     }
   profileWrite16(desired, mask);
   uint16_t checked;
-  assert(validFfa43(desired, 11, checked) && checked == mask);
-  uint8_t bad[11];
-  memcpy(bad, desired, 11);
+  assert(validFfa43(desired, sizeof(desired), checked) && checked == mask);
+  uint8_t bad[sizeof(desired)];
+  memcpy(bad, desired, sizeof(desired));
   bad[3] = bad[2];
-  assert(!validFfa43(bad, 11, checked));
-  memcpy(bad, desired, 11);
+  assert(!validFfa43(bad, sizeof(bad), checked));
+  memcpy(bad, desired, sizeof(desired));
   bad[7] = 0;
-  assert(!validFfa43(bad, 11, checked));
+  assert(!validFfa43(bad, sizeof(bad), checked));
   uint8_t bytes[148];
   const size_t size =
-      encodeControl43(bytes, 148, 0xf1234567, FreeForAll43, 0, 7, desired, 11, 1, 9);
+      encodeControl48(bytes, 148, 0xf1234567, FreeForAll43, 0, 7, desired, sizeof(desired), 1, 9);
   ControlView41 control;
-  assert(size == 36 && decodeControl43(bytes, size, control) && control.expectedMain == 1 &&
+  assert(size == 42 && decodeControl48(bytes, size, control) && control.expectedMain == 1 &&
          control.expectedMainTerm == 9 && control.payload == bytes + 21);
   assert(!decodeControl42(bytes, size, control));
-  assert(!encodeControl43(bytes, 148, 1, FreeForAll43, 0, 7, desired, 11, 0, 9));
+  assert(!encodeControl48(bytes, 148, 1, FreeForAll43, 0, 7, desired, sizeof(desired), 0, 9));
   bytes[16] = 2;
   controlWrite32(bytes + size - 4, controlCrc41(bytes, size - 4));
   CommandSender41 sender;
@@ -136,9 +136,9 @@ int main() {
   }
   assert(job.state.known && !job.state.failed && !job.state.mask &&
          job.state.requestId == 0xf1234567);
-  const Packet report = job.state.packet(9);
+  const RadioReport47 report = job.state.report48(9);
   SetupState43 state;
-  assert(state.decode(report, 1) && state.requestId == 0xf1234567 && !state.busy && !state.failed);
+  assert(state.decode48(report, 1) && state.requestId == 0xf1234567 && !state.busy && !state.failed);
   assert(job.begin(1, 9, 7, 1, mask, desired + 2, 43, 0));
   assert(job.next(0, 1, 9, 7, target, packet));
   assert(!job.next(20, 2, 10, 7, target, packet) && job.state.failed &&
@@ -158,7 +158,7 @@ int main() {
   const uint16_t pending = job.state.mask;
   assert(pending != mask);
   assert(job.next(20, 1, 9, 7, target, packet));
-  ack.value = (45u << 8) | 128 | desired[target.bytes[5] + 1] | (3u << 3);
+  ack.value = (45u << 8) | 128 | desired[target.bytes[5] + 1] | (3u << 4);
   assert(job.acknowledge(target, ack, 21) && job.state.failed &&
          job.state.errorCode == SetupStorage43 && job.state.mask == pending);
   RuntimeState42 runtime;

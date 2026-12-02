@@ -10,6 +10,7 @@ import sys
 import time
 from types import SimpleNamespace
 import urllib.request
+import zlib
 from firmware_budget import verify_build
 
 EEPROM_ADDRESS = 0x3fb000
@@ -31,13 +32,14 @@ def inspect_config(data, role):
         raise ValueError("Incomplete configuration checkpoint")
     prefix = bytes([50, 50, 50, 50, 50 if role == "gun" else 80])
     device_id = data[5]
-    if data[:5] != prefix or not 1 <= device_id <= (9 if role == "gun" else 254):
+    if data[:5] != prefix or not 1 <= device_id <= (15 if role == "gun" else 254):
         raise ValueError("Invalid or wrong-role identity; no firmware written")
     result = {"kind": role, "id": device_id}
     if role == "gun":
         if data[30] != device_id:
             raise ValueError("Gun ID does not match its stored MAC")
         kind = 1
+        inspect_extensions48(data)
     else:
         if (data[6:11] != prefix or not 1 <= data[11] <= 254
                 or data[11] == device_id or data[24] not in (1, 2) or data[25] % 32):
@@ -59,20 +61,56 @@ def inspect_config(data, role):
                 raise ValueError("Corrupt gun pairing record; recovery is required")
         else:
             pair = data[32:56]
-            if (pair[:2] != bytes([80, 1]) or pair[2] > 3 or pair[3] > 9
-                    or pair[4] > 9 or pair[5] > 1 or any(pair[18:22])
+            legacy_pair = pair[1] == 1
+            if (pair[0] != 80 or pair[1] not in (1, 2) or pair[2] > 3 or pair[3] > (9 if legacy_pair else 15)
+                    or pair[4] > (9 if legacy_pair else 15) or pair[5] > 1 or any(pair[18:22])
                     or pair[22] != checksum(pair[:22]) or pair[23] != (pair[22] ^ 0xa7)):
                 raise ValueError("Corrupt target pairing record; recovery is required")
             token = int.from_bytes(pair[6:10], "little")
             if pair[2] and (not pair[3] or not token):
                 raise ValueError("Incomplete target pairing transaction")
-            if any(int.from_bytes(pair[start:start + 4], "little") > 0x7fff for start in (10, 14)):
+            if any(int.from_bytes(pair[start:start + 4], "little") > (0x1ffff if legacy_pair else 0x3ffff) for start in (10, 14)):
                 raise ValueError("Invalid saved target state")
             if not pair[2] and any(pair[3:18]):
                 raise ValueError("Invalid empty target transaction")
             if pair[2] == 3 and (pair[4] or pair[5] or any(pair[10:18])):
                 raise ValueError("Invalid finalized target transaction")
     return result
+
+
+def inspect_extensions48(data):
+    """Validate typed suffixes without changing the preserved 4096-byte sector."""
+    def u32(at): return int.from_bytes(data[at:at + 4], "little")
+    def absent(block): return all(value == 0 for value in block) or all(value == 255 for value in block)
+    def check(at, size, tag, legacy):
+        block = data[at:at + size]
+        if absent(block): return False
+        if (block[:4] != tag or zlib.crc32(block[:-4]) != u32(at + size - 4)
+                or u32(at + size - 8) != zlib.crc32(legacy)):
+            raise ValueError("Corrupt or unknown 4.8 configuration extension; inspect before upload")
+        return True
+    profile = data[260:460] + data[704:736] + data[460:472] + data[736:740]
+    profile48 = check(768, 156, b"AP48", profile)
+    if profile48:
+        if data[256:260] != b"AP43" or zlib.crc32(profile) != u32(472):
+            raise ValueError("4.8 profile does not match its legacy mirror")
+        if data[249] != 255 and data[249] & ~31:
+            raise ValueError("Invalid 4.8 saved team/friendly-fire field")
+        allowed = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-"
+        for at in list(range(772, 820, 8)) + list(range(820, 916, 12)):
+            name = data[at:at + 8]
+            end = name.find(b"\0")
+            if not 1 <= end <= 7 or any(value not in allowed for value in name[:end]) or any(name[end:]):
+                raise ValueError("Invalid 4.8 name field")
+        if any(data[at + 11] & ~1 for at in range(820, 916, 12)):
+            raise ValueError("Invalid 4.8 team flags")
+    elif data[256:260] == b"AP43" and data[249] != 255 and data[249] & ~15:
+        raise ValueError("Unknown legacy saved team bits")
+    for at, size, tag, old, match_at in ((924, 64, b"KD48", data[101:179], 101),
+                                        (988, 88, b"SL48", data[480:608], 486)):
+        if check(at, size, tag, old):
+            if data[at + 6] != 1 or data[at + 7] or data[at + 4:at + 6] != data[match_at:match_at + 2]:
+                raise ValueError("4.8 score extension has a wrong match/schema")
 
 
 def validate_image(image, role):

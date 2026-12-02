@@ -31,6 +31,7 @@ test('actual binary cache validates bounds, ordered offsets and image magic befo
 #include <cstring>
 #include <vector>
 #include "local_api.h"
+#include "power_policy.h"
 using namespace lasergame;
 struct File{int writes=0;bool broken=false;std::vector<uint8_t> bytes;size_t write(const uint8_t* p,size_t n){++writes;if(broken)return n-1;bytes.insert(bytes.end(),p,p+n);return n;}void close(){}};
 struct Hash{std::vector<uint8_t> bytes;void add(const uint8_t* p,size_t n){bytes.insert(bytes.end(),p,p+n);}};
@@ -59,7 +60,7 @@ int main(){
 test('actual blob handlers copy once, defer flash writes and cancel safely on disconnect',()=>{
   const methods=['bool blobHeaders(','void httpBlobBody(','void httpBlob(','ApiResult blobAction(','void serviceHttpWrites('].map(m=>block(console,m)).join('\n');
   const body=block(console,'void httpBlobBody(');
-  assert.doesNotMatch(body,/file\.write|cache\.|hash\.|EEPROM|malloc|new /);
+  assert.doesNotMatch(body,/file\.write|hash\.|EEPROM|malloc|new /);
   compile('test_blob_handlers',`
 #include <cassert>
 #define F(value) value
@@ -69,7 +70,9 @@ test('actual blob handlers copy once, defer flash writes and cancel safely on di
 #include <map>
 #include <vector>
 #include <functional>
+#include <memory>
 #include "local_api.h"
+#include "power_policy.h"
 using namespace lasergame;
 #define LASERGAME_PASSWORD "test-password"
 struct String:std::string{using std::string::string;String(const std::string& s):std::string(s){}String(uint32_t n):std::string(std::to_string(n)){}};
@@ -77,6 +80,7 @@ struct ApiResult{uint16_t status;String body;};
 struct DeferredApiResponse{bool ready=false;uint16_t status=0;String body;void complete(uint16_t s,const String& b){ready=true;status=s;body=b;}};
 struct Header{String text;String value(){return text;}};
 struct AsyncWebServerRequest{
+ struct Client{void setNoDelay(bool){}void setRxTimeout(uint32_t){}}socket;Client* client(){return &socket;}
  size_t length=1024;String type="application/octet-stream";bool auth=true,allowed=true;int status=0;
  std::map<std::string,Header> headers;std::function<void()> disconnectFn;DeferredApiResponse* response=nullptr;
  AsyncWebServerRequest(){headers["X-LaserGame-Control"].text="1";headers["X-LaserGame-Offset"].text="0";}
@@ -91,18 +95,19 @@ struct AsyncWebServerRequest{
 };
 struct ImageCache{static constexpr size_t kMaxBinaryChunk=1024;};
 struct Cache{
+ bool receiving=true;uint8_t workspace[1024]={};uint8_t* chunkWorkspace(){return workspace;}
  uint32_t received=0;int writes=0;const char* error="";std::vector<uint8_t> bytes;std::function<void()> onWrite;
  bool chunkBytes(uint32_t at,const uint8_t* data,size_t n){assert(at==received);++writes;if(onWrite)onWrite();bytes.assign(data,data+n);received+=n;return true;}
 };
 struct Context{
  bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}
- DeferredApiResponse* pendingHttpWrite=nullptr;FormFields pendingHttpFields;uint8_t pendingHttpRoute=0;bool httpWriteRunning=false;
- AsyncWebServerRequest* pendingBlobRequest=nullptr;uint8_t pendingBlobBytes[1024]={};uint32_t pendingBlobOffset=0;size_t pendingBlobSize=0,pendingBlobUsed=0;bool pendingBlobValid=false;
+ DeferredApiResponse* pendingHttpWrite=nullptr;std::unique_ptr<FormFields> pendingHttpFields;uint8_t pendingHttpRoute=0;bool httpWriteRunning=false;
+ AsyncWebServerRequest* pendingBlobRequest=nullptr;uint8_t* pendingBlobBytes=nullptr;uint32_t pendingBlobOffset=0;size_t pendingBlobSize=0,pendingBlobUsed=0;bool pendingBlobValid=false;
  uint8_t selfId=9;struct{uint8_t id=9;}role;struct{bool anyPlaying(uint32_t){return false;}}fleet;Cache cache;
  bool privateAuthorize(AsyncWebServerRequest* r){if(!r->auth||!r->allowed){r->send(r->auth?403:401,"","");return false;}return true;}
  bool relayBusy(){return false;}static uint32_t millis(){return 100;}
  ApiResult apiError(uint16_t s,const char* b){return {s,b};}
- ApiResult imageAction(const FormFields&){return {200,"{}"};}ApiResult chunkAction(const FormFields&){return {200,"{}"};}ApiResult dispatchAction(const char*,const char*,bool,const char*,const char*){return {202,"{}"};}
+ ApiResult imageAction(const FormFields&){return {200,"{}"};}ApiResult chunkAction(const FormFields&){return {200,"{}"};}ApiResult dispatchAction(const char*,const char*,bool,const char*,const char*){return {202,"{}"};}ApiResult reconcileAction(const FormFields&){return {200,"{}"};}ApiResult cancelRelayAction(const char*){return {200,"{}"};}
  ${methods}
 };
 int main(){

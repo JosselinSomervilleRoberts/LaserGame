@@ -21,7 +21,7 @@ inline bool recoverStorage() {
     storageGuard().failed=true;Serial.println("Configuration recovery is startup-only");return false;
   }
   const size_t size=EEPROM.length();
-  const bool valid=(size==256||size==768)&&ESP.getFlashChipRealSize()==0x400000&&
+  const bool valid=(size==256||size==768||size==1152)&&ESP.getFlashChipRealSize()==0x400000&&
     EEPROM_start-0x40200000==kConfigMirror&&journal.begin(size);
   if(valid&&journal.mirrorRestored())EEPROM.begin(size); // Early boot only, before application RAM edits.
   if(!valid||!journal.matches(EEPROM.getConstDataPtr(),size)) {

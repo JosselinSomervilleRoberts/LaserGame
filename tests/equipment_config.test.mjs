@@ -24,7 +24,7 @@ async function outputs(directory){return Promise.all(outputPaths.map(async path=
 test('equipment JSON validates unique physical IDs and uppercase bounded names without accepting extra or secret fields',()=>{
   assert.deepEqual(validateEquipment(roster()),roster());
   for(const edit of [value=>value.version=2,value=>value.guns=[],value=>value.password='DO-NOT-ECHO',
-    value=>value.guns[0].password='DO-NOT-ECHO',value=>value.guns[0].id=0,value=>value.guns[0].id=10,
+    value=>value.guns[0].password='DO-NOT-ECHO',value=>value.guns[0].id=0,value=>value.guns[0].id=16,
     value=>value.guns[0].id=1.5,value=>value.guns[0].id='1',value=>value.guns[0].id=2,
     value=>value.guns[0].name='',value=>value.guns[0].name='LOWERcase',value=>value.guns[0].name='pam',
     value=>value.guns[0].name='TOOLONG8',value=>value.guns[0].name='A\nB',value=>value.guns[0].name='É',
@@ -37,11 +37,11 @@ test('equipment JSON validates unique physical IDs and uppercase bounded names w
   assert.deepEqual(validateEquipment(reordered),roster());assert.deepEqual(reordered,before);
 });
 
-test('generation keeps eight configured IDs and all nine wire-name slots, and rewrites only changed output',async t=>{
+test('generation keeps eight configured IDs and all fifteen wire-name slots, and rewrites only changed output',async t=>{
   const directory=await fixture(t);await fs.writeFile(join(directory,'keep.txt'),'untouched');
   const first=await syncEquipment({root:directory});assert.deepEqual(first.changed,outputPaths);
   assert.deepEqual(first.guns.map(gun=>gun.id),[1,2,3,4,5,7,8,9]);
-  assert.deepEqual(first.names,['MICHAEL','PAM','JIM','DWIGHT','TOBY','PLAYER6','RYAN','KEVIN','CREED']);
+  assert.deepEqual(first.names,['MICHAEL','PAM','JIM','DWIGHT','TOBY','PLAYER6','RYAN','KEVIN','CREED','GUN10','GUN11','GUN12','GUN13','GUN14','GUN15']);
   const module=await import(pathToFileURL(join(directory,outputPaths[0])).href);
   assert.deepEqual(module.CONFIGURED_GUNS,roster().guns);assert.deepEqual(module.DEFAULT_PLAYER_NAMES,first.names);
   const before=await outputs(directory);assert.deepEqual((await syncEquipment({root:directory})).changed,[]);
@@ -93,8 +93,8 @@ test('firmware initial defaults consume generated names but stored AP42/AP41 cus
 #include "game_profile.h"
 int main(){
   lasergame::ArenaSettings initial;
-  for(uint8_t id=1;id<=9;++id)assert(!strcmp(initial.playerName(id),lasergame::kEquipmentPlayerNames42[id-1]));
-  assert(lasergame::kPlayers==9&&sizeof(initial.data().names)==72);
+  for(uint8_t id=1;id<=lasergame::kPlayers;++id)assert(!strcmp(initial.playerName(id),lasergame::kEquipmentPlayerNames42[id-1]));
+  assert(lasergame::kPlayers==15&&sizeof(initial.data().names)==120);
   assert(initial.setPlayerName(9,"CUSTOM")&&initial.setPlayerName(6,"SAVED6"));
   uint8_t eeprom[768];memset(eeprom,0x5a,sizeof(eeprom));assert(initial.encodePersistent(eeprom,sizeof(eeprom)));
   for(size_t offset=0;offset<256;++offset)assert(eeprom[offset]==0x5a);
@@ -128,12 +128,12 @@ class Environment:
         assert key == '$PROJECT_DIR'
         return '/tmp/equipment project with spaces'
     def Execute(self,command):
-        assert shlex.split(command) == ['/tmp/node binary','/tmp/equipment project with spaces/scripts/sync-equipment.mjs']
+        assert shlex.split(command) == ['/tmp/node binary','/tmp/equipment project with spaces/scripts/'+('sync-equipment.mjs' if self.calls==0 else 'sync-lcd-icons.mjs')]
         self.calls += 1
         return self.status
 env = Environment()
 exec(${JSON.stringify(wrapper)}, {'Import': lambda name: None, 'env': env})
-assert env.calls == 1
+assert env.calls == 2
 try:
     exec(${JSON.stringify(wrapper)}, {'Import': lambda name: None, 'env': Environment(1)})
 except RuntimeError:

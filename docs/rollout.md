@@ -1,5 +1,541 @@
 # Deployment checks
 
+## Gun 5 updated after first-use Main storage fix · 2026-12-02
+
+The operator explicitly authorized Gun 5's update. Main Gun 4 at
+`192.168.1.38`, generation 12, retained its own firmware and authority.
+The patched laptop updater first prepared Main's guarded cache, copied and
+verified the existing 589,328-byte gun image, then successfully journalled the
+receiver job. This resolves the earlier `Cannot journal update job` failure;
+it was not RAM exhaustion. No ambiguous write or dispatch was repeated.
+
+Gun 5 passed reboot-token 16699162 and exact nonce-bound 408 build verification;
+the batch completed. Fresh reports retain Gun 5's factory MAC
+`F4:CF:A2:EF:B1:E7`, TOBY name and purple/team-5 affiliation. It was online,
+stopped, control-ready and reported 18,864 free bytes with zero RX drops.
+Main's subsequent relay read reported 15,760 free bytes and a 13,264-byte block.
+No other board was flashed, no game was started and no initializer was used.
+The earlier local diagnostic timing issue is still separate and unresolved.
+
+## Additional targets updated · 2026-12-02
+
+The operator powered two different targets and authorized only their update.
+Fresh Main 1/generation 11 reports identified Target 9 and Target 16 on 400.
+Both updated to the target image recorded below through Main's verified cache,
+with no Main/gun flash or repeated failed Target 22 dispatch.
+Target 9's verified reboot token is 9737753; Target 16's is 1939482. Both passed
+exact nonce-bound build checks and fresh post-update presence on 408.
+Factory metadata confirms Front 9 / Back 16 are reciprocal siblings. They remain
+unpaired and each reported 42,760 free bytes, a 2-ms loop gap and zero drops.
+Targets 17/18 were also online on 408 with finalized links to Gun 1. Target 22
+was offline and Target 21 absent. The earlier diagnostic timing issue remains
+unfixed; no game or IR-range acceptance was performed.
+
+## Partial 4.8 hardware update · 2026-12-02
+
+The operator powered two guns and four targets and authorized their update.
+Home discovery identified Main Gun 1 at `192.168.1.176`, generation 11; Gun 4
+was also online. Both guns reported 406. Targets 17/18/22 reported 400;
+Target 21 appeared at startup but then stopped replying. Games were stopped.
+No USB connection, initializer, identity erase, pairing change or game was used.
+
+Main bootstrapped first and retained ID/generation, persisted names/rules,
+credits and terminal game ID `0900000008000006`. Its exact running image and
+fresh full packed feed passed recovery checks before receiver dispatch.
+
+| Board | Verified result | Flash token |
+| --- | --- | --- |
+| Gun 1 | 408, matching reboot and exact build | 4190721 |
+| Target 17 | 408, matching reboot and exact build | 11020821 |
+| Target 18 | 408, matching reboot and exact build | 13536792 |
+| Gun 4 | 408, matching reboot; fresh nonce 56788 confirmed exact build after the initial probe was unavailable | 4418582 |
+| Target 22 | Failed before pulling any image bytes; fresh reports still show 400, paired to absent Gun 8 | 6227991 (failed job) |
+| Target 21 | Offline; no dispatch | — |
+
+Gun image: 589,328 bytes, SHA256
+`39f0b55de15440eff2fbd6846e9794434e62ede0f87ea15831fd25c21d16288f`.
+Target image: 445,184 bytes, SHA256
+`5d7fa60b8ca584a36e2e81e8fb9fbb90048acfbb01517bbeab545dc00dbf5bc7`.
+Main retains verified role caches; failed dispatches/images were not repeated.
+
+Twelve sequential packed-feed/relay checks had no request failures, Main RX
+overflow or malformed frames. Relay free heap ranged from 13,208 to 14,296 bytes
+and its largest block stayed 9,024; a later idle check recovered to 14,504 bytes.
+The updated targets reported 42,760 free bytes and zero drops. This is a small
+stopped fleet, not 15-kit load or IR/RF-range acceptance.
+
+The live check uncovered intermittent Main diagnostic freshness/control-ready
+flags. A host reproduction confirms that reusing a loop time one millisecond
+older than a local metadata observation clears fresh compact measurements and
+resets `onlineSince`. This needs correction before gameplay acceptance; no
+corrected image has been built or flashed in this check. Targets 17/18 remain
+unpaired, and the other kit is incomplete. Do not call this fleet game-ready.
+
+## Breaking 4.7 reports prepared, not flashed
+
+The user requested lower heartbeat rates, ACK-driven RGB/credit and grouped
+statistics, then explicitly rejected gameplay legacy fallback. 4.7 keeps only
+the 12-byte v5 discovery/OTA path required to upgrade old assembled boards and
+preserves their configuration/history. Gameplay requires every played kit on 407.
+
+Ping/Pong is 500 ms playing / 1,000 ms lobby, with fast 150-ms repair and the
+same three-second link deadline. State/match is carried and echoed there; the
+separate State path is removed. RGB16 is ACKed by exact colour/sequence/pairing
+token/boot nonce and stops after ACK. Credit16 combines competitive counts and
+earned points, ACKs only after persistence, and stops until revision/reconnect.
+Stats24 groups score/K/D/shots with monotonic observation revision. Old separate
+stats/RGB/credit transmit paths and 32-bit IR reception are removed, not dualcast.
+
+Tests cover lost/wrong ACKs, conflicting/delayed stats, token/sequence rollover,
+target reboot, same-loop colour ACK invalidation, credit persistence failure,
+duplicate no-write and old-board OTA metadata. 438 host tests plus native/Python
+suites, all five PIO builds, Android tests/lint/assembly and the pinned IR library
+pass. The idle link/state/handoff simulator emits 126 frames per 30 seconds.
+Payloads remain packed; RX stays 31 usable slots with <=32-byte records, no RX
+allocation. Gun fixed DRAM is 55,784/57,344; no budget/reserve was relaxed.
+
+Gun 572,368 bytes, SHA256
+`7e797afc22a0a7f2df9ec3bbdc2c4b512c6652346be4db1a75cab552bc4817a9`.
+Target 441,696 bytes, SHA256
+`03ff748ccf5e81307aecf53e8a7a31469386265a5eee6e5b9428f0260b584872`.
+Android 1.17/code18 is built locally, SHA256
+`361106719f77ec1df670bd09f51a35dcec09d5894f4c1316133b8a97fba0e637`.
+Neither the new firmware nor APK was installed/distributed by this work. Physical
+fleet/RF/power acceptance is still pending; successful host tests do not prove it.
+
+## One-bit repair default changed, existing choices preserved · 2026-12-01
+
+At the user's request, new GameRules/factory presets and fresh laptop/Android
+built-in presets enable irCorrection. Unsafe reception remains off and pairing
+remains strict. Saved Off values, legacy imports and historical records are not
+rewritten; no active rules or hardware were changed. The laptop backend was
+refreshed with the completed two-gun outcome preserved; its four default presets
+now report correction enabled. Reload the dashboard for new draft defaults.
+
+Verification: 436 host regressions plus native/Python suites pass, all five
+firmware environments pass within unchanged budgets, 93 Android tests plus lint/
+assembly pass, and all 14 dashboard assets pass import-closure validation.
+The default-only gun build is 568,608 bytes / 55,140 fixed DRAM bytes, SHA256
+`cbd088293ebac02e28f9ac3fa4a9e50af79b5bc3076a27ab21bdfaad42126279`.
+It was not flashed; installed Guns 1/4 retain their previously saved rules and
+the verified traffic/runtime build recorded below. The local Android debug build
+was checked, not distributed or installed on the user's phone.
+
+## Runtime V3 deployed on Guns 1 and 4 · 2026-12-01
+
+The user explicitly authorized uploading both online guns. Read-only checks
+identified Main 1 and Gun 4, generation 11, stopped game and no active transfer.
+One selected batch updated Main first, verified its full feed/build after reboot,
+then relayed the same checked gun image to Gun 4. No initializer or real game
+was run; no target was updated.
+
+Verified reboot tokens: Main 1 `5258241`, Gun 4 `11566100`. Both completed with
+matching nonce-bound fingerprints for the 568,608-byte gun image, SHA256
+`e781ef4d8256c40dce51c0b654a5dc39a8b71b208763dcc29c2c37d00cb48d63`.
+Main reports runtimeMemoryV3 and generation 11. Final relay is state 5,
+568,608/568,608 bytes, failureCode 0, no error. One idle relay read reported
+13,744 free bytes / max block 13,544, no AP clients or held large snapshot.
+
+Ten consecutive normal laptop polls then passed with both guns online/fresh at
+406, names MICHAEL/DWIGHT retained, and no active game. A monitoring read showed
+12,504 free bytes while its body was being prepared. This verifies this two-gun
+batch and return to normal polling, not 36-device stability, battery savings,
+phone discovery or physical IR range. Target 5 remains a separate acceptance
+test when powered on; target LED drive has not been changed on hardware yet.
+
+## Traffic/power and runtime-memory V3 prepared · 2026-12-01
+
+Main 1 remained reachable but monitoring failed with 8,552 free bytes, and a
+post-restart read showed 7,048. Pausing local automatic connection retries later
+showed 12,760 free bytes. This is evidence of request/connection pressure, not
+proof of a battery fault or of the exact cause of Target 5's earlier failure.
+
+Prepared changes remove steady pairing-finalization traffic, keep 300-ms
+Ping/Pong and the three-second offline bound, and retain fresh finalization
+proofs after restart. Changed state/RGB is immediate with paced repairs; stable
+refresh is 1/5 seconds. The actual host simulator emits 466 packets per steady
+kit over 30 seconds, compared with roughly 1,030 for the earlier path. Immutable
+metadata retains startup repair before its quieter cadence. Radio sleep, TX
+power, IR timing/CRC, rules, pinout and persistence formats are unchanged.
+
+Target strip drive is capped at 180/255 (29.4% lower maximum channel drive,
+not measured battery-life savings); gun AP beacons are 250 ms instead of 100.
+Both defaults are configurable in power_policy.h. Network methods, colours and
+animations remain, with intentionally lower strip brightness.
+
+Runtime V3 bounds native TCP inactivity even when response polling is blocked,
+immediately frees failed bodies/leases, and allocates cache workspace only while
+copying. Fixed gun DRAM is 55,140 bytes, 1,428 below the installed hotfix.
+Dispatch requires 11,510 free bytes before touching a receiver; its explicit
+memory wait is bounded to 30 seconds. Auto backs off 20 seconds on memory errors
+and avoids duplicate-origin probes; normal retry remains five seconds.
+
+Verification: all 436 JS regressions plus native/Python suites pass; all five
+PIO environments pass, with a final non-overlapping build recheck. The pinned
+IR library passes 189 frames. CI also runs the installed native TCP timeout
+regression in its firmware job. These tests do not prove live 36-device load,
+phone discovery, battery life, range or every physical transfer failure.
+
+Gun image: 568,608 bytes, SHA256
+`e781ef4d8256c40dce51c0b654a5dc39a8b71b208763dcc29c2c37d00cb48d63`.
+Target image: 440,496 bytes, SHA256
+`256a603d6a88b70a1f82ae00eb656171246e39ed8424679b5e1b8c1f0bd548a9`.
+Both remain firmware 406; runtimeMemoryV3 and exact fingerprints identify this
+hotfix. It is prepared, not flashed by the agent. No real game was started and
+no receiver was restarted. The operator performed the Main restart. Main must
+be explicitly selected to install this tier before receiver tests.
+
+## Empty image-response failure fix prepared · 2026-12-01
+
+Gun 3 completed through Main 1. Gun 4's token `6302228` then remained in
+relay state 2 with 0/566,352 accepted bytes. Main 1 still lacked fleetMemoryV2
+during that attempt; its heap was 9,488 bytes / max block 5,920 at one read.
+The immediate cause of the receiver connection failure is not established:
+there is no battery-voltage sensor, and zero progress is not proof of low power.
+
+Code inspection found that failed image responses and premature disconnects did
+not fail their application job. A regression reproduced the missing notification
+before the fix. Responses are now token-bound, fail incomplete jobs immediately,
+cancel remaining dispatch copies, and cannot alter a replacement job's progress.
+A requested image with zero accepted bytes expires after 15 seconds. Local Main
+flash is excluded; full-body enqueue still requires the verified reboot/build
+receipt. The capability is relayFailureReport, separate from version 406.
+
+`make test` passes (432 JS regressions plus native/Python suites), all five PIO
+environments pass within unchanged budgets, and the pinned IR library's 189-frame
+test passes. Gun image: 567,056 bytes / 56,568 fixed DRAM bytes, SHA256
+`e26b597cb87e3929b6e6d3c8f91c9dc5ee4e7a90acb612405e1a1afe8e1c3d89`.
+Target image unchanged: SHA256
+`7899bc3807b8189203792b38c98920917bc819645479ed8b0edd5e4e19c3d9f2`.
+This response-failure patch is prepared, not installed on hardware by the agent.
+
+The user separately completed Main 1's memory-tier update, token `10537729`.
+Fresh relay shows fleetMemoryV2, five TX peers and 12,848 free bytes at one idle
+read; relayFailureReport is not yet present. The old local updater process had
+retained Main-last preflight code. After checking no transfer was active, it was
+refreshed with its completed result preserved. Home monitoring returned through
+Main 1 at generation 11 with 18 online reports, including Gun 4 at firmware 400.
+No device was restarted/flashed by the agent. Further receiver tests require
+the new Main capability; no physical stability or battery-life claim is made.
+
+## Fleet-memory tier prepared, not flashed · 2026-12-01
+
+With about 20 powered devices, earlier receiver attempts showed Main heap near
+5 KB and failed before image bytes with HTTP error -5. Latest read-only check:
+Main 9/generation 10, failed Gun 3 job `2749215`, 0/565,568 bytes, idle cache,
+12,008 free bytes / 11,760 max block. It still lacks `fleetMemoryV2`; the prior
+deployed hotfix is not the new memory tier.
+
+Prepared changes cap SDK TX peers at six and tracked outstanding sends at four
+per peer, serialize large immutable responses, and refuse large reads during
+pending/serviced HTTP writes. Memory contention rejects dispatch before touching
+the receiver and permits only bounded, explicit-rejection retries. Main must be
+explicitly selected to bootstrap this tier before receivers; 406 alone is not
+proof of the hotfix. No wire, IR, identity or persistence format changed.
+
+The RAM-only registry layout retains 40 devices and all metadata, saving 640
+bytes. Gun fixed DRAM is 56,568 bytes, 708 below the deployed image's 57,276.
+An overlapping read cannot allocate a second body of up to 4,998 bytes. SDK
+peer/queue savings are not yet measured on hardware. Budgets/reserve are unchanged.
+
+Verification: `make test` passes (431 JavaScript regressions plus native/Python
+suites); all five PlatformIO environments pass; pinned IR library passes 189
+frames and its timing/corruption/migration tests. Actual encoders cover 36/40
+devices, Score/Lives, stale/terminal data and overlapping HTTP ownership. The
+registry RAM guard, interleaved 36-sender metadata, lost/wrapped callbacks and
+pre-dispatch memory contention are regression-tested.
+
+Gun: 566,352 bytes, SHA256
+`47518438abb0c36c545c742bde4f0b6c1c3937c57ced4212724ac7f0400fb176`.
+Target: 440,368 bytes, SHA256
+`7899bc3807b8189203792b38c98920917bc819645479ed8b0edd5e4e19c3d9f2`.
+Both report firmware 406. Exact binary/ELF budget checks pass.
+
+No hardware was flashed/restarted and no real game was started by this work.
+The APK was not rebuilt. Live 20/36-device heap, overlapping laptop/phone reads
+and receiver updates remain pending under the bench checklist. Current gameplay
+still has nine gun slots: 36 registry devices does not mean 12 playable kits.
+
+## Checked APK 1.16 delivery · 2026-12-01
+
+APK 1.16/code 17 includes the current shared dashboard and home-discovery fixes.
+92 Android unit tests, lint/assembly and the 14-asset import-closure check pass.
+The APK's app.js matches the current source; its signer matches earlier releases.
+233,306 bytes, SHA256
+`2a0c3c20a0815515d33af4d814064ca482dec3d11636435af014258a217e4886`.
+Private work-account Drive:
+https://drive.google.com/file/d/1Ie8JhCebFuX84urIS1fcCwxcr1Xf-m35/view
+The 428 host regressions and all five firmware environments pass. Main 9 and
+T19/T20's completed live update/build verification remains valid; fresh reports
+show all three online at 406. No new firmware was flashed in this delivery.
+This is not exhaustive field acceptance: no phone is attached, so Android home
+Wi-Fi, physical IR/range and wider power-loss/configuration tests remain pending.
+## Relay hotfix deployed on Main 9, T19/T20 · 2026-12-01
+
+After the user confirmed Main 9 rebooted/ready, read-only checks verified Main 9,
+generation 10, stopped descriptor and idle failed relay. SHA-bound normal images
+passed the unchanged budgets. One explicitly selected batch bootstrapped Main 9
+first, verified its fresh full feed and build, then updated T19/T20 sequentially.
+No other device was selected and no real game was started/stopped by the agent.
+
+Verified update tokens: Main 9 `11948033`, T19 `14954006`, T20 `14931992`.
+All three report firmware 406 and matching nonce-bound build fingerprints.
+Main advertises `relayFirstBody:true` and `relayCancel:true`; last relay is state 5,
+440,144/440,144 bytes, no error, and the laptop job is complete. T19/T20 retain
+their Gun 3 pairing. The prior header rejection was not called an installed image.
+
+Gun image: 565,568 bytes, SHA256
+`07591b31b2cba259b42ab84fafb4d15d2c5e374b2300e6b002bc87c4b9771a54`.
+Target: 440,144 bytes, SHA256
+`35295905ce95ee787a9f84bcec45827dc6417ece5ce2ad6752cd67f725ac27ea`.
+This confirms this live batch, not every power-loss/RF/IR configuration; broad
+field acceptance still follows the bench checklist.
+
+## Unsafe Lives / reconnect / 2×2 icons / APK 1.15 · 2026-12-01
+
+Prepared firmware 4.6, not flashed. Unsafe Lives accepts any fresh captured IR
+burst without content validation, but reports only an owner/match-bound side
+and delivery sequence; no shooter credit is invented. A 600-ms cap and existing
+pause/immunity/retry rules remain. Normal IR/pairing stay checked. Complete 406
+kits are required; calling this 405 would conceal the new state/message boundary.
+
+Main caches home BSSID/channel in journalled gun bytes 32..47, preserving all
+legacy identity/pairing/audio data and refusing unknown occupied bytes. Tests
+cover unchanged-write suppression, failed storage, cached active-game reboot,
+15-second joins, 20-second retries and eight-second scan expiry. Active games,
+including nonparticipating Main's known/observed rounds, never scan/retune for
+home access. First lobby association seeds the cache; router channel changes
+still require stopping the game. Read-only checks found Main 3 back on Somerville
+at 192.168.1.181 after the user's stop, firmware 404, descriptor ended.
+
+Menus show valid Start/Stop/Pause/Resume only and close stale selections. LCD
+2×2 places role/link/cross top-left, home top-right, hosting bottom-right and
+wheel/dot bottom-left. Wheel CGRAM slot 5 updates at 250 ms, frozen on pause.
+The memory gate caught a 28-byte overrun; moving glyph maps to flash restored
+the original limits without relaxing them. Final gun: 564,000 bytes, DRAM
+57,276/57,344, SHA256
+`11eb352defaa8ea45c0eb5675411b84848bdac29d13841435f25ce5abbfd51fd`.
+Target: 439,904 bytes, DRAM 36,228/49,152, SHA256
+`9ffb4574c10961a487fc2b5932d94f3d0ff8afd0760fb983647c8745487d351f`.
+Local private archive: `.build/LaserGame-firmware-4.6.zip`, normal role images,
+memory reports and checksums only, no provisioning sketches.
+
+Android now bounds NSD resolution, fences late/cancelled callbacks, preserves
+legacy IPv4 addresses and opens bounded multicast windows. Backgrounding pauses
+discovery. Per-network sockets/private-subnet/host proof and no command replay
+remain unchanged. No attached phone was available: device acceptance is pending.
+421 host JavaScript regressions plus C++/Python, 92 Android tests/lint/assembly,
+the pinned 189-frame IR test and all five firmware builds pass. Mac reinstalled.
+APK 1.15/code 16: 357,202 bytes, same signer, 14 verified assets; SHA256
+`4162c7ba92907b94615130d6d968cc02ad320396322a90c2c3a943724c76b65b`.
+Private Drive delivery (final revision):
+https://drive.google.com/file/d/1XY-LcPd_aKYdd7uPOPIK69ZBS6jQwzBM/view
+
+## Console statistics graphs / APK 1.14 · 2026-12-01
+
+Game and completed History now show four shared-cursor charts: Score or Lives,
+kills, deaths and accuracy. Filters compare all teams, one team, all players or
+one player. Samples reuse existing reports and remain console-local: no radio,
+gun polling, EEPROM or firmware protocol change. Unknowns create gaps; hot team
+changes use sample-time membership and accuracy is weighted by total shots.
+At most 120 compact samples are stored inside the unchanged 64-KiB result /
+5-MiB history bounds. Older results remain readable without invented timelines.
+First recording wins; later terminal enrichment cannot replace it.
+
+416 JavaScript regressions plus host C++/Python, 89 Android unit tests, lint,
+APK assembly, all five firmware environments and the Mac reinstall pass.
+Desktop 1280×900 and phone 390×844 were checked in Demo. Four charts, filters,
+the 5:00 inspector and exact values were verified; no horizontal phone overflow
+or browser script errors. Screenshots: `.build/qa/trends-desktop.jpg` and
+`.build/qa/trends-phone.jpg`. Viewport restored. No hardware was controlled.
+
+APK `LaserGame-1.14.apk`: 262,624 bytes, same signer as preceding releases;
+SHA256 `23e06c95fc56c959adb2948589fce49d0c5e9bd6fa03c246d3005a1e810fb3c5`.
+Its 14-asset import closure and packaged timeline hash match the checked source.
+Private Drive delivery:
+https://drive.google.com/file/d/16l0LsSR17PMiMmtBNov_PMycJLRypMFm/view
+The local console server was restarted while disconnected and its update job
+idle. This feature needs the new console, not another firmware flash.
+
+## Firmware 4.5 / console 1.13 prepared · 2026-12-01
+
+Score mode ignores older finite lives budgets, including dead/out checkpoints;
+it schedules the configured respawn delay and never shows OUT. Lives remains
+finite. The dashboard likewise uses the descriptor mode for death status.
+The rules decoders accept 80-ms intervals, fixing `Invalid 4.2 rules`.
+Start's serviced loop refreshes millis after persistence; the regression models
+flash time so an older loop timestamp cannot instantly expire the job.
+
+IR timing tolerance is 35% with nominal mark/space matching and the capture
+timeout gap. The frame remains 14 bits / 38 kHz / 33% duty / 68-ms command.
+Optional Repair one IR bit is off by default. Tests repair every one-bit shot
+corruption and reject two-bit errors; pairing is strict. Three-or-more errors
+may miscorrect. No physical range gain or attribution acceptance is claimed.
+New games require Main, guns and both targets 405. All volume sends sequential,
+scope-bound per-gun commands with confirmed saved levels and a 30-second deadline.
+
+The image streamer retains partial TCP writes and copies queued buffers. It
+counts enqueue even when tcp_output fails, preventing skipped/duplicated bytes.
+The final ELF contains the AsyncClient.write wrapper. A selected older Main
+bootstraps first; no unselected Main, storage formatting or guard removal.
+Gun 5's observed retry was blocked by the safe maintenance-address allocator;
+its AP occupancy has not been established, so that guard was not bypassed.
+
+All five firmware builds and unchanged memory limits pass. Gun: 561,232 bytes,
+DRAM 57,132/57,344; SHA256
+`44239a806d7fd25e346021af6bb1741c913688c924833ca5c57e014b40225a92`.
+Target: 438,800 bytes, DRAM 36,092/49,152; SHA256
+`db1fcb8d2ef2992b7dbff2852620c8ae6df718ba46e85b7e36f06de455188588`.
+Host suites (408 JavaScript regressions plus C++/Python) and the pinned IR library
+pass; Android passes 86 unit tests, lint and
+assembly. APK import-closure verification checks all 13 packaged assets, including
+the two LCD modules previously missing from the native allowlist.
+The laptop server was restarted while its update job was idle; no hardware,
+active transfer or real game was started/stopped/restarted/flashed.
+Desktop and 390-px phone rule layouts were visually checked in Demo, including
+the IR safety tooltip. Screenshot: `.build/qa/ir-repair-phone.jpg`. The viewport
+was restored. The linked macOS app was rebuilt/reinstalled and signature-verified
+at `/Users/josselin/Applications/LaserGame.app`.
+
+APK `LaserGame-1.13.apk`: 220,939 bytes, SHA256
+`b704b232850e15c189423c714f533d3a99feb20b0004b3ecdb6615d72f8e9879`;
+signer matches previous releases. Uploaded privately to the user's work Drive:
+https://drive.google.com/file/d/1yOxLg1Z51-OZpbKtPR3fFwfEfCvcKSF_/view
+It has not been installed on a phone. Firmware 4.5 is prepared, not deployed
+or field-tested. Stop real games and verify stable power before an authorized
+fleet update; complete the 4.5 bench checklist afterward.
+
+## Independent LCD links and APK delivery · 2026-12-01
+
+APK 1.11 was sent to the user's Slack self-DM and email. Slack file
+`F0CN26NE5SP` was read back: 215,025 bytes, matching SHA256
+`195a61e3366eb9da36f04d73e6c934fca29da85af9b84d9f0c80cb6a1c04fdc5`.
+The sent Gmail message is `1a22f844cff86917`, with the named APK attachment.
+
+LCD `CONN`/`DECO` now uses each target's live application link independently
+of final kit readiness. Both finalized targets are still required to play.
+`BACK` has two spaces before the ID, aligning its column with `FRONT`. Tests
+cover front-only, back-only and online-but-not-finalized links. All firmware
+environments and 398 JS regressions pass. Prepared gun image: 560,080 bytes,
+DRAM 57,132/57,344, SHA256
+`0a661e66546554773377b5d239f29715b03667ff8d4c5f6bf46ef9c931d1c68c`.
+No hardware was flashed. Read-only update preflight found idle Main 9 on home
+Wi-Fi, four update-ready guns (2, 3, 5, 9) and four online targets. Other equipment
+was not observed online; this is not a claim that the entire fleet is powered.
+
+## Start-ordering repair prepared · 2026-12-01
+
+The previously reproduced lost-descriptor race is fixed in the prepared 4.4
+gun image. One bounded Main job waits for every selected gun's persisted
+descriptor acknowledgement and rechecks kit/settings readiness before Start.
+The app/CLI send the exact selected mask; Main cannot silently drop a selected
+gun. Initial Start sends are paced at 25 ms, per-gun retries at least 250 ms;
+the whole job expires in ten seconds and reserves two seconds for delivery and
+fresh playing/revision reports. Failed commits cannot advertise playing.
+
+Cancellation uses the captured match even before a follower API receives its
+descriptor. Stop reaches idle prepared participants as well as playing ones,
+journaling the terminal descriptor and local revision together. An abandoned
+idle preparation can accept a later current-Main descriptor; active rounds and
+terminal same-ID records remain protected. A never-dispatched failed start
+closes without an invented result; partial/unknown starts are not rolled back
+or replayed after reboot. Updates/build probes/reconciliation are blocked while
+start is pending. Missing IDs appear in the UI and the Main's five-second error.
+
+Verification passes eleven C++ suites, 21 Python tests, 397 JavaScript tests,
+85 Android tests/lint/assembly and all five firmware environments. Cases cover
+lost/reordered descriptor chunks, lost ACKs/Start, all-nine pacing, timer wrap,
+late preparation, scope changes, cancellation, idle recovery and Main's stricter
+selection. Gun: 560,064 bytes, DRAM 57,132/57,344, SHA256
+`f763f22d5ea6e782724175dbe45a0edd32d4251e9b0416e5e5f9c3da331b2e7f`.
+The target image is unchanged from the preceding 4.4 build, so matching targets
+can be verified/skipped. No hardware was flashed or real game started/stopped.
+Controlled physical acceptance through Main, home Wi-Fi and a follower API is
+still required before calling this field-tested.
+
+Prepared Android 1.11/code 12 is `.build/LaserGame-1.11.apk`, SHA256
+`195a61e3366eb9da36f04d73e6c934fca29da85af9b84d9f0c80cb6a1c04fdc5`.
+The signer matches earlier delivered APKs. It has not been sent or phone-installed.
+
+## Timing, volume, icons and target build checks · 2026-12-01
+
+Prepared in firmware 4.4; no hardware was flashed. IR14's explicit sender keeps
+560-µs pulses and the 22.4-ms gap, but shortens the command to 68 ms. Fire floor
+is 80 ms with 12 ms servicing margin; default/saved rules remain 120 ms. The
+pinned-library test passes all 189 valid messages and synthetic pulse faults.
+Physical range/AGC/LED timing at the faster rate still needs bench acceptance.
+
+Volume 0–30 is available in every gun's menu and its UI card. Apply journals
+gun bytes 254..255 before changing DFPlayer; draft presses/timeouts do not write
+flash. Zero mutes; missing records default to 22. LGC3 opcode 14 and Android's
+validator accept one scoped volume byte. The old branding splash is removed;
+the two-second player/version/Main-or-follower identity screen remains.
+Four distinct LCD glyphs and the Guide legend share `config/lcd-icons.json`.
+Browser checks cover the desktop legend and a confirmed Demo mute on a 390-px
+phone layout. Real equipment and viewport were restored after testing.
+
+Main now accepts one selected-target nonce-bound identity probe, using one
+extra slot. Targets reply with the running-image fingerprint. Exact version
+and build matches skip all cache/dispatch writes; unknown/different builds do
+not skip. An older Main needs one explicitly selected upgrade to gain target
+verification. The original selection is then retained; Main is never added
+without selection. Reboot, stale nonce, wrong target and changed version are
+covered by regressions.
+
+All five firmware environments pass the unchanged memory gates. Gun: 556,896
+bytes, DRAM 57,036/57,344, SHA256
+`b5061e1872e66e6d6985e28a87b2f56b58598b7e22b1f36eefa49d39f49f1ab9`.
+Target: 438,592 bytes, DRAM 36,092/49,152, SHA256
+`78c7b50d463efff70a5b658e9e6b5332206becf17d87429e142586a725c0e5e1`.
+Host verification passes ten C++ suites, 21 Python tests and 391 JS tests.
+Android 1.10/code 11 passes 84 unit tests, lint and APK assembly, including the
+portable scoped-volume frame and 80-ms rules. The prepared
+`.build/LaserGame-1.10.apk` has SHA256
+`8188dcd8c4e69db6b537d025a5a08e033944d4c0cc2b86962f1b55f86054ead5`.
+Its signer matches the previously delivered app. It has not been sent or
+installed on a phone; the already-delivered 1.9 APK remains preserved.
+
+The laptop-start investigation reproduced an existing ordering race, but did
+not change Start behavior: lose one descriptor chunk, and all three Start sends
+at 0/250/500 ms can be rejected before descriptor recovery at 2.18 s. That gun
+then stays idle. Main also selects only its own fresh ready kits, which can
+differ from a follower API's UI snapshot. Both paths can explain missing players;
+the old 20-event trace does not establish which caused the reported match.
+The proposed fix is explicit participant selection and persisted descriptor ACKs
+before bounded Start delivery, with unresolved players reported. No live game
+was started/stopped during this investigation.
+
+## IR14 / firmware 4.4 prepared, not deployed · 2026-12-01
+
+The requested 1-bit mode, 4-bit player, 4-bit team/channel and CRC-5 format is
+implemented. Polynomial 0x15 is tied for optimal minimum distance 4 over all
+512 nine-bit payloads. Exhaustive tests detect all one-/two-/three-bit errors
+and bursts spanning up to five bits; 189 semantic messages round-trip. The
+pinned IRremoteESP8266 2.8.6 send/capture test passes all 189 frames, synthetic
+±10% pulse scaling, corruption, wrong lengths, repeats and legacy reception.
+Its production NEC decoder is private, so the short adapter uses the same
+public mark/space matchers and pinned constants without modifying the library.
+
+`make test` passes ten C++ suites, 21 Python tests and 382 JavaScript tests.
+All five firmware environments and SHA-bound memory gates pass. Wi-Fi image
+validation recognizes both checked role images as code 404:
+
+- Gun: 555,248 bytes; fixed DRAM 57,016/57,344; SHA256
+  `f9b90ac1633248eb2eb6a5392bd4da14f768355eb5b5a7a583f6b07b7e4c5005`.
+- Target: 438,176 bytes; fixed DRAM 36,036/49,152; SHA256
+  `88912c8ab69df0d7bbf3909463fb1185b5aa6074eb0368e2b9d1851f7e10784f`.
+
+No hardware was flashed and no real game was started/stopped in this change.
+Update targets first, then guns, Main last. Targets still receive 4.3 IR during
+rollout; 4.3 targets cannot decode IR14. Radio/EEPROM/pairing remain unchanged.
+There is no IR shot sequence; the existing zero-sequence duplicate guard
+suppresses all same-shooter hits within 600 ms, including a genuine second hit
+after very fast respawn/admin revive. Default respawn is eight seconds.
+
+Carrier remains 38 kHz / 33% duty; data capture is 34.16–40.88 ms, while the
+command still occupies 108.08 ms and fire floor stays 120 ms. No physical range,
+power or timing improvement is claimed until the IR44 bench comparison passes.
+
 ## Gun 5 verification false failure · 2026-11-30
 
 Gun 5's image transfer, firmware version and reboot token 11768852 were verified,

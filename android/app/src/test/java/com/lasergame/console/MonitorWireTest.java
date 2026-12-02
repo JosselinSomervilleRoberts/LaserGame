@@ -321,9 +321,9 @@ public class MonitorWireTest {
   }
   @Test
   public void jsonFallbackCanReadFivePagesButNotAnUnboundedInventory() {
-    for (int pages = 1; pages <= 5; pages++) assertTrue(MonitorWire.validJsonPages(pages));
+    for (int pages = 1; pages <= 6; pages++) assertTrue(MonitorWire.validJsonPages(pages));
     assertFalse(MonitorWire.validJsonPages(0));
-    assertFalse(MonitorWire.validJsonPages(6));
+    assertFalse(MonitorWire.validJsonPages(7));
     assertFalse(MonitorWire.validJsonPages(Integer.MAX_VALUE));
   }
   @Test
@@ -622,6 +622,19 @@ public class MonitorWireTest {
     return bytes;
   }
   @Test
+  public void targetPositionDoesNotRequireFactoryMetadata() throws Exception {
+    byte[] bytes = fixture4(); int at = 168 + 9 * 96;
+    int flags = (bytes[at + 4] & 255) | ((bytes[at + 5] & 255) << 8);
+    u16(bytes, at + 4, flags & ~0x8000);
+    Arrays.fill(bytes, at + 88, at + 96, (byte) 0);
+    bytes[at + 17] &= ~2; seal3(bytes);
+    Map<?, ?> target = (Map<?, ?>) ((List<?>) MonitorWire.decode(bytes).get("devices")).get(9);
+    assertEquals("Front", target.get("position")); assertNull(target.get("factoryMac")); assertNull(target.get("sibling"));
+    bytes[at + 17] |= 2; seal3(bytes);
+    target = (Map<?, ?>) ((List<?>) MonitorWire.decode(bytes).get("devices")).get(9);
+    assertEquals("Back", target.get("position"));
+  }
+  @Test
   public void v4PoliciesAreExplicitAndSetupRequestIdsKeepAllThirtyTwoBits() throws Exception {
     byte[] bytes = fixture4();
     Map<String, Object> data = MonitorWire.decode(bytes);
@@ -737,6 +750,9 @@ public class MonitorWireTest {
                 new org.json.JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
             readable.getJSONObject("meta").put("teamPolicy", "zero-is-solo");
             readable.getJSONObject("arena").put("teamPolicy", "zero-is-solo");
+            // Historical 4.2 snapshots predate optional IR repair; normalize it to strict.
+            readable.getJSONObject("arena").getJSONObject("rules").put("irCorrection", false).put("unsafeIr", false);
+            readable.getJSONObject("arena").getJSONObject("defaults").put("irCorrection", false).put("unsafeIr", false);
             readable.put("setup",
                 new org.json.JSONObject()
                     .put("known", false)

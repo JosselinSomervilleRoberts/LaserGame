@@ -45,3 +45,9 @@ test('Only a joined private gun subnet is inferred, never an arbitrary home SSID
   assert.equal(joinedGunNetwork({en0:[{internal:false,family:'IPv4',address:'192.168.4.210'}]}),true);
   assert.equal(joinedGunNetwork({en0:[{internal:false,family:'IPv4',address:'192.168.1.5'}]}),false);
 });
+test('memory pressure has a cooldown and does not probe the same origin twice; Refresh remains immediate',async()=>{
+  let attempts=0;const state=setup({gunJoined:()=>false,connect:async()=>{attempts++;throw Object.assign(new Error('Host memory low'),{code:'HOST_BUSY'});}});
+  state.auto.configure({mode:'home',origin:'http://192.168.1.10'});await state.auto.pending;
+  assert.equal(attempts,1);assert.equal(state.timers.at(-1).ms,20000);
+  state.auto.refresh();await state.auto.pending;assert.equal(attempts,2);state.auto.stop();
+});

@@ -2,8 +2,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include "protocol.h"
 namespace lasergame {
 constexpr size_t kControlHeaderBytes41 = 16, kControlPayloadBytes41 = 128, kControlMaxBytes41 = 148;
+// Current operations carry at most one 32-byte rule/defaults record. Keep the
+// legacy wire limit independent; active command storage needs exactly 21+32+4.
+constexpr size_t kCommandBufferBytes48=57;
 constexpr const char* kControlMime41 = "application/vnd.lasergame.control";
 constexpr const char* kAckMime41 = "application/vnd.lasergame.ack";
 // LGC1: request at 4, opcode/target at 8, size at 10, expected revision at 12,
@@ -21,7 +25,8 @@ enum ControlOp41 : uint8_t {
   EditSoundMap41 = 10,
   SaveDefaults42 = 11,
   ResetRules42 = 12,
-  FreeForAll43 = 13
+  FreeForAll43 = 13,
+  EditVolume44 = 14
 };
 enum AckCode41 : uint16_t {
   AckOk41 = 0,
@@ -178,14 +183,40 @@ inline void encodeAck42(uint8_t (&bytes)[20], uint32_t request, uint16_t status,
   controlWrite32(bytes + 16, controlCrc41(bytes, 16));
 }
 inline bool controlShape43(uint8_t operation, uint8_t target, size_t size) {
+  if (operation == MatchAction41 && !target && size == 5) return true;
+  if (operation == EditVolume44) return target >= 1 && target <= 9 && size == 1;
   return operation == FreeForAll43 ? !target && size == 11
                                    : controlShape42(operation, target, size);
 }
-inline bool decodeControl43(const uint8_t* bytes, size_t size, ControlView41& output) {
-  if (!bytes || size < 25 || size > 148 || memcmp(bytes, "LGC\3", 4)) return false;
+inline bool controlShape48(uint8_t operation,uint8_t target,size_t size){
+  const bool player=validPlayer48(target);
+  switch(operation){
+    case RenamePlayer41:return player&&size==8;
+    case AssignTeam41:case EditCheats41:case TestSound41:case EditVolume44:return player&&size==1;
+    case EditTeam41:return target<kTeams&&size==12;
+    case EditRules41:case SaveDefaults42:return !target&&size==32;
+    case AdjustClock41:return !target&&size==4;
+    case PlayerAction41:return player&&size==3;
+    case MatchAction41:return !target&&(size==3||size==5);
+    case EditSoundMap41:return player&&size==29;
+    case ResetRules42:return !target&&!size;
+    case FreeForAll43:return !target&&size==size_t(kPlayers)+2;
+    default:return false;
+  }
+}
+inline bool controlValues48(uint8_t operation,const uint8_t* payload){
+  if(operation==AssignTeam41)return payload&&payload[0]<kTeams;
+  if(operation==FreeForAll43)return payload&&validTeamAssignments48(controlRead16(payload),payload+2,true);
+  return true;
+}
+// Current v4 and historical v3 share their bounded header, not their capacities.
+inline bool decodeScopedControl48(const uint8_t* bytes,size_t size,ControlView41& output,uint8_t version){
+  if (!bytes || size < 25 || size > 148 || memcmp(bytes,"LGC",3) || bytes[3]!=version || (version!=3&&version!=4)) return false;
   const size_t length = controlRead16(bytes + 10);
   if (length > 123 || size != 25 + length || !controlRead32(bytes + 4) || bytes[16] < 1 ||
-      bytes[16] > 9 || !controlRead32(bytes + 17) || !controlShape43(bytes[8], bytes[9], length) ||
+      bytes[16] > (version==4?kPlayers:9) || !controlRead32(bytes + 17) ||
+      !(version==4?controlShape48(bytes[8],bytes[9],length):controlShape43(bytes[8],bytes[9],length)) ||
+      (version==4&&!controlValues48(bytes[8],bytes+21)) ||
       controlRead32(bytes + size - 4) != controlCrc41(bytes, size - 4))
     return false;
   output.request = controlRead32(bytes + 4);
@@ -198,13 +229,17 @@ inline bool decodeControl43(const uint8_t* bytes, size_t size, ControlView41& ou
   output.size = length;
   return true;
 }
-inline size_t encodeControl43(uint8_t* bytes, size_t capacity, uint32_t request, uint8_t operation,
+inline bool decodeControl43(const uint8_t* bytes,size_t size,ControlView41& output){return decodeScopedControl48(bytes,size,output,3);}
+inline bool decodeControl48(const uint8_t* bytes,size_t size,ControlView41& output){return decodeScopedControl48(bytes,size,output,4);}
+inline size_t encodeScopedControl48(uint8_t* bytes, size_t capacity, uint32_t request, uint8_t operation,
                               uint8_t target, uint32_t revision, const uint8_t* payload,
-                              size_t size, uint8_t main, uint32_t term) {
-  if (!bytes || !request || main < 1 || main > 9 || !term || size > 123 ||
-      !controlShape43(operation, target, size) || (size && !payload) || capacity < size + 25)
+                              size_t size, uint8_t main, uint32_t term,uint8_t version) {
+  if (!bytes || !request || main < 1 || main > (version==4?kPlayers:9) || !term || size > 123 ||
+      (version!=3&&version!=4)||
+      !(version==4?controlShape48(operation,target,size):controlShape43(operation,target,size)) || (size && !payload) || capacity < size + 25)
     return 0;
-  memcpy(bytes, "LGC\3", 4);
+  if(version==4&&!controlValues48(operation,payload))return 0;
+  memcpy(bytes, "LGC", 3);bytes[3]=version;
   controlWrite32(bytes + 4, request);
   bytes[8] = operation;
   bytes[9] = target;
@@ -216,10 +251,22 @@ inline size_t encodeControl43(uint8_t* bytes, size_t capacity, uint32_t request,
   controlWrite32(bytes + 21 + size, controlCrc41(bytes, 21 + size));
   return size + 25;
 }
+inline size_t encodeControl43(uint8_t* bytes,size_t capacity,uint32_t request,uint8_t operation,
+                              uint8_t target,uint32_t revision,const uint8_t* payload,size_t size,uint8_t main,uint32_t term){
+  return encodeScopedControl48(bytes,capacity,request,operation,target,revision,payload,size,main,term,3);
+}
+inline size_t encodeControl48(uint8_t* bytes,size_t capacity,uint32_t request,uint8_t operation,
+                              uint8_t target,uint32_t revision,const uint8_t* payload,size_t size,uint8_t main,uint32_t term){
+  return encodeScopedControl48(bytes,capacity,request,operation,target,revision,payload,size,main,term,4);
+}
 inline void encodeAck43(uint8_t (&bytes)[20], uint32_t request, uint16_t status, AckCode41 code,
                         uint32_t revision) {
   encodeAck41(bytes, request, status, code, revision);
   bytes[3] = 3;
   controlWrite32(bytes + 16, controlCrc41(bytes, 16));
+}
+inline void encodeAck48(uint8_t (&bytes)[20],uint32_t request,uint16_t status,AckCode41 code,uint32_t revision){
+  encodeAck41(bytes,request,status,code,revision);bytes[3]=4;
+  controlWrite32(bytes+16,controlCrc41(bytes,16));
 }
 }  // namespace lasergame

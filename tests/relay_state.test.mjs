@@ -31,17 +31,23 @@ test('actual relay receipt/timeout logic keeps terminal jobs terminal and requir
 #include <cstring>
 #include <initializer_list>
 #include "fleet.h"
+#include "commands.h"
 using namespace lasergame;
-struct Received {Mac from;Packet packet;};
+struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Context {
-  Fleet fleet;Mac relayDevice=gunMac(2);uint32_t relayToken=0x123416,relayAt=100;
+  Fleet fleet;Mac relayDevice=gunMac(2);uint32_t relayToken=0x123416,relayAt=100,relayPullAt=100,relayBytes=4096,relayTransferred=0;
+  CommandQueue commands;struct{uint32_t generation=1;}role;
   uint8_t relayState=1;const char* relayError="";
+  bool relaySelf=false;
   void setRelayError43(const char* value){relayError=value;}
   unsigned resultServices=0;uint32_t resultServiceAt=0,resultTokenAt=0,committedResult=0x112233;
   uint8_t resultStateAt=0;
   void serviceResult42(uint32_t now){++resultServices;resultServiceAt=now;resultTokenAt=relayToken;resultStateAt=relayState;}
   void serviceVerifiedSelfJob43(){}
   void serviceBuildProbes(uint32_t){}
+  ${blockAt('bool relayStreamCurrent(')}
+  ${blockAt('void failRelayStream(')}
+  int32_t relayFailureCode=0;
   ${service}
   void checkedService(uint32_t now){const unsigned before=resultServices;const uint8_t state=relayState;const uint32_t token=relayToken;
     serviceRelay(now);assert(resultServices==before+1&&resultServiceAt==now&&resultStateAt==state&&resultTokenAt==token&&committedResult==0x112233);}
@@ -70,6 +76,20 @@ int main(){
   context.checkedService(180099);assert(context.relayState==3);
   context.checkedService(180100);assert(context.relayState==4&&std::strlen(context.relayError)>0);
   context.receipt(good);assert(context.relayState==4);
+  context.relayState=2;context.relayAt=context.relayPullAt=100;context.relayTransferred=0;
+  context.checkedService(15099);assert(context.relayState==2);
+  context.checkedService(15100);assert(context.relayState==4&&context.relayFailureCode==-201);
+  context.relayState=2;context.relayPullAt=UINT32_MAX-999;
+  context.checkedService(13999);assert(context.relayState==2);context.checkedService(14000);assert(context.relayState==4);
+  context.relayState=2;context.relayAt=context.relayPullAt=100;context.relayTransferred=1;
+  context.checkedService(15100);assert(context.relayState==2); // Never treat a partial flash as zero-byte waiting.
+  context.failRelayStream(context.relayToken+1);assert(context.relayState==2);
+  context.failRelayStream(context.relayToken);assert(context.relayState==4);
+  context.relayState=2;context.relayTransferred=context.relayBytes;
+  context.failRelayStream(context.relayToken);assert(context.relayState==2); // A full body still awaits its verified receipt.
+  context.relayState=5;context.relayTransferred=0;context.failRelayStream(context.relayToken);assert(context.relayState==5);
+  context.relayState=2;context.relaySelf=true;context.checkedService(15100);assert(context.relayState==2);
+  context.relaySelf=false;
   for(uint8_t active:{uint8_t(1),uint8_t(2),uint8_t(3)}){
     context.relayState=active;context.relayAt=UINT32_MAX-999;
     context.checkedService(179000);assert(context.relayState==4);
@@ -114,7 +134,7 @@ test('duplicate pairing echoes are coalesced without hiding a new transaction',(
 #define F(value) value
 #include "protocol.h"
 using namespace lasergame;
-struct Received{Mac from;Packet packet;};
+struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Event{Mac from;uint8_t id;uint32_t value;uint16_t match;uint32_t term;};
 struct Context{Event events[20];uint8_t eventHead=1,eventCount=1;
  bool duplicate(const Received& event){${dedup}return false;}
@@ -135,7 +155,7 @@ test('receiver failure reports are token-bound and cannot regress successful job
 #define F(value) value
 #include "protocol.h"
 using namespace lasergame;
-struct Received{Mac from;Packet packet;};
+struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Context{Mac relayDevice=gunMac(2);uint32_t relayToken=123;uint8_t relayState=2;int32_t relayFailureCode=0;const char* relayError="";
  void setRelayError43(const char* value){relayError=value;}
  void receive(const Received& event){${failure}}

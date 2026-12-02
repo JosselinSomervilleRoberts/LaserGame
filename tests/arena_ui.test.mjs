@@ -9,6 +9,13 @@ test('4.2 readiness requires every participant component and actual confirmed co
   for(const change of [{firmwareCode:400},{teamConfirmed:null},{setupRevs:{names:1,teams:2,rules:1}},{online:false}])assert.equal(kitReady42({...gun,...change},[gun,...targets],meta),false);
   assert.equal(kitReady42(gun,[gun,{...targets[0],firmwareCode:400},targets[1]],meta),false);assert.equal(kitReady42(gun,[gun,...targets],{...meta,controlVersion:0}),false);
 });
+test('4.4 Main requires IR14 firmware on the gun and both targets, but does not retire 4.3 configuration',()=>{
+  const current={...gun,firmwareCode:404},targets=['Front','Back'].map((position,index)=>({kind:'target',id:17+index,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:404})),meta={mainPlayer:1,controlVersion:3,arena:{...arena,teamPolicy:'all-teams'}};
+  assert.equal(kitReady42(current,[current,...targets],meta),true);
+  for(let index=0;index<2;index++){const mixed=targets.map((target,i)=>i===index?{...target,firmwareCode:403}:target);assert.equal(kitReady42(current,[current,...mixed],meta),false);}
+  const follower={...current,id:2,firmwareCode:403};assert.equal(kitReady42(follower,[current,follower,...targets.map(d=>({...d,gun:2}))],meta),false);
+  const previous={...current,firmwareCode:403};assert.equal(kitReady42(previous,[previous,...targets.map(d=>({...d,firmwareCode:403}))],meta),true);
+});
 test('alive and dead rows retain actual RGB; offline and unsynced rows remain gray',()=>{
   assert.match(gameRowStyle(gun,arena),/--row-color:#ff0000/);
   assert.match(gameRowStyle({...gun,alive:0},arena),/--row-color:#ff0000/);

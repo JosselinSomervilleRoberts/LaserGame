@@ -21,7 +21,7 @@ export class UsbRecords {
   }
   async record(input){
     if(!input||typeof input.port!=='string'||input.port.length>256||!['gun','target'].includes(input.kind)||
-      !Number.isInteger(input.id)||input.id<1||input.id>(input.kind==='gun'?9:254)||
+      !Number.isInteger(input.id)||input.id<1||input.id>(input.kind==='gun'?15:254)||
       !['connected','uploading','complete','failed'].includes(input.state)||
       (input.position!==undefined&&(input.kind!=='target'||!['Front','Back'].includes(input.position)))||
       (input.firmwareCode!==undefined&&(!Number.isInteger(input.firmwareCode)||input.firmwareCode<100||input.firmwareCode>65535))||

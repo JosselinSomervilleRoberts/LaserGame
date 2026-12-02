@@ -7,18 +7,19 @@ import {createPreviewServer} from '../scripts/preview.mjs';
 import {GameHistory,validateResult} from '../scripts/game-history.mjs';
 import {namedCommand,decodeCommand,CONTROL_MIME} from '../web/control-wire.mjs';
 
-const deferred=()=>{
+const deferred=t=>{
   let resolve,reject;
   const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});
+  if(t)t.after(()=>resolve());
   return {promise,resolve,reject};
 };
 async function until(check){
   for(let step=0;step<100;++step){if(check())return;await Promise.resolve();}
   assert.fail('Expected asynchronous fixture state was not reached');
 }
-const commandBytes=()=>namedCommand('player',{version:3,mainPlayer:1,mainTerm:7,player:1,action:'stop',match:9,requestId:22});
+const commandBytes=()=>namedCommand('player',{version:4,mainPlayer:1,mainTerm:7,player:1,action:'stop',match:9,requestId:22});
 const snapshot=(extra={})=>({demo:false,protocol:5,hostPlayer:1,mainPlayer:1,mainTerm:7,
-  mainReady:true,controlVersion:3,firmware:'4.3',arena:{teamPolicy:'all-teams'},devices:[],...extra});
+  mainReady:true,controlVersion:4,firmware:'4.8',arena:{teamPolicy:'all-teams',names:Array(15).fill('PLAYER'),teams:Array(16).fill({})},devices:[],...extra});
 
 // Run the real HTTP request listener against in-memory request/response objects.
 // No listening socket, Wi-Fi request, serial process, firmware or real game is used.
@@ -37,14 +38,14 @@ function preview(t,{requestDevice}={}){
         if(path==='/api/command')writes.push({port,command:decodeCommand(options.body)});
         if(requestDevice){const result=await requestDevice({port,path,options});if(result)return result;}
         if(path==='/api/devices')return {status:200,text:JSON.stringify(snapshot())};
-        if(path==='/api/command')return {status:202,text:JSON.stringify({queued:true,version:3,
+        if(path==='/api/command')return {status:202,text:JSON.stringify({queued:true,version:4,
           requestId:decodeCommand(options.body).requestId,status:202,code:0,revision:1})};
         if(path==='/api/session')return {status:202,text:'{"queued":true}'};
         assert.fail('Unexpected fake hardware request '+path);
       }};
       handles.push(handle);return handle;
     }});
-  t.after(()=>server.emit('close'));
+  t.after(()=>{server.emit('close');for(const handle of handles)handle.close();});
   const handler=server.listeners('request')[0];
   async function exchange(path,{method='POST',body='',headers={},chunks}={}){
     const response={status:null,body:null,headers:{},setHeader(key,value){this.headers[key]=value;},
@@ -63,9 +64,9 @@ function preview(t,{requestDevice}={}){
   return {exchange,connect,opened,writes,calls,handles,get updaterStarts(){return updaterStarts;}};
 }
 
-test('a slow packed body reserves the source before awaiting bytes; switching cannot send it to another arena',async t=>{
+test('a slow packed body reserves the source before awaiting bytes; switching cannot send it to another arena',{timeout:30000},async t=>{
   const fixture=preview(t);assert.equal((await fixture.connect('A')).status,200);
-  const bytes=commandBytes(),remaining=deferred(),bodyStarted=deferred();
+  const bytes=commandBytes(),remaining=deferred(t),bodyStarted=deferred(t);
   async function* chunks(){bodyStarted.resolve();yield Buffer.from(bytes.slice(0,8));await remaining.promise;yield Buffer.from(bytes.slice(8));}
   const pending=fixture.exchange('/api/command',{headers:{'content-type':CONTROL_MIME},chunks:chunks()});
   try{
@@ -79,8 +80,8 @@ test('a slow packed body reserves the source before awaiting bytes; switching ca
   assert.equal(fixture.writes[0].command.requestId,22);
 });
 
-test('firmware dispatch cannot start while an accepted packed command awaits its reply',async t=>{
-  const arrived=deferred(),finish=deferred();
+test('firmware dispatch cannot start while an accepted packed command awaits its reply',{timeout:30000},async t=>{
+  const arrived=deferred(t),finish=deferred(t);
   const fixture=preview(t,{requestDevice:async({path})=>{
     if(path==='/api/command'){arrived.resolve();await finish.promise;}
   }});
@@ -96,7 +97,7 @@ test('firmware dispatch cannot start while an accepted packed command awaits its
   assert.equal((await command).status,202);assert.equal(fixture.writes.length,1);
 });
 
-test('aborted or unauthorized command bodies send nothing and do not retain the source lock',async t=>{
+test('aborted or unauthorized command bodies send nothing and do not retain the source lock',{timeout:30000},async t=>{
   const fixture=preview(t);assert.equal((await fixture.connect('A')).status,200);
   const unauthorized=await fixture.exchange('/api/command',{body:commandBytes(),
     headers:{'content-type':CONTROL_MIME,'x-lasergame-control':undefined}});
@@ -111,14 +112,14 @@ test('aborted or unauthorized command bodies send nothing and do not retain the 
   assert.ok(!exports.includes('test-private-key'));assert.ok(!exports.includes('password'));
 });
 
-test('caller authority and a Main change during body collection are rejected before dispatch',async t=>{
+test('caller authority and a Main change during body collection are rejected before dispatch',{timeout:30000},async t=>{
   let term=7;
   const fixture=preview(t,{requestDevice:async({path})=>path==='/api/devices'?{status:200,text:JSON.stringify(snapshot({mainTerm:term}))}:null});
   assert.equal((await fixture.connect('A')).status,200);
-  const stale=namedCommand('player',{version:3,mainPlayer:1,mainTerm:6,player:1,action:'stop',match:9});
+  const stale=namedCommand('player',{version:4,mainPlayer:1,mainTerm:6,player:1,action:'stop',match:9});
   const rejected=await fixture.exchange('/api/command',{body:stale,headers:{'content-type':CONTROL_MIME}});
   assert.equal(JSON.parse(rejected.body).error.code,'SOURCE_CHANGED');assert.equal(fixture.writes.length,0);
-  const gate=deferred(),started=deferred(),bytes=commandBytes();
+  const gate=deferred(t),started=deferred(t),bytes=commandBytes();
   async function* chunks(){yield Buffer.from(bytes.slice(0,8));started.resolve();await gate.promise;yield Buffer.from(bytes.slice(8));}
   const pending=fixture.exchange('/api/command',{headers:{'content-type':CONTROL_MIME},chunks:chunks()});
   await started.promise;term=8;assert.equal((await fixture.exchange('/api/devices',{method:'GET'})).status,200);gate.resolve();
@@ -126,8 +127,8 @@ test('caller authority and a Main change during body collection are rejected bef
   assert.equal(fixture.writes.length,0);
 });
 
-test('USB requires explicit reset consent; cancelled discovery cannot later claim Main or promote its source',async t=>{
-  const gate=deferred(),readStarted=deferred();
+test('USB requires explicit reset consent; cancelled discovery cannot later claim Main or promote its source',{timeout:30000},async t=>{
+  const gate=deferred(t),readStarted=deferred(t);
   const fixture=preview(t,{requestDevice:async({path})=>{
     if(path==='/api/devices'){readStarted.resolve();await gate.promise;
       return {status:200,text:JSON.stringify(snapshot({mainPlayer:9}))};}
@@ -156,7 +157,7 @@ function autoFixture(){
   return {auto,timers,gates,get opens(){return opens;},get route(){return route;}};
 }
 
-test('a timed-out USB attempt stays latched after a late failure; only explicit Refresh permits another open',async()=>{
+test('a timed-out USB attempt stays latched after a late failure; only explicit Refresh permits another open',{timeout:30000},async()=>{
   const fixture=autoFixture(),{auto}=fixture;
   auto.configure({mode:'usb',confirmReset:true});await until(()=>fixture.opens===1);
   const first=auto.pending;fixture.timers.find(timer=>timer.ms===20000&&!timer.cancelled).callback();await first;
@@ -169,7 +170,7 @@ test('a timed-out USB attempt stays latched after a late failure; only explicit 
   assert.equal(auto.snapshot().status,'connected');assert.ok(!auto.failedUsb.has('mock:plug1'));auto.stop();
 });
 
-test('cancelled USB selection cannot publish a late route or clear its reset latch',async()=>{
+test('cancelled USB selection cannot publish a late route or clear its reset latch',{timeout:30000},async()=>{
   const fixture=autoFixture(),{auto}=fixture;
   auto.configure({mode:'usb',confirmReset:true});await until(()=>fixture.opens===1);
   const pending=auto.pending;auto.stop();fixture.gates[0].resolve();await pending;
@@ -195,7 +196,7 @@ async function historyFixture(t){
 }
 const participantMask=players=>players.reduce((mask,player)=>mask|(1<<(player.id-1)),0);
 
-test('history enrichment fills nulls without rewriting captured profiles, dates, affiliations or known measurements',async t=>{
+test('history enrichment fills nulls without rewriting captured profiles, dates, affiliations or known measurements',{timeout:30000},async t=>{
   const history=await historyFixture(t),original=result();await history.append(original);
   const incoming=structuredClone(original);incoming.statsComplete=true;
   incoming.players[0]={...incoming.players[0],name:'OTHER',score:999,kills:9,deaths:8,shots:10,lives:0,alive:false,enabled:false};
@@ -212,7 +213,7 @@ test('history enrichment fills nulls without rewriting captured profiles, dates,
   assert.equal((await history.read()).games.length,1);
 });
 
-test('history accepts truthful unknown-to-known results but rejects changed participant masks, false winners and completeness regression',async t=>{
+test('history accepts truthful unknown-to-known results but rejects changed participant masks, false winners and completeness regression',{timeout:30000},async t=>{
   const history=await historyFixture(t),partial=result();partial.outcomeComplete=false;
   for(const key of ['team','score','kills','deaths','shots','lives','alive','enabled'])partial.players[0][key]=null;
   partial.winner=null;await history.append(partial);
@@ -231,7 +232,7 @@ test('history accepts truthful unknown-to-known results but rejects changed part
   assert.deepEqual(stored.games[0],validateResult(complete));
 });
 
-test('history remains bounded and rejects an oversized result before writing it',async t=>{
+test('history remains bounded and rejects an oversized result before writing it',{timeout:30000},async t=>{
   const history=await historyFixture(t),base=result();
   const oversized={...base,password:'x'.repeat(65536)};
   await assert.rejects(history.append(oversized),{code:'INVALID_HISTORY'});

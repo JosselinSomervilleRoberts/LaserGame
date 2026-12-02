@@ -27,28 +27,36 @@ struct HardwareMetadata42 {
   }
 };
 class MetadataReceiver42 {
+  // Only the first word needs staging. Logical radio MACs have a fixed prefix;
+  // retain kind/ID, not another six-byte copy in every fleet entry.
+  uint32_t crc = 0, at = 0, first = 0;
+  uint16_t source = 0;
+  bool pending = false;
  public:
   HardwareMetadata42 value;
   bool receive(const Mac& logical, const Packet& packet, uint32_t now) {
-    if (packet.reserved[0] != 5 || packet.session() != 1 ||
+    if ((!isGun(logical)&&!isTarget(logical))||packet.reserved[0] != 5 || packet.session() != 1 ||
         (packet.idMessage != FactoryBegin42 && packet.idMessage != FactoryEnd42))
       return false;
+    const uint16_t key=logical.bytes[5]|(isTarget(logical)?256:0);
     if (value.known) {
       uint8_t data[8];
       value.bytes(data);
       if (packet.term != profileCrc41(data, 8)) return false;
     }
     if (packet.idMessage == FactoryBegin42) {
-      if (pending && source == logical && crc == packet.term && profileRead32(data) == packet.value)
+      if (pending && source == key && crc == packet.term && first == packet.value && !elapsed(now,at,3000))
         return false;
-      profileWrite32(data, packet.value);
+      first = packet.value;
       crc = packet.term;
       at = now;
       pending = true;
-      source = logical;
+      source = key;
       return false;
     }
-    if (!pending || source != logical || crc != packet.term || elapsed(now, at, 3000)) return false;
+    if (!pending || source != key || crc != packet.term || elapsed(now, at, 3000)) return false;
+    uint8_t data[8];
+    profileWrite32(data, first);
     profileWrite32(data + 4, packet.value);
     if (profileCrc41(data, 8) != crc) return false;
     HardwareMetadata42 next;
@@ -61,11 +69,5 @@ class MetadataReceiver42 {
     pending = false;
     return true;
   }
-
- private:
-  uint8_t data[8] = {};
-  uint32_t crc = 0, at = 0;
-  bool pending = false;
-  Mac source;
 };
 }  // namespace lasergame

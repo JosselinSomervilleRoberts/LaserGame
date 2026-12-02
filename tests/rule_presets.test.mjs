@@ -13,7 +13,7 @@ async function temporary(t) {
 test('Initial editable presets include both modes, quiet audio and unlimited ammo', () => {
   const data = defaultPresets();
   assert.equal(data.presets.length, 4);
-  for (const preset of data.presets) assert.deepEqual(validatePreset(preset), preset);
+  for (const preset of data.presets) {assert.deepEqual(validatePreset(preset), preset);assert.equal(preset.rules.irCorrection,true);assert.equal(preset.rules.unsafeIr,false);}
   assert.equal(data.presets[1].rules.mode, 'lives');
   assert.equal(data.presets[2].rules.disableShootingSound, true);
   assert.equal(data.presets[2].rules.disableKillConfirmationSound, true);
@@ -33,7 +33,7 @@ test('Saved presets are serialized, edited by ID, deleted and do not reseed', as
 test('Preset validation strips extras and rejects malformed rules, names and IDs', () => {
   const input = {...defaultPresets().presets[0], password: 'excluded', rules: {...defaultPresets().presets[0].rules, password: 'excluded'}};
   assert.ok(!JSON.stringify(validatePreset(input)).includes('excluded'));
-  for (const changed of [{id: '../bad'}, {name: ''}, {name: 'a'.repeat(41)}, {name: 'bad\nname'}, {rules: {...input.rules, fireIntervalMs: 119}}, {rules: {...input.rules, disableShootingSound: 1}}]) {
+  for (const changed of [{id: '../bad'}, {name: ''}, {name: 'a'.repeat(41)}, {name: 'bad\nname'}, {rules: {...input.rules, fireIntervalMs: 79}}, {rules: {...input.rules, disableShootingSound: 1}}]) {
     assert.throws(() => validatePreset({...input, ...changed}), {code: 'PRESETS_INVALID'});
   }
 });

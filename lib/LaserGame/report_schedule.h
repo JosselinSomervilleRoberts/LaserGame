@@ -1,6 +1,16 @@
 #pragma once
 #include "protocol.h"
 namespace lasergame {
+class ChangeReport {
+ public:
+  void mark(uint32_t value,uint32_t now){seen=true;last=value;at=now;}
+  bool due(uint32_t value,uint32_t now,uint32_t interval=100) {
+    if(seen&&(value==last||!elapsed(now,at,interval)))return false;
+    mark(value,now);return true;
+  }
+ private:
+  uint32_t last=0,at=0;bool seen=false;
+};
 // One due metadata report per serviced loop. Startup reports are staggered;
 // changed gameplay state can mark its slot and bypass the background cadence.
 template <uint8_t Count>
@@ -27,8 +37,11 @@ class ReportSchedule {
       cursor = (cursor + 1) % Count;
       if (!periods[candidate]) continue;
       const bool seen = initialized & (uint32_t(1) << candidate);
+      // Repeat immutable startup metadata promptly if its first packet is lost,
+      // then use its longer quiet cadence. Gameplay periods are unchanged.
+      const uint16_t period=periods[candidate]>5000&&!elapsed(now,started,20000)?5000:periods[candidate];
       if (!elapsed(now, seen ? last[candidate] : started,
-                   seen ? periods[candidate] : offset + uint32_t(candidate) * 120))
+                   seen ? period : offset + uint32_t(candidate) * 120))
         continue;
       mark(candidate, now);
       slot = candidate;

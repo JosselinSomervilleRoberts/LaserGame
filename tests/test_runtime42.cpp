@@ -16,6 +16,10 @@ Mac target42(uint8_t id) {
 }
 int main() {
   GameRules score, lives = GameRules::preset(GameMode42::Lives);
+  assert(score.irCorrection()&&lives.irCorrection()&&!score.unsafeIr()&&!lives.unsafeIr());
+  GameRules savedStrict=score;savedStrict.flags&=~uint8_t(64);
+  uint8_t strictBytes[32];encodeRules41(strictBytes,savedStrict);GameRules strictRoundTrip;
+  assert(decodeRules41(strictBytes,sizeof(strictBytes),strictRoundTrip)&&!strictRoundTrip.irCorrection());
   assert(score.valid() && score.minutes == 20 && score.lives == 255 && lives.valid() &&
          lives.minutes == 0 && lives.lives == 5);
   assert(!score.holdToFire());
@@ -45,9 +49,9 @@ int main() {
   GameRules decodedHeld;
   assert((heldBytes[13] & 8) && decodeRules41(heldBytes, 32, decodedHeld) &&
          decodedHeld.holdToFire());
-  held.flags |= 64;
+  held.flags |= 128;
   assert(!held.valid());
-  held.flags &= ~64;
+  held.flags &= ~128;
   TriggerGate42 gate;
   RuntimeState42 heldState;
   heldState.begin(11, held, 0);
@@ -74,7 +78,7 @@ int main() {
   for (uint32_t now = 0; now <= 2000; now += 4)
     if (rapidGate.poll(true, true, true) && heldState.canFire(held, now))
       heldState.shotCompleted(held, now);
-  assert(heldState.shots == 17);  // Held rapid fire still respects the 120-ms physical floor.
+  assert(heldState.shots == 26);  // Held rapid fire respects the 80-ms IR14 floor.
   heldState.begin(13, held, 0);
   heldState.ammo = 0;
   TriggerGate42 emptyGate;
@@ -91,8 +95,8 @@ int main() {
   assert(!state.canFire(lives, 1119) && state.canFire(lives, 1120));
   state.cheats = 4;
   lives.fireIntervalMs = 5000;
-  assert(!state.canFire(lives, 1119) && state.canFire(lives, 1120));
-  lives.fireIntervalMs = 119;
+  assert(!state.canFire(lives, 1079) && state.canFire(lives, 1080));
+  lives.fireIntervalMs = 79;
   assert(!state.canFire(lives, 2000));
   lives.fireIntervalMs = 120;
   state.kill(lives, 1200);
@@ -115,6 +119,13 @@ int main() {
     state.kill(score, i * 9000);
     assert(state.tick(score, i * 9000 + 8000) && state.budget == 255);
   }
+  state.begin(7, score, 0);
+  GameRules inherited=score;inherited.lives=10;
+  state.begin(8,inherited,0);assert(state.budget==255);
+  for(int death=0;death<20;++death){state.kill(inherited,death*9000);assert(state.budget==255);state.tick(inherited,death*9000+8000);assert(state.alive&&state.budget==255);}
+  state.alive=false;state.budget=0;state.action=ActionKind42::None;state.timer.cancel();
+  assert(state.normalizeScoreBudget(inherited,200000)&&state.budget==255&&!state.alive);
+  assert(!state.tick(inherited,207999));assert(state.tick(inherited,208000)&&state.alive);
   state.begin(7, score, 0);
   state.reload(score, 100);
   assert(state.timer.left(500) == 1600);
@@ -157,10 +168,10 @@ int main() {
          unlimited.shots == UINT32_MAX);
   // Compare all legal CRC-encoded NEC words against the pinned actual tick/gap model.
   uint32_t maximum = 0;
-  for (uint8_t player = 1; player <= 9; ++player)
-    for (uint8_t team = 0; team < 8; ++team)
+  for (uint8_t player = 1; player <= kPlayers; ++player)
+    for (uint8_t team = 0; team < kTeams; ++team)
       for (uint8_t role = 1; role <= 2; ++role)
-        for (uint8_t weapon = 0; weapon <= 3; ++weapon)
+        for (uint8_t weapon = 0; weapon <= 1; ++weapon)
           for (uint8_t seq = 0; seq < 16; ++seq)
             for (uint8_t channel = weapon ? 0 : 1; channel <= (weapon ? 0 : 13); ++channel) {
               const uint32_t word = encodeShot(player, weapon, role, team, channel, seq);

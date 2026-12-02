@@ -5,8 +5,11 @@ import {createPreviewServer,waitForUsbMain} from '../scripts/preview.mjs';
 import {validateHost} from '../scripts/real-source.mjs';
 import {createDemoSource} from '../web/demo.mjs';
 const createServer=handler=>httpServer((request,response)=>{if(request.url==='/api/monitor'){response.writeHead(404);response.end('Not found');return;}return handler(request,response);});
-async function listen(t,s){await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>s.close(r)));return 'http://127.0.0.1:'+s.address().port;}
+async function listen(t,s){await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>{s.closeAllConnections();return new Promise(r=>s.close(r));});return 'http://127.0.0.1:'+s.address().port;}
 const post=(url,data,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1',...headers},body:JSON.stringify(data)});
+test('LCD icon modules are served locally so the dashboard can start without a CDN',async t=>{
+  const url=await listen(t,createPreviewServer());for(const path of ['/lcd-icons.mjs','/lcd-icon-view.mjs']){const response=await fetch(url+path);assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/javascript/);assert.match(await response.text(),/export /);}
+});
 test('USB waits for discovery on the same handle and promotes exactly once',async t=>{
   const calls=[];let reads=0;
   const usb={request:async(path,options)=>{calls.push({path,...options});if(path==='/api/session')return {status:202,text:'{}'};return {status:200,text:JSON.stringify({demo:false,protocol:5,hostPlayer:5,devices:[],mainReady:++reads>=2})};},close(){}};

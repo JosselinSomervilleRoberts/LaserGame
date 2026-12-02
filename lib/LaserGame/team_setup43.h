@@ -1,9 +1,11 @@
 #pragma once
 #include "game_profile.h"
+#include "radio_reports.h"
 
 namespace lasergame {
 constexpr uint8_t kPolicyMarker43 = 0x80;
 constexpr uint32_t kTicketMax43 = 0xffffff;
+constexpr uint16_t kSetupMask48=uint16_t((1u<<kPlayers)-1u);
 inline bool verifiedSelfJob43(bool sameHost, bool selfMain, uint32_t token, uint32_t reported,
                               uint32_t before, uint32_t after, bool migrated) {
   return sameHost && selfMain && token && token == reported &&
@@ -24,7 +26,7 @@ struct SetupState43 {
   uint16_t mask = 0;
   uint32_t requestId = 0, at = 0;
   bool valid() const {
-    if (mask & ~uint16_t(511) || errorCode > 6 || (busy && failed)) return false;
+    if (mask & ~kSetupMask48 || errorCode > 6 || (busy && failed)) return false;
     if (!known) return !busy && !failed && !errorCode && !mask && !requestId;
     return busy     ? !errorCode && mask && requestId
            : failed ? errorCode && mask && requestId
@@ -47,12 +49,24 @@ struct SetupState43 {
     return true;
   }
   Packet packet(uint32_t generation) const {
-    if (!known || !valid() || !generation) return Packet();
+    if (!known || !valid() || !generation || (mask&~uint16_t(511))) return Packet();
     Packet out(SetupReport43, 0x80000000u | mask | (busy ? 512u : 0) | (failed ? 1024u : 0) |
                                   (uint32_t(errorCode) << 11) | ((requestId >> 16) << 14));
     out.term = generation;
     out.inSession(uint16_t(requestId));
     return out;
+  }
+  bool decode48(const RadioReport47& report,uint32_t now){
+    if(report.packet.idMessage!=kSetupReport48||!validReport47(report))return false;
+    SetupState43 next;next.known=true;next.mask=report.packet.value&kSetupMask48;
+    next.busy=report.packet.value&(1u<<15);next.failed=report.packet.value&(1u<<16);
+    next.errorCode=(report.packet.value>>17)&7;next.requestId=profileRead32(report.extra);next.at=now;
+    if(!next.valid())return false;*this=next;return true;
+  }
+  RadioReport47 report48(uint32_t generation)const{
+    RadioReport47 out;if(!known||!valid()||!generation)return out;
+    out.packet=Packet(kSetupReport48,0x80000000u|mask|(uint32_t(busy)<<15)|(uint32_t(failed)<<16)|(uint32_t(errorCode)<<17));
+    out.packet.term=generation;out.packet.inSession(uint16_t(requestId));profileWrite32(out.extra,requestId);return out;
   }
 };
 struct SetupJournal43 {
@@ -60,7 +74,7 @@ struct SetupJournal43 {
   uint16_t mask = 0;
   uint8_t phase = 0, errorCode = 0;
   bool valid() const {
-    return issued <= kTicketMax43 && !(mask & ~uint16_t(511)) && phase <= 4 && errorCode <= 6 &&
+    return issued <= kTicketMax43 && !(mask & ~kSetupMask48) && phase <= 4 && errorCode <= 6 &&
            (phase == 0 || phase == 4 ? !requestId && !mask && !errorCode
             : phase == 1             ? requestId && mask && !errorCode
             : phase == 2             ? requestId && !mask && !errorCode
@@ -101,20 +115,9 @@ struct SetupJournal43 {
   }
 };
 inline bool validFfa43(const uint8_t* bytes, size_t size, uint16_t& mask) {
-  if (!bytes || size != 11) return false;
+  if (!bytes || size != size_t(kPlayers)+2) return false;
   mask = profileRead16(bytes);
-  if (!mask || (mask & ~uint16_t(511))) return false;
-  uint8_t seen = 0, count = 0;
-  for (uint8_t slot = 0; slot < 9; ++slot) {
-    const uint8_t team = bytes[2 + slot];
-    if (mask & (1u << slot)) {
-      if (team > 7 || (seen & (1u << team))) return false;
-      seen |= 1u << team;
-      ++count;
-    } else if (team != 255)
-      return false;
-  }
-  return count <= 8;
+  return validTeamAssignments48(mask,bytes+2,true);
 }
 class TeamSetup43 {
  public:
@@ -123,14 +126,15 @@ class TeamSetup43 {
   uint32_t generation = 0, catalogRevision = 0, ticket = 0;
   bool begin(uint8_t owner, uint32_t term, uint32_t revision, uint32_t request, uint16_t pending,
              const uint8_t* desired, uint32_t reserved, uint32_t now) {
-    if (state.busy || !owner || owner > 9 || !term || !revision || !request || !pending ||
-        (pending & ~uint16_t(511)) || !reserved || reserved > kTicketMax43 || !desired)
+    if (state.busy || !validPlayer48(owner) || !term || !revision || !request || !pending ||
+        (pending & ~kSetupMask48) || !reserved || reserved > kTicketMax43 || !desired)
       return false;
+    if(!validTeamAssignments48(pending,desired,false))return false;
     main = owner;
     generation = term;
     catalogRevision = revision;
     ticket = reserved;
-    memcpy(teams, desired, 9);
+    memcpy(teams, desired, kPlayers);
     state = SetupState43();
     state.known = state.busy = true;
     state.mask = pending;
@@ -158,8 +162,8 @@ class TeamSetup43 {
       fail(SetupTimeout43);
       return false;
     }
-    while (slot < 9 && !(state.mask & (1u << slot))) ++slot;
-    if (slot >= 9) {
+    while (slot < kPlayers && !(state.mask & (1u << slot))) ++slot;
+    if (slot >= kPlayers) {
       state.busy = false;
       return false;
     }
@@ -180,13 +184,13 @@ class TeamSetup43 {
     return true;
   }
   bool acknowledge(const Mac& from, const Packet& packet, uint32_t now) {
-    if (!state.busy || slot >= 9 || !sent || elapsed(now, state.at, 20000) ||
+    if (!state.busy || slot >= kPlayers || !sent || elapsed(now, state.at, 20000) ||
         elapsed(now, first, 2000) || from != gunMac(slot + 1) || packet.idMessage != TeamAck43 ||
         packet.reserved[0] != 5 || packet.term != generation || packet.session() ||
-        packet.value >> 8 != ticket || !(packet.value & kPolicyMarker43) || (packet.value & 64) ||
-        uint8_t(packet.value & 7) != teams[slot])
+        packet.value >> 8 != ticket || !(packet.value & kPolicyMarker43) ||
+        uint8_t(packet.value & 15) != teams[slot])
       return false;
-    const uint8_t status = (packet.value >> 3) & 7;
+    const uint8_t status = (packet.value >> 4) & 7;
     if (status > 4) return false;
     if (status) {
       fail(status == 3 ? SetupStorage43 : SetupRejected43);
@@ -201,7 +205,7 @@ class TeamSetup43 {
   }
 
  private:
-  uint8_t teams[9] = {}, slot = 0, attempts = 0;
+  uint8_t teams[kPlayers] = {}, slot = 0, attempts = 0;
   uint32_t first = 0, last = 0;
   bool sent = false;
 };

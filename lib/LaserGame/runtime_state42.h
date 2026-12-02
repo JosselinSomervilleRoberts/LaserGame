@@ -93,7 +93,7 @@ struct RuntimeState42 {
     disabled = adminPaused = globalPaused = false;
     if (baseline > localRevision) localRevision = baseline;
     globalRevision = baseline;
-    budget = rules.livesMode() ? rules.lives - 1 : rules.lives;
+    budget = rules.livesMode() ? rules.lives - 1 : 255;
     ammo = rules.ammoMax;
     shots = 0;
     shotRevision = 1;
@@ -112,6 +112,7 @@ struct RuntimeState42 {
   }
   void kill(const GameRules& rules, uint32_t now) {
     if (!started || !alive) return;
+    if(!rules.livesMode())budget=255;
     alive = false;
     ammo = 0;
     action = budget ? ActionKind42::Respawn : ActionKind42::None;
@@ -121,7 +122,8 @@ struct RuntimeState42 {
   }
   void revive(const GameRules& rules, uint32_t now) {
     if (!started || alive) return;
-    if (budget && !(rules.mode == 0 && budget == 255)) --budget;
+    if(!rules.livesMode())budget=255;
+    else if(budget)--budget;
     alive = true;
     ammo = rules.ammoMax;
     action = ActionKind42::None;
@@ -135,8 +137,17 @@ struct RuntimeState42 {
     timer.start(rules.reloadMs, now);
     timer.pause(false, now);
   }
+  bool normalizeScoreBudget(const GameRules& rules,uint32_t now) {
+    if(!started||rules.livesMode())return false;
+    bool changed=budget!=255;budget=255;
+    if(!alive&&action==ActionKind42::None&&!timer.active){
+      action=ActionKind42::Respawn;timer.start(rules.respawnMs,now);timer.pause(blocked(),now);changed=true;
+    }
+    return changed;
+  }
   bool tick(const GameRules& rules, uint32_t now) {
-    if (blocked() || !started || !timer.active || timer.left(now)) return false;
+    const bool repaired=normalizeScoreBudget(rules,now);
+    if (blocked() || !started || !timer.active || timer.left(now)) return repaired;
     if (action == ActionKind42::Respawn)
       revive(rules, now);
     else if (action == ActionKind42::Reload) {

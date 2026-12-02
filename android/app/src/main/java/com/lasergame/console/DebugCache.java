@@ -26,7 +26,7 @@ final class DebugCache {
 
   synchronized void update(JSONObject snapshot, String at) throws Exception {
     JSONArray input = snapshot.getJSONArray("devices"), next = new JSONArray();
-    if (input.length() > 40)
+    if (input.length() > 48)
       throw new IllegalArgumentException("Too many diagnostic devices");
     for (int i = 0; i < input.length(); i++) {
       JSONObject device = input.getJSONObject(i);

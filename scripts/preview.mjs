@@ -14,6 +14,7 @@ import {AutoConnection} from './auto-connection.mjs';
 import {GameHistory} from './game-history.mjs';
 import {RulePresets} from './rule-presets.mjs';
 import {syncEquipment} from './sync-equipment.mjs';
+import {syncLcdIcons} from './sync-lcd-icons.mjs';
 await syncEquipment();
 export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=15000,wait=pause,now=()=>performance.now()}={}) {
   let data=initial;
@@ -36,12 +37,12 @@ export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=1500
   }
   check();return data;
 }
-export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined}={}) {
+export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
   let real=null;
   let lastValidated=null,lastCapturedAt=null,commandBusy=false;
   const debugEvents=[];
   let updateSource=null;
-  const updater=makeUpdater({binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
+  const updater=makeUpdater({initialJob:initialUpdateJob,binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
     if(!updateSource||real!==updateSource||data.hostPlayer!==updateSource.player||data.mainPlayer!==data.hostPlayer)
       throw new ConnectionError('SOURCE_CHANGED','Verified Main does not match the selected connection');
     validateSnapshot(200,JSON.stringify(data));learn(data,updateSource);clearPoll();auto.noteVerifiedRoute();
@@ -57,7 +58,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     port:real.usb?.port??null,hostPlayer:real.player??null,ssid:real.ssid??null}:null;
   const healthy=()=>!!real&&!real.usb?.closed&&(updater.active()||now()-(real.lastSeenAt??-Infinity)<5000);
   const learn=(data,source)=>{
-    source.controlVersion=[1,2,3].includes(data.controlVersion)?data.controlVersion:0;source.controlReady43=gameControlReady43(data);source.mainPlayer=data.mainPlayer;source.mainTerm=data.mainTerm;source.lastSeenAt=now();source.diagnosticOnly=false;source.monitoringError=null;
+    source.controlVersion=[1,2,3,4].includes(data.controlVersion)?data.controlVersion:0;source.controlReady43=gameControlReady43(data);source.mainPlayer=data.mainPlayer;source.mainTerm=data.mainTerm;source.lastSeenAt=now();source.diagnosticOnly=false;source.monitoringError=null;
     source.ssid=source.kind==='home'&&data.home?.connected?data.home.ssid??null:source.kind==='gun'?data.ap?.ssid??null:null;
     lastValidated=structuredClone(data);lastCapturedAt=new Date().toISOString();
     for(const event of data.events??[]){const key=[event.from,event.id,event.match,event.at,event.term,event.value].join(':');
@@ -89,7 +90,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         // A discovered API can be alive while its large feed cannot allocate.
         // Keep only a restricted, identity-proved Main connection for repair.
         const expected=input.expectedHostPlayer??candidate.player??(await discover()).find(gun=>gun.origin===candidate.origin)?.player;check();
-        if(!Number.isInteger(expected)||expected<1||expected>9)throw error;
+        if(!Number.isInteger(expected)||expected<1||expected>15)throw error;
         const reply=await requestHost(candidate,'/api/relay');check();
         let small;try{small=JSON.parse(reply.text);}catch{throw error;}
         const self=small.device,cache=small.cache,relay=small.relay;
@@ -104,7 +105,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         return route();
       }
       check();
-      if(modern&&(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>9))throw new ConnectionError('INVALID_RESPONSE','Source did not report a valid gun identity');
+      if(modern&&(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>15))throw new ConnectionError('INVALID_RESPONSE','Source did not report a valid gun identity');
       if(candidate.usb&&!candidate.claimedMain){
         data=await waitForUsbMain(candidate.usb,data,{active,timeoutMs:modern?8000:15000});check();
         if(!Number.isInteger(data.mainPlayer)||data.mainPlayer!==data.hostPlayer){const claimed=await candidate.usb.request('/api/session',{method:'POST',body:'action=main'});
@@ -174,7 +175,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       pollInFlight=job;return job.promise;
     }
   };
-  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript'],'/control-wire.mjs':['control-wire.mjs','text/javascript'],'/arena.mjs':['arena.mjs','text/javascript'],'/history.mjs':['history.mjs','text/javascript'],'/equipment-config.mjs':['equipment-config.mjs','text/javascript']};
+  const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/transport.mjs':['transport.mjs','text/javascript'],'/updates.mjs':['updates.mjs','text/javascript'],'/model.mjs':['model.mjs','text/javascript'],'/demo.mjs':['demo.mjs','text/javascript'],'/control-wire.mjs':['control-wire.mjs','text/javascript'],'/arena.mjs':['arena.mjs','text/javascript'],'/history.mjs':['history.mjs','text/javascript'],'/timeline.mjs':['timeline.mjs','text/javascript'],'/equipment-config.mjs':['equipment-config.mjs','text/javascript'],'/lcd-icons.mjs':['lcd-icons.mjs','text/javascript'],'/lcd-icon-view.mjs':['lcd-icon-view.mjs','text/javascript']};
   const server=createServer(async(request,response)=>{
     response.setHeader('Cache-Control','no-store');
     const path=new URL(request.url,'http://localhost').pathname;
@@ -184,6 +185,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       try{
         // Roster edits take effect on refresh; this never contacts equipment.
         if(path==='/equipment-config.mjs')await syncEquipment();
+        if(path==='/lcd-icons.mjs')syncLcdIcons();
         const [name,type]=assets[path];reply(200,readFileSync(new URL('../web/'+name,import.meta.url)),type);
       }catch(error){failure(503,error);}return;
     }
@@ -208,16 +210,16 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       try{
         if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to a gun first');
         if(updater.active())throw new ConnectionError('UPDATE_IN_PROGRESS','Finish firmware updates before sending controls');
-        if(real.controlVersion!==3||!real.controlReady43)throw new ConnectionError('UPGRADE_REQUIRED','Install firmware 4.3 with the eight-team policy for game controls');
+        if(real.controlVersion!==4||!real.controlReady43)throw new ConnectionError('UPGRADE_REQUIRED','Install firmware 4.8 with the fifteen-player policy for game controls');
         if((request.headers['content-type']??'').split(';')[0].trim().toLowerCase()!==CONTROL_MIME)throw new ConnectionError('INVALID_REQUEST','Packed control content type required');
         if(commandBusy)throw new ConnectionError('COMMAND_PENDING','A command is already pending');commandBusy=true;ownsCommand=true;
         const source=real,epoch=connectionGeneration,modeEpoch=auto.generation,mainPlayer=source.mainPlayer,mainTerm=source.mainTerm;
         bodyDeadline=setTimeout(()=>request.destroy(new ConnectionError('COMMAND_BODY_TIMEOUT','Incomplete command body expired; nothing was sent')),3000);
         const chunks=[];let length=0;for await(const chunk of request){length+=chunk.length;if(length>148){reply(413,'Control frame too large');return;}chunks.push(chunk);}
         clearTimeout(bodyDeadline);bodyDeadline=null;
-        if(real!==source||connectionGeneration!==epoch||auto.generation!==modeEpoch||source.controlVersion!==3||!source.controlReady43||source.mainPlayer!==mainPlayer||source.mainTerm!==mainTerm||updater.active())throw new ConnectionError('SOURCE_CHANGED','Source or Main changed while receiving the command; nothing was sent');
+        if(real!==source||connectionGeneration!==epoch||auto.generation!==modeEpoch||source.controlVersion!==4||!source.controlReady43||source.mainPlayer!==mainPlayer||source.mainTerm!==mainTerm||updater.active())throw new ConnectionError('SOURCE_CHANGED','Source or Main changed while receiving the command; nothing was sent');
         const bytes=Buffer.concat(chunks,length);let command;
-        try{command=decodeCommand(bytes);if(command.version!==3)throw new Error('Use LGC3 controls');}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
+        try{command=decodeCommand(bytes);if(command.version!==4)throw new Error('Use LGC4 controls');}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
         if(command.mainPlayer!==mainPlayer||command.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','The command was prepared for a different Main; nothing was sent');
         clearPoll();
         const result=source.usb?await source.usb.request(path,{method:'POST',body:bytes}):await requestHost(source,path,{method:'POST',body:bytes});
@@ -241,6 +243,8 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(path==='/api/ota/fleet'&&modifying){try{if(commandBusy)throw new ConnectionError('COMMAND_PENDING','Finish the pending command before updating firmware');if(!real)throw new ConnectionError('NOT_CONNECTED','Connect to the main gun first');const input=JSON.parse(body);
       if(real.diagnosticOnly&&(input.repairMain!==true||input.expectedHostPlayer!==real.player||input.keys?.length!==1||input.keys[0]!=='gun:'+real.player))throw new ConnectionError('MONITORING_UNAVAILABLE','Only the identified Main can be repaired while its feed is unavailable');
       if(!updater.active()){updateSource=real;clearPoll();}reply(202,JSON.stringify(await updater.start(input)),'application/json');}catch(error){failure(502,error);}return;}
+    if(path==='/api/ota/stop'&&modifying){try{reply(200,JSON.stringify(await updater.stop(JSON.parse(body))),'application/json');}catch(error){failure(409,error);}return;}
+    if(path==='/api/ota/clear'&&modifying){try{reply(200,JSON.stringify(updater.clearFailures()),'application/json');}catch(error){failure(409,error);}return;}
     if(modifying&&updater.active()){failure(409,new ConnectionError('UPDATE_IN_PROGRESS','Finish the firmware update before changing connections or sending controls'));return;}
     if(path==='/api/refresh'&&modifying){try{const input=body?JSON.parse(body):{};reply(200,JSON.stringify(auto.configure({...auto.options,confirmReset:input.confirmReset??auto.options.confirmReset,refresh:true})),'application/json');}catch(error){failure(409,error);}return;}
     if(commandBusy&&modifying&&['/api/connect','/api/refresh','/api/disconnect','/api/control','/api/match'].includes(path)){failure(409,new ConnectionError('COMMAND_PENDING','Finish the pending command before changing source'));return;}
@@ -279,6 +283,8 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   let hostPlayer=1;
-  try{const config=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=config.match(/^\s*#define\s+LASERGAME_HOST_PLAYER\s+([1-9])\s*$/m);if(match)hostPlayer=Number(match[1]);}catch{}
-  createPreviewServer({hostPlayer}).listen(8766,'127.0.0.1',()=>console.log('LaserGame console · http://127.0.0.1:8766 · Auto selects available equipment'));
+  try{const config=readFileSync(new URL('../config/secrets.h',import.meta.url),'utf8');const match=config.match(/^\s*#define\s+LASERGAME_HOST_PLAYER\s+([1-9]|1[0-5])\s*$/m);if(match)hostPlayer=Number(match[1]);}catch{}
+  let initialUpdateJob=null;
+  if(process.env.LASERGAME_RESTORE_OUTCOME){try{const text=readFileSync(process.env.LASERGAME_RESTORE_OUTCOME,'utf8');if(text.length<=65536)initialUpdateJob=JSON.parse(text);}catch{}}
+  createPreviewServer({hostPlayer,initialUpdateJob}).listen(8766,'127.0.0.1',()=>console.log('LaserGame console · http://127.0.0.1:8766 · Auto selects available equipment'));
 }

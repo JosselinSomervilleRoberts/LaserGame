@@ -111,7 +111,7 @@ final class RulePresets {
     wire.put(11, (byte) (rules.getString("mode").equals("lives") ? 1 : 0));
     wire.put(12, (byte) rules.getInt("lives"));
     String[] flags = {"lights", "friendlyFire", "ammoUnlimited", "holdToFire",
-        "disableShootingSound", "disableKillConfirmationSound"};
+        "disableShootingSound", "disableKillConfirmationSound", "irCorrection", "unsafeIr"};
     int mask = 0;
     for (int i = 0; i < flags.length; i++)
       if (rules.getBoolean(flags[i]))
@@ -148,6 +148,8 @@ final class RulePresets {
                            .put("holdToFire", false)
                            .put("disableShootingSound", false)
                            .put("disableKillConfirmationSound", false)
+                           .put("irCorrection", true)
+                           .put("unsafeIr", false)
                            .put("killFront", 100)
                            .put("killBack", 100)
                            .put("deathFront", -50)

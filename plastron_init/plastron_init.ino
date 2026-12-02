@@ -14,7 +14,7 @@ void setup() {
   Serial.begin(115200);
   static_assert(kTargetId >= 1 && kTargetId <= 254 && kSiblingId >= 1 && kSiblingId <= 254 && kTargetId != kSiblingId, "Invalid target pair IDs");
   static_assert(kPosition == 1 || kPosition == 2, "Position must be 1 or 2");
-  static_assert(kHue % 32 == 0, "Hue must be a team color");
+  static_assert(kHue % 16 == 0, "Hue must be a team color");
   EEPROM.begin(256);
   for (int i = 0; i < 256; ++i) EEPROM.write(i, 0);
   const uint8_t self[] = {0x32,0x32,0x32,0x32,0x50,kTargetId};

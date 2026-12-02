@@ -18,8 +18,8 @@ void publishSetup43() {
   fieldConsole.setup43.at = millis();
   fieldConsole.setupMain43 = fieldConsole.role.id;
   fieldConsole.setupGeneration43 = fieldConsole.role.generation;
-  const Packet report = fieldConsole.setup43.packet(fieldConsole.role.generation);
-  if (report.idMessage) radio.broadcast(report);
+  const auto report = fieldConsole.setup43.report48(fieldConsole.role.generation);
+  if (report.packet.idMessage) radio.broadcastReport(report);
 }
 lasergame::CommandResult41 assignTeamCommand43(const lasergame::ControlView41& c) {
   using namespace lasergame;
@@ -27,22 +27,22 @@ lasergame::CommandResult41 assignTeamCommand43(const lasergame::ControlView41& c
   const uint32_t now = millis();
   if (!admin) return {409, AckNotMain41, 0};
   if (setupJob43.state.busy) return {409, AckBusy41, 0};
-  if (c.payload[0] > 7) return {400, AckInvalid41, 0};
+  if (!validPlayer48(c.target)||c.size!=1||!c.payload||c.payload[0]>=kTeams) return {400, AckInvalid41, 0};
   if (c.expectedRevision != fieldConsole.arena.teamsRevision())
     return {409, AckConflict41, fieldConsole.arena.teamsRevision()};
   const auto* d = fieldConsole.fleet.find(gunMac(c.target));
-  if (!d || !d->statusFresh(now) || d->firmware < 403 || !d->hasAction ||
-      elapsed(now, d->actionAt, 4000) || !d->adminRevision ||
+  if (!d || !d->statusFresh(now) || d->firmware < 408 || !d->gun().hasAction ||
+      elapsed(now, d->gun().actionAt, 4000) || !d->gun().adminRevision ||
       d->mainPlayer != fieldConsole.role.id || d->mainGeneration != fieldConsole.role.generation ||
-      elapsed(now, d->capabilitiesAt, 4000))
+      !fieldConsole.fleet.capabilitiesFresh47(fieldConsole.reporting47,*d,now))
     return {409, AckUnavailable41, 0};
   const bool playing = d->status & (1u << 10);
   if (playing && !d->match) return {409, AckConflict41, 0};
-  if (((d->status >> 13) & 7) == c.payload[0] && (d->actionFlags & ActionTeamConfirmed41))
-    return {200, AckOk41, d->adminRevision};
+  if (gunStatusTeam48(d->status) == c.payload[0] && (d->gun().actionFlags & ActionTeamConfirmed41))
+    return {200, AckOk41, d->gun().adminRevision};
   if (fieldConsole.commands.items[c.target - 1].remaining) return {409, AckBusy41, 0};
   uint32_t ticket;
-  if (!reserveTicket43(d->adminRevision, ticket)) return {500, AckStorage41, 0};
+  if (!reserveTicket43(d->gun().adminRevision, ticket)) return {500, AckStorage41, 0};
   return fieldConsole.queueCommand(c.target,
                                    Packet(TeamAssign43, (ticket << 8) | 128 | c.payload[0])
                                        .inSession(playing ? d->match : 0),
@@ -64,20 +64,20 @@ lasergame::CommandResult41 beginFfa43(const lasergame::ControlView41& c) {
     return {409, AckConflict41, fieldConsole.arena.teamsRevision()};
   uint16_t changed = 0;
   uint32_t minimum = game42.localRevision;
-  for (uint8_t id = 1; id <= 9; ++id)
+  for (uint8_t id = 1; id <= kPlayers; ++id)
     if (mask & (1u << (id - 1))) {
       const auto* d = fieldConsole.fleet.find(gunMac(id));
-      if (!d || !d->statusFresh(now) || d->firmware < 403 || !d->hasAction ||
-          elapsed(now, d->actionAt, 4000) || !d->adminRevision || (d->status & (1u << 10)) ||
+      if (!d || !d->statusFresh(now) || d->firmware < 408 || !d->gun().hasAction ||
+          elapsed(now, d->gun().actionAt, 4000) || !d->gun().adminRevision || (d->status & (1u << 10)) ||
           d->mainPlayer != fieldConsole.role.id ||
           d->mainGeneration != fieldConsole.role.generation ||
-          elapsed(now, d->capabilitiesAt, 4000) ||
+          !fieldConsole.fleet.capabilitiesFresh47(fieldConsole.reporting47,*d,now) ||
           !d->readyForMain(fieldConsole.role.id, fieldConsole.role.generation, now))
         return {409, AckUnavailable41, 0};
-      if (d->teamsRevision != c.expectedRevision) return {409, AckConflict41, d->teamsRevision};
+      if (d->gun().teamsRevision != c.expectedRevision) return {409, AckConflict41, d->gun().teamsRevision};
       if (fieldConsole.commands.items[id - 1].remaining) return {409, AckBusy41, 0};
-      if (d->adminRevision > minimum) minimum = d->adminRevision;
-      if (((d->status >> 13) & 7) != c.payload[1 + id] || !(d->actionFlags & ActionTeamConfirmed41))
+      if (d->gun().adminRevision > minimum) minimum = d->gun().adminRevision;
+      if (gunStatusTeam48(d->status) != c.payload[1 + id] || !(d->gun().actionFlags & ActionTeamConfirmed41))
         changed |= 1u << (id - 1);
     }
   if (!changed) {
@@ -132,7 +132,7 @@ void serviceSetup43(uint32_t now) {
     setupFinishedPersist43 = true;
     publishSetup43();
   }
-  if (admin && elapsed(now, lastSetupReport43, 1000)) {
+  if (admin && elapsed(now, lastSetupReport43, 1500)) {
     publishSetup43();
     lastSetupReport43 = now;
   }
@@ -141,7 +141,7 @@ void applyTeamAssignment43(const lasergame::Received& event) {
   using namespace lasergame;
   const Packet& packet = event.packet;
   const uint32_t revision = packet.value >> 8;
-  const uint8_t team = packet.value & 7;
+  const uint8_t team = packet.value & 15;
   uint8_t status = 0;
   if (!fieldConsole.role.controls(event.from, packet)) return;
   if (!teamAssignmentScope42(started, scores.match, packet.session()))
@@ -151,7 +151,7 @@ void applyTeamAssignment43(const lasergame::Received& event) {
     status = 2;
   else if (revision > game42.localRevision && !setLocalTeam41(team, true, revision))
     status = 3;
-  Packet ack(TeamAck43, (revision << 8) | 128 | team | (uint32_t(status) << 3));
+  Packet ack(TeamAck43, (revision << 8) | 128 | team | (uint32_t(status) << 4));
   ack.term = fieldConsole.role.generation;
   ack.inSession(packet.session());
   radio.send(event.from, ack);

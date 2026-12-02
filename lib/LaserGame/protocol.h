@@ -7,11 +7,17 @@
 #include "version.h"
 
 namespace lasergame {
+constexpr uint16_t kRelayStoppedAssertion=0x4f54;
 constexpr uint8_t kChannel = 1;
-constexpr uint8_t kPlayers = 9;
+constexpr uint8_t kPlayers = 15,kTeams=16,kUnknownPlayer=0;
 constexpr uint8_t kProtocolVersion = 5;
 constexpr uint8_t kScoreSchema = 4;
-constexpr uint32_t kHeartbeatMs = 300;
+constexpr uint32_t kHeartbeatMs = 500;
+constexpr uint32_t kLobbyHeartbeatMs = 1000;
+constexpr uint8_t kKitReport47=150;
+constexpr uint32_t kPingRepairMs = 150;
+constexpr uint32_t kPingStateMarker = 0x40000000;
+constexpr uint32_t kTargetStateMask=0x3ffffu;
 constexpr uint32_t kRetryMs = 1000;
 constexpr uint32_t kTimeoutMs = 3000;
 constexpr uint32_t kPairingMs = 10000;
@@ -42,8 +48,20 @@ inline Mac gatewayMac() {
   return Mac(bytes);
 }
 inline Mac hostMac() { return gunMac(LASERGAME_HOST_PLAYER); }
+inline bool validPlayer48(uint8_t player){return player>=1&&player<=kPlayers;}
+inline bool validTeamAssignments48(uint16_t mask,const uint8_t* desired,bool strictUnselected){
+  if(!desired||!mask||(mask&~uint16_t((1u<<kPlayers)-1u)))return false;
+  uint16_t seen=0;
+  for(uint8_t slot=0;slot<kPlayers;++slot){const uint8_t team=desired[slot];
+    if(mask&(1u<<slot)){if(team>=kTeams||(seen&(1u<<team)))return false;seen|=1u<<team;}
+    else if(strictUnselected&&team!=255)return false;
+  }
+  return true;
+}
+inline uint8_t teamHue48(uint8_t team){return ((team&7)*32)|((team&8)?16:0);}
+inline uint8_t gunStatusTeam48(uint32_t status){return (status>>13)&15;}
 inline bool isGun(const Mac& mac) {
-  return mac.bytes[5] >= 1 && mac.bytes[5] <= kPlayers && mac == gunMac(mac.bytes[5]);
+  return validPlayer48(mac.bytes[5]) && mac == gunMac(mac.bytes[5]);
 }
 inline bool isTarget(const Mac& mac) {
   return mac.bytes[0] == 0x32 && mac.bytes[1] == 0x32 && mac.bytes[2] == 0x32 &&
@@ -160,7 +178,8 @@ enum Message : uint8_t {
   DescriptorAck42 = 137,
   DescriptorRequest42 = 138,
   TeamAssign43=139,TeamAck43=140,SetupReport43=141,
-  BuildIdentity=142,BuildProbe=143 // Optional read-only identity challenge/reply.
+  BuildIdentity=142,BuildProbe=143, // Optional read-only identity challenge/reply.
+  UnsafeHit46=144 // Owner-bound, unattributed IR burst; value is side 1/2.
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {
@@ -184,26 +203,28 @@ inline uint8_t shotCrc8(uint32_t payload) {
 inline uint32_t encodeShot(uint8_t player, uint8_t weapon, uint8_t role, uint8_t team,
                            uint8_t channel = 0, uint8_t sequence = 0) {
   if (!weapon && !channel) channel = kChannel;
-  if (player < 1 || player > kPlayers || weapon > 3 || role < 1 || role > 2 || team > 7 ||
+  if (!validPlayer48(player) || weapon > 1 || role < 1 || role > 2 || team >= kTeams ||
       sequence > 15 || (weapon ? channel != 0 : channel < 1 || channel > 13))
     return 0;
-  const uint32_t payload = player | (uint32_t(team) << 4) | (uint32_t(role - 1) << 7) |
+  // Canonical version3 is internal/radio only: direct player1..15, team0..15,
+  // one shot/pair bit and one role bit. IR remains the same14-bit waveform.
+  const uint32_t payload = player | (uint32_t(team) << 4) | (uint32_t(role - 1) << 9) |
                            (uint32_t(weapon) << 8) | (uint32_t(channel) << 10) |
-                           (uint32_t(sequence) << 14) | (2u << 18);
+                           (uint32_t(sequence) << 14) | (3u << 18);
   return (payload << 12) | (uint32_t(shotCrc8(payload)) << 4) | 0xa;
 }
 inline bool decodeShot(uint64_t value, Shot& shot) {
   if (value > UINT32_MAX || (value & 15) != 0xa) return false;
   const uint32_t payload = uint32_t(value) >> 12;
-  if ((payload >> 18) != 2 || ((value >> 4) & 255) != shotCrc8(payload)) return false;
+  if ((payload >> 18) != 3 || ((value >> 4) & 255) != shotCrc8(payload)) return false;
   Shot next;
   next.player = payload & 15;
-  next.team = (payload >> 4) & 7;
-  next.role = ((payload >> 7) & 1) + 1;
-  next.weapon = (payload >> 8) & 3;
+  next.team = (payload >> 4) & 15;
+  next.role = ((payload >> 9) & 1) + 1;
+  next.weapon = (payload >> 8) & 1;
   next.channel = (payload >> 10) & 15;
   next.sequence = (payload >> 14) & 15;
-  if (next.player < 1 || next.player > kPlayers ||
+  if (!validPlayer48(next.player) ||
       (next.weapon ? next.channel != 0 : next.channel < 1 || next.channel > 13))
     return false;
   shot = next;
@@ -211,20 +232,20 @@ inline bool decodeShot(uint64_t value, Shot& shot) {
 }
 inline bool decodeHit(uint32_t value, Shot& shot, uint8_t& target) {
   target = value >> 30;
-  return (target == 1 || target == 2) && decodeShot((value & 0x3fffffffu) | (2u << 30), shot) &&
+  return (target == 1 || target == 2) && decodeShot((value & 0x3fffffffu) | (3u << 30), shot) &&
          shot.weapon != 0;
 }
 inline bool encodeTeamConfig41(uint8_t team, uint8_t hue, bool friendly, bool confirmed,
                                uint32_t& word) {
-  if (team > 7) return false;
+  if (team >= kTeams) return false;
   word = hue | (uint32_t(team) << 8) | (uint32_t(friendly) << 16) | (uint32_t(confirmed) << 17);
   return true;
 }
 inline bool decodeTeamConfig41(uint32_t word, uint8_t& team, uint8_t& hue, bool& friendly,
                                bool& confirmed) {
-  if (word & ~uint32_t(0x307ff)) return false;
+  if (word & ~uint32_t(0x30fff)) return false;
   hue = word;
-  team = (word >> 8) & 7;
+  team = (word >> 8) & 15;
   friendly = word & (1u << 16);
   confirmed = word & (1u << 17);
   return true;
@@ -237,9 +258,10 @@ inline uint32_t encodeHit(uint32_t value, uint8_t target, uint8_t) {
 
 // Complete target state is resent with heartbeats; lost one-off commands heal.
 inline uint32_t targetState(uint8_t hue, bool teamChosen, bool alive, bool playing, bool lights,
-                            uint8_t team = 0) {
+                            uint8_t team = 0, bool irCorrection = false, bool unsafeIr = false) {
   return hue | (uint32_t(teamChosen) << 8) | (uint32_t(alive) << 9) | (uint32_t(playing) << 10) |
-         (uint32_t(lights) << 11) | (uint32_t(team & 7) << 12);
+         (uint32_t(lights) << 11) | (uint32_t(team & 15) << 12) | (uint32_t(irCorrection) << 16) |
+         (uint32_t(unsafeIr) << 17);
 }
 
 struct Outgoing {
@@ -247,12 +269,15 @@ struct Outgoing {
   Packet packet;
 };
 struct Outbox {
-  Outgoing items[24];
+  // The serviced adapters flush after each receive and tick; worst tested
+  // pairing burst is six. Eight slots retain two of headroom, not 24.
+  static constexpr uint8_t kCapacity=8;
+  Outgoing items[kCapacity];
   uint8_t count = 0;
   uint32_t dropped = 0;
   void send(const Mac& to, uint8_t id, uint32_t value) {
     if (!to.valid()) return;
-    if (count == 24) {
+    if (count == kCapacity) {
       ++dropped;
       return;
     }

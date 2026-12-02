@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.h"
+#include "game_profile.h"
 #include <limits.h>
 
 namespace lasergame {
@@ -14,6 +15,52 @@ struct Scores {
     uint32_t given = 0;
     for (int i = 0; i < kPlayers; ++i) given += uint32_t(givenEnemy[i]) + givenFriendly[i];
     return given <= deaths;
+  }
+  bool validOrEmpty()const{
+    if(match)return valid();
+    if(deaths||enemyDeaths)return false;
+    for(uint8_t i=0;i<kPlayers;++i)if(givenEnemy[i]||givenFriendly[i]||receivedEnemy[i]||receivedFriendly[i])return false;
+    return true;
+  }
+  void encodeLegacy(uint8_t* bytes)const{
+    profileWrite16(bytes,match);profileWrite16(bytes+2,deaths);profileWrite16(bytes+4,enemyDeaths);
+    for(uint8_t i=0;i<9;++i){profileWrite16(bytes+6+i*2,givenEnemy[i]);profileWrite16(bytes+24+i*2,givenFriendly[i]);
+      profileWrite16(bytes+42+i*2,receivedEnemy[i]);profileWrite16(bytes+60+i*2,receivedFriendly[i]);}
+  }
+  bool decodeLegacy(const uint8_t* bytes,size_t size){
+    if(!bytes||size!=78)return false;Scores next;
+    next.match=profileRead16(bytes);next.deaths=profileRead16(bytes+2);next.enemyDeaths=profileRead16(bytes+4);
+    for(uint8_t i=0;i<9;++i){next.givenEnemy[i]=profileRead16(bytes+6+i*2);next.givenFriendly[i]=profileRead16(bytes+24+i*2);
+      next.receivedEnemy[i]=profileRead16(bytes+42+i*2);next.receivedFriendly[i]=profileRead16(bytes+60+i*2);}
+    if(!next.validOrEmpty())return false;*this=next;return true;
+  }
+  bool encodePersistent(uint8_t* eeprom,size_t size)const{
+    if(!eeprom||size<179||!validOrEmpty())return false;
+    const bool extended=size>=kScoreExtensionOffset48+kScoreExtensionBytes48;
+    if(!extended)for(uint8_t i=9;i<kPlayers;++i)if(givenEnemy[i]||givenFriendly[i]||receivedEnemy[i]||receivedFriendly[i])return false;
+    if(extended){const auto* prior=eeprom+kScoreExtensionOffset48;
+      if(!extensionAbsent48(prior,kScoreExtensionBytes48)&&
+         (memcmp(prior,"KD48",4)||prior[6]!=1||prior[7]||profileRead32(prior+60)!=profileCrc41(prior,60)||
+          profileRead32(prior+56)!=profileCrc41(eeprom+101,78)))return false;}
+    encodeLegacy(eeprom+101);
+    if(extended){auto* extra=eeprom+kScoreExtensionOffset48;memcpy(extra,"KD48",4);profileWrite16(extra+4,match);extra[6]=1;extra[7]=0;
+      for(uint8_t i=0;i<6;++i){profileWrite16(extra+8+i*2,givenEnemy[9+i]);profileWrite16(extra+20+i*2,givenFriendly[9+i]);
+        profileWrite16(extra+32+i*2,receivedEnemy[9+i]);profileWrite16(extra+44+i*2,receivedFriendly[9+i]);}
+      profileWrite32(extra+56,profileCrc41(eeprom+101,78));profileWrite32(extra+60,profileCrc41(extra,60));}
+    return true;
+  }
+  bool decodePersistent(const uint8_t* eeprom,size_t size){
+    if(!eeprom||size<179)return false;Scores next;if(!next.decodeLegacy(eeprom+101,78))return false;
+    if(size>=kScoreExtensionOffset48+kScoreExtensionBytes48){const auto* extra=eeprom+kScoreExtensionOffset48;
+      if(!extensionAbsent48(extra,kScoreExtensionBytes48)){
+        if(memcmp(extra,"KD48",4)||extra[6]!=1||extra[7]||profileRead16(extra+4)!=next.match||
+           profileRead32(extra+56)!=profileCrc41(eeprom+101,78)||profileRead32(extra+60)!=profileCrc41(extra,60))return false;
+        for(uint8_t i=0;i<6;++i){next.givenEnemy[9+i]=profileRead16(extra+8+i*2);next.givenFriendly[9+i]=profileRead16(extra+20+i*2);
+          next.receivedEnemy[9+i]=profileRead16(extra+32+i*2);next.receivedFriendly[9+i]=profileRead16(extra+44+i*2);}
+        if(!next.validOrEmpty())return false;
+      }
+    }
+    *this=next;return true;
   }
   void died(uint8_t shooter, bool friendly) {
     if (!match || deaths == UINT16_MAX) return;
@@ -52,5 +99,5 @@ struct Scores {
     return total;
   }
 };
-static_assert(sizeof(Scores) == 78, "EEPROM score layout changed");
+static_assert(sizeof(Scores)==6+kPlayers*8,"Score RAM layout changed; legacy EEPROM remains explicit 78 bytes");
 } // namespace lasergame

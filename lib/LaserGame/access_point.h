@@ -2,6 +2,7 @@
 #include <ESP8266WiFi.h>
 #include <LwipDhcpServer.h>
 #include "protocol.h"
+#include "power_policy.h"
 
 namespace lasergame {
 inline bool startAccessPoint(const String& ssid, uint8_t clients = 4, uint8_t channel = 1) {
@@ -14,6 +15,11 @@ inline bool startAccessPoint(const String& ssid, uint8_t clients = 4, uint8_t ch
   if (!WiFi.softAP(ssid.c_str(),LASERGAME_WIFI_PASSWORD,channel,false,clients)) {
     Serial.println("AP error: SSID/authentication startup failed"); return false;
   }
+  softap_config config{};
+  if(!wifi_softap_get_config(&config))return false;
+  config.beacon_interval=kArenaBeaconMs;
+  // Current config only: do not wear flash or reset the AP repeatedly in loop.
+  if(!wifi_softap_set_config_current(&config))return false;
   auto& dhcp=WiFi.softAPDhcpServer();
   if (!dhcp.isRunning()) { wifi_softap_dhcps_stop(); wifi_softap_dhcps_start(); }
   const bool ready=dhcp.isRunning() && WiFi.softAPIP()==address;

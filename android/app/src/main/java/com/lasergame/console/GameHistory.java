@@ -84,6 +84,8 @@ final class GameHistory {
           !old.getBoolean("outcomeComplete") || sameWinner(old.opt("winner"), next.opt("winner")),
           "Complete winner cannot change");
       JSONObject enriched = new JSONObject(old.toString());
+      if (!old.has("timeline") && next.has("timeline"))
+        enriched.put("timeline", next.get("timeline"));
       JSONArray merged = enriched.getJSONArray("players"), incoming = next.getJSONArray("players");
       List<JSONObject> players = new ArrayList<>();
       for (int i = 0; i < merged.length(); i++) {
@@ -98,7 +100,7 @@ final class GameHistory {
       enriched.put("outcomeComplete", complete)
           .put("statsComplete", old.getBoolean("statsComplete") || next.getBoolean("statsComplete"))
           .put("winner",
-              winner(players, old.getString("mode"), complete, old.getInt("version") == 2));
+              winner(players, old.getString("mode"), complete, old.getInt("version") >= 2));
       // The terminal identity/profile/date and already known measurements are immutable.
       next = validate(enriched);
       if (next.toString().equals(old.toString()))
@@ -121,8 +123,8 @@ final class GameHistory {
   static JSONObject validate(JSONObject input) throws Exception {
     require(
         input != null && Boolean.FALSE.equals(input.opt("demo")), "Invalid result version/demo");
-    int version = number(input, "version", 1, 2, false).intValue();
-    require(version == 2
+    int version = number(input, "version", 1, 3, false).intValue(),playersMax=version==3?15:9,teamsMax=version==3?16:8;
+    require(version >= 2
             ? "all-teams".equals(input.opt("teamPolicy"))
             : !input.has("teamPolicy") || "zero-is-solo".equals(input.opt("teamPolicy")),
         "Invalid result team policy");
@@ -134,10 +136,10 @@ final class GameHistory {
     JSONObject rules = rules(input.getJSONObject("rules"));
     require(mode.equals(rules.getString("mode")), "Result rule mode differs");
     JSONArray sourceTeams = input.getJSONArray("teams"), teams = new JSONArray();
-    require(sourceTeams.length() == 8, "Eight result teams required");
-    for (int i = 0; i < 8; i++) {
+    require(sourceTeams.length() == teamsMax, "Invalid result team count");
+    for (int i = 0; i < teamsMax; i++) {
       JSONObject team = sourceTeams.getJSONObject(i);
-      require(number(team, "id", 0, 7, false) == i, "Invalid team identity");
+      require(number(team, "id", 0, teamsMax-1, false) == i, "Invalid team identity");
       String name = name(team, "name"), color = string(team, "color");
       require(color.matches("#[0-9a-f]{6}"), "Invalid team color");
       teams.put(new JSONObject()
@@ -148,17 +150,17 @@ final class GameHistory {
     }
     JSONArray sourcePlayers = input.getJSONArray("players");
     require(
-        sourcePlayers.length() >= 1 && sourcePlayers.length() <= 9, "Invalid participant count");
+        sourcePlayers.length() >= 1 && sourcePlayers.length() <= playersMax, "Invalid participant count");
     List<JSONObject> players = new ArrayList<>();
     Set<Integer> ids = new HashSet<>();
     for (int i = 0; i < sourcePlayers.length(); i++) {
       JSONObject player = sourcePlayers.getJSONObject(i);
-      int playerId = number(player, "id", 1, 9, false).intValue();
+      int playerId = number(player, "id", 1, playersMax, false).intValue();
       require(ids.add(playerId), "Duplicate participant");
       JSONObject valid = new JSONObject()
                              .put("id", playerId)
                              .put("name", name(player, "name"))
-                             .put("team", nullable(number(player, "team", 0, 7, true)));
+                             .put("team", nullable(number(player, "team", 0, teamsMax-1, true)));
       valid
           .put("score",
               nullable(number(player, "score", Integer.MIN_VALUE, Integer.MAX_VALUE, true)))
@@ -176,7 +178,7 @@ final class GameHistory {
       players.add(valid);
     }
     players.sort(Comparator.comparingInt(player -> player.optInt("id")));
-    Object winner = winner(players, mode, outcome, version == 2);
+    Object winner = winner(players, mode, outcome, version >= 2);
     require(input.has("winner") && sameWinner(winner, input.opt("winner")),
         "Winner differs from recorded outcome");
     String started = date(input, "startedAt", true), ended = date(input, "endedAt", false);
@@ -197,9 +199,63 @@ final class GameHistory {
                             .put("teams", teams)
                             .put("players", new JSONArray(players))
                             .put("winner", winner);
-    if (version == 2)
+    if (version >= 2)
       result.put("teamPolicy", "all-teams");
+    if (input.has("timeline") && !input.isNull("timeline"))
+      result.put("timeline", timeline(input.getJSONObject("timeline"), players, ended,playersMax));
     return result;
+  }
+
+  /** Console observations, not firmware event timestamps. Never import arbitrary extras. */
+  private static JSONObject timeline(JSONObject input, List<JSONObject> players, String ended,int playersMax)
+      throws Exception {
+    require(number(input, "version", 1, 1, false) == 1, "Invalid timeline version");
+    long step = number(input, "stepMs", 2000, 86400000, false);
+    String started = date(input, "startedAt", false);
+    JSONArray sourceIds = input.getJSONArray("players"), ids = new JSONArray();
+    require(sourceIds.length() == players.size(), "Timeline participants differ");
+    for (int i = 0; i < players.size(); i++) {
+      int id = players.get(i).getInt("id");
+      require(((Number) timelineNumber(sourceIds.get(i), 1, playersMax, false)).intValue() == id,
+          "Timeline participants differ");
+      ids.put(id);
+    }
+    JSONArray source = input.getJSONArray("samples"), samples = new JSONArray();
+    require(source.length() >= 1 && source.length() <= 120, "Timeline exceeded 120 samples");
+    long previous = -1;
+    long[][] bounds = {{0, playersMax>9?15:7}, {Integer.MIN_VALUE, Integer.MAX_VALUE}, {0, 65535},
+        {0, 65535}, {0, 0xffffffffL}, {0, 255}};
+    for (int i = 0; i < source.length(); i++) {
+      JSONArray sample = source.getJSONArray(i), next = new JSONArray();
+      require(sample.length() == players.size() + 1, "Invalid timeline sample width");
+      long at = ((Number) timelineNumber(sample.get(0), 0, 86400000, false)).longValue();
+      require(at > previous && (i != 0 || at == 0), "Timeline timestamps must increase from zero");
+      previous = at;
+      next.put(at);
+      for (int p = 0; p < players.size(); p++) {
+        JSONArray row = sample.getJSONArray(p + 1), valid = new JSONArray();
+        require(row.length() == 6, "Invalid timeline measurements");
+        for (int c = 0; c < 6; c++)
+          valid.put(timelineNumber(row.get(c), bounds[c][0], bounds[c][1], true));
+        next.put(valid);
+      }
+      samples.put(next);
+    }
+    require(Instant.parse(started).toEpochMilli() + previous
+            <= Instant.parse(ended).toEpochMilli() + 1000,
+        "Timeline extends beyond game end");
+    return new JSONObject().put("version", 1).put("startedAt", started).put("stepMs", step)
+        .put("players", ids).put("samples", samples);
+  }
+  private static Object timelineNumber(Object item, long min, long max, boolean optional) {
+    if (optional && item == JSONObject.NULL)
+      return JSONObject.NULL;
+    require(item instanceof Number, "Invalid timeline number");
+    double real = ((Number) item).doubleValue();
+    long integer = ((Number) item).longValue();
+    require(Double.isFinite(real) && real == integer && integer >= min && integer <= max,
+        "Invalid timeline number");
+    return integer;
   }
 
   static JSONObject rules(JSONObject value) throws Exception {
@@ -210,7 +266,7 @@ final class GameHistory {
             .put("mode", mode)
             .put("respawnMs", number(value, "respawnMs", 0, 600000, false))
             .put("reloadMs", number(value, "reloadMs", 100, 60000, false))
-            .put("fireIntervalMs", number(value, "fireIntervalMs", 120, 5000, false))
+            .put("fireIntervalMs", number(value, "fireIntervalMs", 80, 5000, false))
             .put("ammoMax", number(value, "ammoMax", 1, 99, false))
             .put("lives", number(value, "lives", mode.equals("lives") ? 1 : 0, 255, false))
             .put("minutes", number(value, "minutes", mode.equals("score") ? 1 : 0, 255, false))
@@ -223,7 +279,11 @@ final class GameHistory {
                 value.has("disableShootingSound") && bool(value, "disableShootingSound"))
             .put("disableKillConfirmationSound",
                 value.has("disableKillConfirmationSound")
-                    && bool(value, "disableKillConfirmationSound"));
+                    && bool(value, "disableKillConfirmationSound"))
+            // Old history/presets keep strict IR validation unless explicitly opted in.
+            .put("irCorrection", value.has("irCorrection") && bool(value, "irCorrection"))
+            .put("unsafeIr", value.has("unsafeIr") && bool(value, "unsafeIr"));
+    require(!result.getBoolean("unsafeIr") || mode.equals("lives"), "Unsafe IR is Lives-only");
     for (String key : new String[] {"killFront", "killBack", "deathFront", "deathBack"})
       result.put(key, number(value, key, -32768, 32767, false));
     return result;

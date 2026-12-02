@@ -19,6 +19,9 @@ using namespace lasergame;
 struct String:std::string{using std::string::string;String(const std::string& value):std::string(value){}template<class T,typename std::enable_if<std::is_integral<T>::value,int>::type=0>String(T value):std::string(std::to_string(value)){}};
 struct ImageMeta{uint32_t bytes=4096;char md5[33]="0123456789abcdef0123456789abcdef";};
 struct {uint32_t getFreeHeap()const{return 6500;}uint32_t getMaxFreeBlockSize()const{return 3000;}}ESP;
+struct Radio{static uint8_t registeredPeerCount(){return 6;}};
+struct{uint8_t softAPgetStationNum(){return 2;}}WiFi;
+struct SnapshotResponse{static bool largeBusy(){return false;}};
 uint32_t millis(){return 10000;}uint32_t lastFlashResult(){return 42;}
 struct Context{Fleet fleet;Mac host=gunMac(2),relayDevice=gunMac(2);struct{uint8_t id=2;uint32_t generation=7;}role;
  uint8_t relayState=5;uint16_t buildNonce=0;uint32_t relayToken=42,relayTransferred=0,relayBytes=0;int32_t relayFailureCode=0;const char* relayError="";
@@ -31,7 +34,10 @@ struct Context{Fleet fleet;Mac host=gunMac(2),relayDevice=gunMac(2);struct{uint8
 int main(){Context c;c.fleet.receive(gunMac(2),Packet(Telemetry,0),10000);c.fleet.find(gunMac(2))->firmware=403;std::cout<<c.relaySnapshot();}
 `;
   const data=JSON.parse(compile('test_relay_memory43',cpp));
-  assert.deepEqual(data.memory,{heap:6500,maxBlock:3000,monitorBytes:800});assert.equal(data.dispatchImageGuard,true);
+  assert.deepEqual(data.memory,{heap:6500,maxBlock:3000,monitorBytes:800,apClients:2,largeSnapshot:false});assert.equal(data.dispatchImageGuard,true);
+  assert.equal(data.runtimeMemoryV3,true);
+  assert.equal(data.fleetMemoryV2,true);assert.equal(data.txPeerCount,6);
+  assert.equal(data.relayFailureReport,true);
   assert.deepEqual(data.cachedImages,{gun:{size:4096,md5:'0123456789abcdef0123456789abcdef'},target:null});
   assert.equal(data.device.firmwareCode,403);assert.equal(data.mainTerm,7);assert.equal(data.lastFlashToken,42);
 });

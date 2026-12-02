@@ -1,12 +1,193 @@
-# Radio contract v5 / firmware 4.3
+# Radio contract v5 update envelope / firmware 4.8
+
+## Current 4.8 contract
+
+15 players use IDs 1–15 directly; zero remains reserved. All 16 teams 0–15
+are real, with unknown affiliation still null. Played kits require Main, gun
+and both targets at 408. v5 discovery/OTA remains available for older boards;
+their gameplay/profile formats below are historical, not current fallbacks.
+
+IR is unchanged: 14 bits, mode/player/team-or-channel/CRC-5, 560-µs pulses,
+38-kHz/33% carrier, a 68-ms command with at least 22.4-ms gap. Shot teams are
+0–15; pairing channels remain 1–13. The 435 legal frames take 34.160–43.120 ms
+before padding/gap. Default fire interval stays 120 ms, floor 80 ms. There is
+no player-zero alias, shot sequence, repetition burst or longer IR frame.
+
+Internal normalized radio hits use payload marker 3, player bits 0–3,
+team 4–7, weapon bit 8, role-minus-one bit 9, channel 10–13, sequence 14–17,
+marker 18–19. IR always normalizes sequence zero. This is not a 32-bit IR
+receiver fallback. Target state uses team 12–15, repair 16 and unsafe 17;
+unsafe remains Lives-only. Gun status uses team 13–16 and ammo 17–23.
+
+Kit reports stay 24 bytes: status 24 bits, details 17, action countdown 13,
+kit hue 4, two reply ages 3 each, sequence/token/boot 32 each. Only monitor
+action/ages round upward (100/500 ms); gameplay timers do not. Scope 155 is
+16 bytes: front/back IDs in session, full token, boot and sequence anchor.
+Repeated or older scopes cannot rewind kit ordering. Forwarded metadata must
+match the full token/boot/current target association. Old health boots and
+duplicate/older samples cannot clear capabilities or refresh measurements.
+
+Missing metadata ACKs receive eight paced copies then a five-second cooldown
+and another bounded burst. ACKs end retries. Read-only resync 154 permits an
+unknown boot and returns current scope/Main claim directly. This never holds
+a gameplay/control slot or writes flash. Targets use independent reports until
+their owner can actually relay, including during an older-owner upgrade.
+Current metadata keeps its original 12-byte prefix plus a four-byte sender
+boot nonce (16 bytes); rule summaries also include their full revision (20).
+Legacy 12-byte metadata remains usable on legacy boots. Current mismatched or
+missing nonces trigger read-only scope/health repair instead of changing state.
+Capability generations and dataset revisions cannot move backward within a
+boot; a proven restart clears only observations, not persisted configuration.
+Heartbeat remains 500 ms playing / 1 s lobby, three-second expiry and 1 s
+reconnect. No new steady polling, radio sleep, TX-power or active-channel scan.
+
+LGC4/LGA4 retain 21/20-byte headers and 148-byte maximum commands. FFA is a
+17-byte, 15-player `0x7fff` transaction with the same 20-second limit.
+Setup report 156 is 16 bytes, retaining the full request ID/Main generation.
+LGM5 retains a 168-byte header/96-byte records; its profile is 392 bytes and
+maximum feed 5,910. LGB2 supports 15 records/260 bytes. Registry 48, RX 31 usable,
+SDK TX peers six and at most four SDK sends/peer are separate bounds.
+
+Gun EEPROM is 1,152 bytes, targets 256. Legacy bytes 0–767 keep their addresses;
+AP48/KD48/SL48 append validated names/teams/score extensions. Gun 249 migrates
+team/FF bits once inside that journal transaction. Legacy names/colours/K/D,
+earned credits and factory-bound A/B checkpoints are preserved. Unknown banks
+or suffixes require inspection, never formatting. Target pair-record v2 migrates
+old state flags without erasing owner, sibling, token or round reservation.
+
+Bootstrap an explicitly selected Main via `arena15V1`/`scopedTelemetryV2`, not
+the version label. The first update of older assembled boards needs Main 1–9;
+only after migration may Main 10–15 administer those boards. Full-feed recovery
+requires 12,422 free bytes and a 6,166-byte block; the 6,000-byte reserve and
+56-KiB gun DRAM limit are not relaxed. Legacy wire/history readers stay bounded
+to their original capacities and semantics. New history records use version 3.
+
+Quiet matched-kit budget remains about 680 packets/minute (392 lobby), plus
+shared Main setup/descriptor traffic and real events/retries/AP/HTTP. These are
+source-derived budgets, not measured range, interference or battery results.
+
+## Historical 4.3–4.7 notes
 
 All participants must use v5. Legacy v4 gameplay is rejected by packet size,
 version and authority checks. The v5 envelope remains compatible with 4.0 OTA,
-but new game starts require Main, gun and both targets at firmware code 403 or
-later with the new team policy. IR uses payload version 2 and rejects older
-shots, while keeping the same 32-bit CRC/sequence frame and airtime.
+but new game starts require Main, gun and both targets at firmware code 407 or
+later with the eight-real-team policy. New 4.7 games require 407 kits as described
+below. 4.4 shortens IR to 14 bits; the 12-byte
+radio envelope, canonical hit value and settings/EEPROM schema are unchanged.
 Identities and score schema 4 are preserved. [The 4.3 contract](core-4.3-wire.md)
 defines current controls/policy; [4.2 layouts](core-4.2-wire.md) remain historical.
+4.5 adds optional IR repair in rule flag bit 6 and owner-bound target-state bit
+15. The 14-bit transmitted IR and 12-byte radio sizes are unchanged. Older
+targets cannot apply that state bit; complete kits must be updated before play.
+4.6 adds Lives-only unsafe reception in rule bit 7 / target-state bit 16.
+State messages now carry their current match in session. UnsafeHit46 (144)
+contains only side 1/2, match and delivery sequence; no IR payload or shooter.
+Targets discard pending hits on match changes. Guns accept these reports only
+from their committed live kit, for their current Lives match with the option on.
+The same scoped delivery acknowledgement/retry window applies. Unsafe capture
+accepts any fresh nonempty raw burst, including failed decodes, repeats and
+overflow; normal mode and pairing retain existing checks. Victim deaths count
+without assigning attacker credit or points. Event rate is capped at one per
+600 ms per target. New 4.6 games require complete 406 kits; do not label this
+extension 405 merely because the underlying 12-byte envelope is unchanged.
+
+## 4.7 breaking gameplay boundary
+
+Every participating gun and both targets must run 407 before play. There are no
+4.6 gameplay transmit fallbacks. Existing 12-byte v5 discovery, capabilities,
+firmware, authority and OTA messages remain so assembled old boards can still
+be found and updated. Persistent identities, pairings, profiles and history are
+preserved; their readers are data migration, not gameplay compatibility.
+
+Heartbeat is 500 ms while playing, 1,000 ms in the lobby. An unanswered challenge
+repairs at 150 ms initially, then 500 ms; the link deadline remains three seconds.
+Ping/Pong carry match plus state17 with marker bit 30 in term. A zero/invalid
+marker is not accepted as a 4.7 heartbeat. State changes force an immediate ping;
+its exact echoed state/match/challenge replaces the separate State message.
+Pairing still requires persisted prepare/finalize replies, not a heartbeat.
+
+New packed messages use numeric envelope version 5 and exact lengths:
+
+| ID | Length | Payload after message/version/match (bytes 0–3) |
+| --- | --- | --- |
+| 145 Stats | 24 | points i32; kills/deaths u16; shots u32; shot revision24 + known bit24; observation revision u32 |
+| 146 Credit | 16 | cumulative enemy/friendly kills u16; earned points i32; earned revision u16; shooter ID u8; zero u8 |
+| 147 Credit ACK | 12 | victim/shooter u8, revision u16; CRC32 of the exact 16-byte credit message |
+| 148 RGB / 149 RGB ACK | 16 | match field is colour sequence u16; RGB24 + zero high byte; pairing token u32; gun boot nonce u32 |
+
+The stats observation revision is twice (shot revision + kills + deaths + all
+given/received earned revisions), plus one while shot knowledge is unknown.
+These persisted counters are monotonic within the match; old/conflicting reports
+cannot restore stale points/K/D/accuracy. Stats are one atomic frame: changed
+combat state immediately (100-ms cap), changed shots at one second, otherwise
+two seconds. They do not award points or write flash at the observer.
+
+Credit combines K/D and points; ACK follows the receiver's guarded commit.
+Valid duplicates ACK without another flash write. Once acknowledged there is no
+periodic credit resend; new revision or peer reconnection invalidates the ACK.
+RGB ACK echoes colour, sequence, full pairing token and boot nonce; target
+reconnection invalidates cached delivery. Both use bounded retries and cooldown,
+without blocking gameplay forever. Invalid/foreign/stale ACKs cannot clear them.
+
+Callbacks validate/copy only into the 31-usable-slot RX queue. Its records are
+bounded to 32 bytes, no allocation. Normal controls/OTA remain 12 bytes; only
+the listed 16/24-byte message IDs accept extra bytes. Legacy separate score,
+K/D/shots/RGB transmissions and 32-bit NEC reception are removed. Internal
+canonical radio hit values remain unchanged; transmitted IR is still IR14.
+Select Main explicitly once to bootstrap efficientReportsV1 before receivers.
+No new API monitor layout is required: Main expands reports into existing LGM4.
+The scoped-telemetry hotfix below also requires Main's `scopedTelemetryV1`
+decoder; a 407 version label alone does not establish that capability.
+The 4.3–4.6 migration/format notes below are historical; this boundary supersedes
+their heartbeat, separate state/RGB/score reports and 32-bit IR reception.
+
+### Scoped telemetry hotfix
+
+Heartbeat rates and the three-second application-link deadline are unchanged.
+One 750-ms gun summary replaces gun presence/action and paired-target presence.
+It contains gun status, action state/countdown, front/back IDs, kit base hue,
+each target's last-reply age rounded up to 250 ms, and the gun boot nonce.
+Only fresh finalized links are represented. Forwarding never extends a target's
+last-reply timestamp; missing targets remain unknown/offline independently.
+Unpaired, unfinished or owner-offline targets still announce themselves.
+
+| ID | Length | Fields |
+| --- | --- | --- |
+| 150 Kit | 24 | match; gun status u32; gun details u32; action milliseconds u32; front/back IDs u8, base-hue index u8 (0–7), two four-bit reply ages (0–12); gun boot nonce u32 |
+| 151 Health | 24 | session zero for direct reports, target ID for relays; RX/drops u16; heap/gap u16; uptime seconds u32; measured board boot nonce u32; zero for direct reports or owner gun boot nonce u32 |
+| 152 Metadata ACK | 16 | original message ID in session; exact frame CRC32; reporting sender boot nonce; acknowledging gun boot nonce u32 |
+| 153 Target metadata | 24 | target ID in session; full pairing token u32; gun boot nonce u32; original 12-byte metadata packet |
+| 154 Metadata resync | 12 | zero session/value; addressed reporting sender's current boot nonce in term |
+
+Health is sampled every ten seconds. Paired targets unicast it to their owner,
+which relays it; health cannot create or refresh presence. Its measurements expire
+after twelve seconds and also require fresh device status. Older direct reports
+retain their four-second measurement deadline. Stats and revisioned clocks stay
+separate atomic reports at their existing two-second/one-second quiet cadences.
+
+Capabilities, firmware/job/factory metadata, Main claims, rule summaries,
+dataset revisions and administration revisions send on boot/change/reconnect.
+An exact-byte/both-boots/recipient ACK stops transmission. Repair is at most eight
+copies, at least 250 ms apart, then stops until a change or reconnect; it never
+replays controls or writes flash. Message 154 requests resync
+only for the addressed sender's current boot nonce, on discovery/restart.
+Paired targets send metadata only to their gun. The gun caches only its two
+targets' five metadata types and relays them with the same ACK bounds.
+Cached capabilities/rules require fresh status and are invalidated on restart.
+Factory metadata is acknowledged complete only after its CRC-checked second part.
+
+Calculated quiet match budget per gun/front/back kit after synchronization:
+480 heartbeat requests/replies, 80 kit summaries, 60 clocks, 30 stats,
+6 gun health and 24 target health/relay packets: **680 packets/minute**.
+Unchanged metadata/RGB/credit add zero after ACKs. Lobby budget is about 392,
+including 12 sibling handoffs, when retained match statistics are reported.
+These exclude shared Main setup/descriptor traffic, startup/change repairs, combat/control events, MAC retries,
+AP beacons and HTTP. They are budgets, not measured RF or battery results.
+
+Images advertise `scopedTelemetryV1`. An explicitly selected older Main is
+bootstrapped first and must confirm that decoder plus fresh full-feed recovery
+before receivers. Never infer support from 407, add an unselected Main, or
+change the API/profile/EEPROM layouts to carry these local report scopes.
 
 Guns: station MAC 32:32:32:32:32:01..09.
 Targets: 32:32:32:32:50:01..fe. Sibling IDs are reciprocal, opposite positions,
@@ -27,7 +208,14 @@ When crossing the policy boundary, explicitly select Main with the receivers.
 The batch upgrades Main first and verifies its full feed before continuing the
 original receiver selection. Its one-time generation advance fences old packets;
 accept it only with verified same-host/job-token/firmware recovery. Complete each
-gun/front/back kit before pairing or playing with IR version 2.
+gun/front/back kit before playing. For 4.3 to 4.4, update targets first, then
+guns, Main last: 4.4 targets accept 4.3 payload-version-2 IR during rollout,
+but old targets cannot decode 14-bit IR. This IR-only change does not advance
+the controller generation or reset identity, pairing, scores or settings.
+For 4.5, explicitly include an older Main to bootstrap the retained TCP image
+streamer first, verify its full feed, then update the selected receivers. No
+generation advance is needed for this update. Do not start until all members
+of each participating kit report 405 and confirmed settings.
 
 ## Envelope and channel
 
@@ -46,6 +234,13 @@ checks sender/version/ranges and handles LCD, flash and replies.
 ESP8266 Wi-Fi and ESP-NOW share one channel. Idle discovery follows known Main
 or configured home Wi-Fi; the last channel is cached, initial fallback 1.
 Active rounds do not scan/retune for home networking.
+4.6 remembers Main's successfully connected home BSSID/channel in gun bytes
+32..47, protected by the existing board-bound journal. Unchanged connections
+never write; unknown occupied bytes are preserved. Reboot/runtime reconnects
+use only a known AP on the current arena channel, with DHCP reset, a 15-second
+association deadline and 20-second retries. Idle scans expire after eight seconds.
+The first lobby connection seeds the cache; a moved router channel still needs
+an explicit game stop before discovery/retuning. Followers do not join home Wi-Fi.
 After an idle Wi-Fi scan, the physical channel is restored even if the cached
 channel number did not change or no known network was found.
 
@@ -97,6 +292,16 @@ The fixed front remains the sibling-association source during an interrupted
 handoff. Neither direction can select a different sibling.
 
 Heartbeat 300 ms; link offline at three seconds; reconnect every second.
+Steady links exchange Ping/Pong, not a repeated persisted-finalization exchange.
+Only incomplete pairing repeats phases; a returning target clears its old live
+confirmation and must prove finalization again. State changes send immediately,
+with two repairs 300 ms apart, then a one-second refresh. RGB changes/reconnects
+send immediately with two 100-ms repairs, then refresh every five seconds. RGB's
+freshness key keeps the whole 32-bit pairing token and both peer-presence bits.
+The sibling handoff remains one second while pending, five seconds while idle
+and finalized, and is suppressed in a reserved round. No IR, ACK, identity or
+wire-size change is required. The steady host simulator emits 466 link/state/
+handoff packets per 30 seconds versus roughly 1,030 for the previous path.
 After five seconds without the owner an idle target is available for deliberate
 pairing, but its saved owner is retained. A returning owner is accepted unless
 another pairing succeeded. Active-round reservations survive target reboot;
@@ -105,19 +310,68 @@ Unpair and clears only the gun's kit association/local participation.
 
 ## IR, hits and scores
 
-IR is 32-bit NEC/NEC-like, no repeat frames: `(payload20 << 12) | (crc8 << 4) | A`.
-Payload bits: player 0..3, team 4..6, secondary role 7, weapon 8..9,
-pairing channel 10..13, shot sequence 14..17, version 2 in 18..19.
-CRC-8 uses polynomial 0x07, initial zero, over three little-endian payload bytes.
-Player is 1..9, team 0..7, role 1/2 and weapon 0..3; pairing uses channel 1..13,
-game shots channel zero. Version-1 and `...866` words, bad CRCs and repeats are rejected.
+4.4 IR is 14-bit NEC-like, MSB-first, one data frame and no repeats:
 
-Hit radio values replace IR's fixed high version bits with side 1/2; receivers
-restore version 2 before CRC validation. A separate 8-bit delivery sequence is
+```text
+payload9 = (mode << 8) | (player << 4) | team_or_channel
+frame14  = (payload9 << 5) | crc5(payload9)
+```
+
+Mode 0 is a shot (team 0–7); mode 1 is pairing (channel 1–13).
+Both carry player ID 1–9. Unused nibble values are rejected before use.
+There are no transmitted role, weapon, marker, version or shot-sequence fields.
+CRC-5 uses `x^5+x^4+x^2+1` (lower polynomial bits `0x15`), initial zero,
+no reflection/final XOR, over exactly the nine payload bits from bit 8 to bit 0.
+For each bit: feedback = CRC bit 4 XOR payload bit; shift CRC left, mask to five
+bits, then XOR 0x15 if feedback is one. It is not a CRC over padded bytes.
+Exhaustive tests over all 512 payloads show minimum distance 4: every one-, two-
+and three-bit error, and every burst spanning at most five bits, is detected.
+Four polynomials tie for this protection; 0x15 is one of them. CRC detects errors,
+not forgery or guaranteed delivery. Some four-bit errors can pass.
+
+4.5 introduced strict factory defaults. Current new factory rules/presets enable
+`irCorrection`; existing saved choices and historical records are unchanged. A target
+first tries strict decoding, then the fourteen single-bit neighbours. HD4
+makes a single-bit repair unique; all two-bit corruptions remain rejected.
+Three or more errors can miscorrect to another player/team. Only shot candidates
+may be repaired, never pairing. This is not an acknowledgement toggle: IR has
+no acknowledgements, and the demodulating receiver cannot measure carrier frequency.
+Radio hit acknowledgements remain enabled to heal ordinary ESP-NOW loss.
+
+Pinned IRremoteESP8266 2.8.6's default decoder expects 32-bit NEC and reports
+short custom frames as UNKNOWN. Its `decodeNEC` is private in production, so
+the adapter decodes exactly 14 bits with the library's public mark/space
+matchers and pinned NEC constants, checking header/footer and gap. 4.5 uses 35%
+timing tolerance with zero mark excess for these explicit nominal pulses. The
+optional captured gap is checked against the receiver's 15-ms capture timeout
+with tolerance, not a longer sender-only gap. Noise after a clean gap does not
+invalidate an otherwise complete frame. Overflow,
+repeats, invalid timing, unrepairable CRC and field values are rejected. No capture may
+reuse the previous raw buffer.
+Carrier remains 38 kHz / 33% duty on the original pins, with no repeat bursts.
+Permitted 14-bit data frames last 34.16–40.88 ms including leader/footer,
+and the explicit generic sender pads the command to 68 ms while retaining the
+full 22.4-ms minimum gap. Even an all-one 14-bit frame fits (45.36+22.4 ms).
+The configurable fire floor is 80 ms, leaving 12 ms to service networking/audio.
+The default and existing saved intervals stay 120 ms. Individual pulses remain
+560 µs. Shorter capture is not a measured improvement in physical range.
+`make test-ir-library` tests real send/decode, ±10% synthetic pulse distortion,
+bit substitutions, wrong lengths, repeats and migration; hardware still needs
+the [controlled range test](bench-tests.md#ir44-range-comparison).
+
+During rollout only, targets also accept 4.3's 32-bit NEC/NEC-like frame:
+`(payload20 << 12) | (crc8 << 4) | A`, version 2, CRC-8 polynomial 0x07
+over three little-endian payload bytes. Version 1 and `...866` remain rejected.
+The same 32-bit representation remains internal to radio hits: decoded IR14
+maps shot to weapon 1 / pairing to weapon 0, role 1 and sequence 0. Legacy IR
+preserves its fields. Hit values replace the canonical high version bits with
+side 1/2; receivers restore version 2 before CRC validation. A separate 8-bit delivery sequence is
 in `term`; ACK echoes both value and sequence. Four attempts at 80 ms expire
-after 500 ms. Shooter/shot sequence dedup suppresses front/back duplicates for
-600 ms, below the 1.92 s minimum sequence reuse time at the 120-ms fire floor. Respawn retains
-200-ms protection; ordinary distinct fast hits have no extra damage cooldown.
+after 500 ms. Dedup suppresses same-shooter/front-back duplicates for 600 ms.
+Without an IR sequence, another genuine hit from that shooter inside this window
+is also suppressed, including after very fast respawn or admin revive. The default
+8-second respawn is longer than this window. Legacy 4.3 shots keep per-sequence
+dedup. Respawn retains 200-ms protection; different shooters remain independent.
 This repairs ordinary loss, not guaranteed delivery or cryptographic replay.
 Gameplay also requires the shooter in the current authoritative participant
 mask; sending a shot cannot add a new player to an ongoing game.
@@ -142,7 +396,10 @@ the arena clock; individual pause/disable freezes actions, not that clock.
 Admin kill/revive does not award competitive K/D or points. Message 46 and
 legacy HP/base-return gameplay are retired, not reinterpreted as 4.3 actions.
 
-Score mode is timed; Lives mode is finite and untimed by default. Game descriptors
+Score mode is timed and always uses unlimited respawns. 4.5 normalizes older
+finite runtime budgets without changing scores/rules, and schedules the normal
+respawn delay if an old dead/out checkpoint had no timer. Only Lives decrements
+the finite budget or displays OUT. Lives mode is finite and untimed by default. Game descriptors
 have a stable 64-bit ID, original participant mask, immutable team policy and explicit terminal flag.
 Main/source changes preserve the ID. Unknown/offline/disabled participants never
 imply game end; Lives completion requires known side states. See the exact
@@ -155,6 +412,30 @@ Free-for-all setup is a lobby transaction, not a special team ID: Main assigns
 unique teams to at most eight selected fresh guns. It reserves revision tickets,
 confirms persisted ACKs, reports exact request ID/progress, and finishes or fails
 within 20 seconds. Partial failure retains applied teams without rollback.
+
+## Bounded game start (4.4)
+
+Main persists one new descriptor and ticket before dispatch. Every selected gun
+must return message 137 with that descriptor ID/session and Main generation
+after its own guarded commit. Main sends four direct descriptor parts, paced
+at 60 ms, and repeats only for missing acknowledgements. Duplicates never extend
+the ten-second transaction deadline. All selected kits/settings are rechecked
+before any Start; a late preparation leaves at least two seconds for delivery
+and application reports, otherwise it fails without releasing Start.
+
+Once prepared, Start uses the same message 30, session and ticket. Initial
+sends are spaced 25 ms; a gun is retried no faster than 250 ms. Fresh playing
+reports with the captured match and applied revision prove success, not radio
+delivery. Failed storage cannot publish a successful playing state. Expiry
+names unresolved guns and stops sends. A new round with no Start dispatched is
+terminalized without a fabricated result; partial/uncertain starts retain actual
+play and require explicit Stop. Main reboot never replays a start automatically.
+
+Stop cancels the transaction and reaches all original participants, including
+idle prepared guns. Those guns commit the terminal descriptor and newer local
+revision together without resetting scores/lives. Late Start is then rejected.
+An idle abandoned preparation may accept a new current-Main descriptor; active
+rounds and terminal same-ID records still cannot be overwritten/resurrected.
 
 ## Messages
 
@@ -170,7 +451,7 @@ within 20 seconds. Partial failure retains applied teams without rollback.
 | 44 / 45 | Lights rule / explicit lights control |
 | 50 | Explicit unpair |
 | 70..77 | Presence, points, K/D, cumulative credit, RX/drops, resources, uptime, capabilities |
-| 78 / 79 | Remaining milliseconds + epoch/admin revision / firmware code (403 for 4.3) |
+| 78 / 79 | Remaining milliseconds + epoch/admin revision / firmware code (404 for 4.4) |
 | 82 / 83 / 84 | Main claim / legacy rule snapshot / diagnostic legacy team traffic; 84 cannot mutate a 403 gun |
 | 85 | Retired unscoped game forwarding; ignored for current writes |
 | 86 / 87 | Main relay request / post-flash job result |
@@ -188,9 +469,10 @@ within 20 seconds. Partial failure retains applied teams without rollback.
 | 133..138 | Stable game descriptor begin/chunks/CRC/ACK/request, including terminal/policy flags |
 | 139 / 140 / 141 | Revision-fenced team assignment / persisted ACK / setup request-ID/progress report |
 | 142 / 143 | Optional read-only gun build reply / Main-scoped identity probe |
+| 144 | Unattributed unsafe IR burst from the owned target; value side 1/2, session match, term delivery sequence |
 
 Target state: hue bits 0..7; team-chosen/alive/playing/lights bits 8..11;
-team ID bits 12..14. Gun telemetry: hue 0..7, front/back 8/9, playing/alive/lights
+team ID bits 12..14; optional IR repair bit 15 (4.5), unsafe IR bit 16 (4.6). Gun telemetry: hue 0..7, front/back 8/9, playing/alive/lights
 10..12, team 13..15, ammo 16..23, remaining respawns 24..31.
 Target telemetry: base hue 0..7, linked 8, rear 9, paired 10, finalized 11,
 gun ID 16..23. Finalized means the persisted pairing phase is 3.
@@ -205,15 +487,34 @@ reports without that metadata use a two-second online settlement interval.
 
 Telemetry is paced, not replicated to every gun by unicast. Presence and
 measurements expire after four seconds. Registry limit 40, RX queue 31 usable
-entries, registered TX peers 16. Missing data is unknown, never a fake zero.
+entries, registered TX peers at most six (an LRU transmit cache, not a fleet
+limit). Keep at most four outstanding sends per peer. Busy peers cannot be
+evicted until their SDK callbacks complete; missing callbacks release admission
+after 1,500 ms with wrap-safe timers. Application ACKs/retries still establish
+success. RAM-only Device/metadata fields are aligned without changing wire
+formats; missing data is unknown, never a fake zero. The registry supports 36
+total devices, but the player mask/profile/IR IDs still support nine guns, not
+12 player kits. Larger player capacity requires an explicit protocol change.
+The scoped-telemetry hotfix above supersedes periodic metadata and diagnostics.
+Earlier 4.7 builds repeated immutable metadata every five seconds during their
+first 20 seconds, then every 30 seconds. No telemetry path writes flash.
+
+`power_policy.h` owns the target strip cap (180/255) and gun AP beacon interval
+(250 ms, previously 100). Hues, animations, network access and radio output power
+are unchanged; the strip is intentionally less bright. Radios remain awake for
+IR/game replies. Packet-count and PWM reductions are not measured battery life
+or RF-range acceptance; follow the bench checklist.
 
 Build probes are requested only for update preflight/verification, not broadcast
 heartbeats. 143 uses session zero, a nonzero u16 nonce in value, and current Main
-generation in term. A gun accepts only its current Main, replying with 142:
+generation in term. A gun or 4.4 target accepts only its current Main, replying with 142:
 nonce in session and the first eight MD5 bytes packed into value/term. Main binds
 sender, nonce, firmware and generation, expires probes after three seconds, and
 does not refresh presence from these replies. Unknown builds never skip; full
 MD5 still verifies the authenticated image. Older peers safely ignore both IDs.
+Main probes targets one at a time via the selected-target build API. Target
+identity storage is one bounded slot, not a per-ID array. Version/fingerprint
+matches are required to skip OTA; a version label alone is never sufficient.
 
 Relay capability is bit 3 of message 77. Requests pin Main, channel, receiver,
 role image and 24-bit job token. Receivers stop local gameplay/ESP-NOW, pull from

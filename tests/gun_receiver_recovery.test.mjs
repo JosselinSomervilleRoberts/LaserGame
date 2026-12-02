@@ -89,8 +89,10 @@ int main(){
       Packet stale(PairCommit,6);stale.term=savedToken;connection.receive(front,stale,10000);assert(!connection.ready());
       connection.tick(10000);const uint32_t frontChallenge=connection.peers[0].challenge,backChallenge=connection.peers[1].challenge;
       assert(frontChallenge&&backChallenge&&frontChallenge!=123);
-      connection.receive(front,Packet(Pong,frontChallenge),10001);assert(!connection.ready());
-      connection.receive(back,Packet(Pong,backChallenge),10001);assert(!connection.ready());
+      Packet frontPong(Pong,frontChallenge);frontPong.term=connection.state|kPingStateMarker;frontPong.inSession(connection.match);
+      Packet backPong(Pong,backChallenge);backPong.term=connection.state|kPingStateMarker;backPong.inSession(connection.match);
+      connection.receive(front,frontPong,10001);assert(!connection.ready());
+      connection.receive(back,backPong,10001);assert(!connection.ready());
       connection.receive(front,stale,10002);connection.receive(back,stale,10002);assert(!connection.ready());
       Packet prepared(PairCommit,2);prepared.term=savedToken;connection.receive(front,prepared,10003);connection.receive(back,prepared,10003);
       connection.receive(front,stale,10004);assert(!connection.ready());connection.receive(back,stale,10004);assert(connection.ready());

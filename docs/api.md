@@ -1,8 +1,46 @@
-# Game API · 4.3
+# Game API · 4.8
+
+Current control is LGC4/LGA4 (21/20-byte header, maximum148-byte command), IDs
+1–15 with player zero reserved. Teams0–15 are real. LGM5 retains168-byte headers
+and96-byte records, expands profiles to392 bytes and the registry to48 boards;
+the maximum feed is5910 bytes. `/api/devices` plus `/1..5` provides six pages.
+LGB2 holds15 build records (260 bytes max). Older wire/history readers remain
+bounded to their original layouts, not silently upgraded to current authority.
+New history records are version3; old winners/names/colours remain unchanged.
+
+Updates bootstrap an explicitly selected Main via arena15V1/scopedTelemetryV2.
+Initial old-board migration requires Main1–9; old firmware cannot recognize
+Main10–15. Dispatch/full-feed recovery require12422 free bytes and a6166-byte
+block while preserving the6000-byte network reserve. The fixedDRAM caps remain.
+Lost metadata ACKs use bounded paced bursts/cooldown; read-only discovery may
+start without a boot nonce and never replays controls or locks gameplay.
+
+RAM storage is independent of these wire sizes: 48 common board records share
+15 gun-only report blocks, not 48 copies of player state. Fleet copies rebind
+their internal pointers. Configuration transfer workspaces allocate the exact
+dataset size only while active, preserving simultaneous send/receive. Deferred
+write field snapshots remain immutable through flash yields/disconnects and
+release at every terminal path. These changes add no polling or flash writes.
+Active command storage is57 bytes, enough for every supported operation; the
+148-byte parser ceiling is unchanged. Diagnostic receipt timestamps use16 bits
+with separate known/fresh flags and full-width offline checks. Expired samples
+stay unknown across clock wrap even when status or other measurements continue.
+
+The 4.3–4.7 sections below describe historical protocols superseded above.
 
 Every gun serves an API, not website files. Fleet reports are broadcast once;
 each API records its own reception time. A non-main gun forwards controls to
 the current Main. Local lives, clocks and cumulative scores do not depend on it.
+Firmware 4.7 changes the gameplay radio reports, not the LGM4/LGC3 API layout.
+An explicitly selected older Main bootstraps `efficientReportsV1` first; each
+played gun/front/back kit requires 407. Old boards retain discovery and OTA,
+not gameplay fallback. See the breaking boundary and exact packed sizes in
+the protocol document.
+The scoped telemetry hotfix keeps LGM4 unchanged. Health samples expire after
+twelve seconds while connection/status proof still expires after four. Cached
+capabilities/rules require live status and restart invalidation, not repeated
+unchanged radio packets. Select Main to bootstrap `scopedTelemetryV1` before
+its receiver batch; even older 407 builds need that decoder.
 
 ## Access and routes
 
@@ -49,6 +87,18 @@ rules. Per-player lights controls remain explicit persistent overrides; changing
 the global lights rule restores inheritance, while names/colours do not.
 Team, name, catalogue and shared-rule edits may be hot without resetting totals.
 Mode changes and free-for-all setup are lobby-only.
+Firmware 4.5 uses rule flag bit 6 (`irCorrection`) in the same 32-byte payload.
+New factory rules and fresh built-in presets default it to true. Saved Off
+values and old preset/history fields remain unchanged; changing a default does
+not silently apply rules to existing equipment or a running game.
+Absent flags in older local presets/history normalize to false. Current clients
+accept fire intervals down to 80 ms (the old 120-ms validator caused
+`Invalid 4.2 rules`). Enabling repair requires Main/guns/targets 4.5; older
+Main cannot apply the new flag. See the protocol for correction limits.
+Firmware 4.6 adds `unsafeIr` (bit 7), legal only in Lives mode; older presets
+default it to false. Main/guns/targets need 406 before new games. Pausing/resuming
+requires an active descriptor; the UI and physical menu cannot offer it in the
+lobby. Unknown or orphan playing reports show Stop, not a misleading Start.
 See [packed contracts](core-4.3-wire.md).
 
 LGM4 is bounded to 4,998 bytes and includes names, RGB teams, current/default
@@ -78,6 +128,28 @@ The entire operation is bounded to 20 seconds. Failure retains applied teams
 and reports unresolved guns; no rollback or automatic new-ticket retry occurs.
 
 `setup` reports `known`, `busy`, `failed`, `errorCode`, `mask` and exact `requestId`.
+For firmware 4.4 Start, LGC3 opcode 8 accepts an optional five-byte payload:
+action 1, match zero (u16), then the exact selected-gun mask (u16, bits 0–8,
+nonzero). Main rejects the whole request before persistence if any selected
+gun/kit/settings is no longer ready. A 409/code 7 Start ACK's revision carries
+the missing selection mask; a successful Start ACK still carries its match ID.
+The legacy three-byte payload remains for older clients and physical Main menus.
+The app/CLI use the explicit mask. No other action accepts the extended payload.
+Main waits for persisted descriptor acknowledgements before any Start, then
+verifies fresh playing/revision reports within ten seconds. The UI waits for
+the exact participant mask and all selected reports, allows Cancel start with
+the captured match even before a follower API sees the descriptor, and shows
+missing IDs on timeout. No ambiguous command is automatically replayed.
+Firmware 4.4 adds LGC3 opcode 14: target gun 1–9, one volume byte 0–30,
+expected revision zero. Main delegates it through the existing request-bound
+sound-command transport. The addressed gun journals the level before applying
+it to DFPlayer; a 200 ACK's revision is that applied level. Duplicate requests
+cannot replay a write. Zero mutes all sounds. Older Main/gun firmware cannot
+accept it. The UI uses an explicit draft and does not claim a live volume report.
+The All volume control reuses opcode 14, sequentially for fresh online compatible
+guns. Each exact ACK must report 200 and the saved level. Its total deadline is
+30 seconds; source/Main changes or ambiguous replies stop remaining commands.
+Offline/old guns are listed, not claimed updated. No automatic command retry.
 Confirm the same request ID, idle/nonfailed/zero-mask state, desired teams and
 captured catalogue revision. A 200/code 0 no-op needs fresh current-team verification;
 202 is pending. Opcode 2 ACK revision is an admin ticket; Start/Stop revision remains
@@ -99,6 +171,14 @@ new results use `all-teams`. A migrated current catalogue cannot stand in for an
 unavailable old end profile. No new player can join outside the original match mask.
 Responses: 200 read/confirmed cache operation, 202 queued control,
 400 invalid input, 401/403 access rejected, 409 busy/not-ready, 503 memory pressure.
+
+Firmware 4.5 retains one 1,024-byte image chunk until TCP accepts it and copies
+queued TCP buffers. Zero/partial writes cannot skip bytes; a queued write with
+failed `tcp_output` cannot be counted as zero and resent. Progress counts accepted
+body bytes, not disk reads. An idle stream expires after 15 seconds. The fixed
+memory budgets and 6,000-byte networking reserve remain unchanged. Include an
+older Main in a 4.5 batch to install this streamer first; receiver-only jobs
+cannot silently add Main. Verified full-feed recovery precedes receiver dispatch.
 
 Receiver transfers reserve Main's memory for the image stream. Large device
 snapshots return 503 while the receiver is updating; the laptop polls only
@@ -128,7 +208,14 @@ not merely enough memory for the currently small fleet.
 Build-aware Main advertises `buildIdentity`, `buildNonce`, `runningImageRelay`
 and `runningImage:{size,md5}|null`. Exact running-image MD5/size can serve gun
 jobs directly from sketch flash; it cannot serve target images. A current Main
-self-image is never dispatched through this shortcut. `/api/builds?nonce=N`
+self-image is never dispatched through this shortcut. Running-image reuse also
+requires a verified cached role proving Main's update filesystem is mounted.
+On a first-use Main with no cache, the laptop copies the gun image through the
+normal guarded storage inspection/initialization before dispatch. Unknown
+non-empty storage still blocks initialization; no blind format or dispatch retry.
+Laptop errors distinguish `UPDATE_STORAGE_UNAVAILABLE` (job journal could not
+be written; receiver not dispatched) from `UPDATE_MEMORY_BUSY` (bounded RAM
+wait exhausted). Terminal errors replace old waiting labels. `/api/builds?nonce=N`
 requires the private password and stopped games, queues bounded identity probes
 in the loop, and returns unknown fingerprints until replies arrive. LGB1 binds
 host/Main/generation and nonce; old or mismatched results cannot skip a gun.
@@ -137,6 +224,16 @@ After a verified reboot, a missing identity reply permits one new nonce-bound
 read after the same receiver/token/version is rechecked. It never repeats the
 image or dispatch. A genuinely different fingerprint still fails verification;
 an unavailable report is not described as an installed-build mismatch.
+The 4.4 Main also advertises `targetBuildIdentity:true`. A private
+`/api/builds?nonce=N&target=T` request probes one fresh selected target (1–254),
+using only one extra identity slot. LGB1 record kind 2 identifies a target;
+kind 1 remains a gun. The selected-target response contains one record with
+the same nonce/Main/generation/CRC checks. Target replies are accepted only
+for that selected MAC, current nonce and observed firmware, within three seconds;
+they never refresh presence. A reboot/version change invalidates the identity.
+Exact version/fingerprint matches skip caching/dispatch entirely. Unknown or
+different builds are not current. An older Main needs one explicitly selected
+Main upgrade before it can verify targets; no unselected Main is added.
 Cache replacements retain old verified images during the copy. Commit removes
 the old manifest before replacing image/manifest, so interruption never labels
 new bytes with an old digest. Failed cache copies identify the cache phase, not
@@ -168,6 +265,10 @@ LG1 request <id> <hex-password> <GET|POST> <path> <form-or-dash>
 LG1 response <same-id> <status> <JSON>
 ```
 Request limit: 511 bytes; body: 256; password: 63. Reply limit: 64 KB.
+The512-byte line/header buffer exists only during a request and through its
+complete response, including the final newline. The1024-byte UART RX ring stays
+resident. Low heap leaves unread input in that ring; it never executes or repeats
+a command to recover memory.
 Logs have no LG1 prefix. Only read-only discovery retries across boot.
 Never repeat an ambiguous control, cache chunk or programming request.
 
@@ -191,3 +292,96 @@ The compact Auto/USB/Gun Wi-Fi/Home Wi-Fi selector, bounded retries, CLI/debug
 and local result-history endpoints retain the [console API routes](console-4.2-api.md).
 Current team-policy/history behaviour is in [Software 4.3](software-4.3.md).
 Android does not offer firmware-file uploads; those run on the laptop.
+Android 1.15 bounds NSD resolves to eight seconds, rejects late callbacks after
+timeout/cancellation, and retains legacy IPv4 host addresses when newer APIs
+omit their address list. Multicast reception is held only in discovery windows;
+discovery is suspended in the background. Same-network/private-subnet/host-ID
+checks and per-Wi-Fi sockets remain; no process-wide binding or automatic
+command replay is introduced. Physical phone acceptance remains separate.
+
+## Local statistics timelines
+
+The existing local `/api/history` accepts an optional `timeline`, not a gun API
+or radio extension. Old records omit it. Both laptop and Android validate:
+`{version:1, startedAt:ISO, stepMs, players:[sorted IDs], samples:[[elapsedMs, ...rows]]}`.
+Each row is exactly `[team, score, kills, deaths, shots, lives]`, in the record's
+player-ID order. Unknown values are null. At most 120 samples, nine participants,
+strictly increasing timestamps starting at zero, and 24 hours of observations
+are accepted. The first observation and final sample must fit the result end time.
+The existing 64-KiB result and 5-MiB history limits are unchanged.
+Known terminal timelines are immutable; later enrichment can add a missing one,
+but cannot rewrite an earlier recording. Arbitrary extras are stripped.
+Sampling consumes existing snapshots every two seconds and decimates long games.
+Team membership is sample-time scoped, including hot team changes; incomplete
+membership makes totals unknown. Zero/unknown shots have no accuracy percentage.
+Graphs cannot reconstruct periods when no console was recording and do not
+change scoring, winners, game descriptors or firmware communication.
+
+## Update recovery controls
+
+Laptop `/api/ota/stop` pins host, generation and job ID. It stops future devices;
+an active flash is observed to completion, never cut. A supporting Main accepts
+private POST `/api/relay` with the exact token only while waiting for a pull,
+journals cancellation and clears only that queued update. `/api/ota/clear`
+dismisses a terminal job while retaining its outcome; Retry selects one device
+and rechecks its version/build before dispatch. Offline selections remain visible
+and refresh as equipment returns. Lost/invalid dispatch replies are not replayed.
+Only explicit HTTP 409 command-busy rejections receive bounded scope-checked waits.
+
+The fleet-memory tier advertises `fleetMemoryV2:true` and diagnostic
+`txPeerCount` (at most six). Only one immutable response larger than 512 bytes
+may be held at once. A second monitor/result/device-page read returns 503
+without reserving its body. Large reads also refuse pending/serviced HTTP
+writes, including reentrant calls while dispatch journals its job. Tiny relay
+progress remains available; reads retain the 6,000-byte network reserve.
+Before a receiver is told to update, dispatch requires 11,510 free bytes and
+no large response lease. The explicit 503 `Relay memory busy; wait for status
+response` may wait/retry at most 60 times, 500 ms apart within a 30-second budget,
+with fresh Main/token
+checks. Other 503s and ambiguous/lost dispatch replies are never replayed.
+Include Main explicitly once to install this tier before receiver updates;
+an unselected Main is never added. Version 406 alone cannot identify the tier.
+Host tests cover 36/40-device feeds and overlapping clients; live RF/TCP heap
+acceptance is still required before calling the fleet field-tested.
+
+`relayFailureReport:true` identifies job-bound stream failures. A failed response
+or premature client disconnect fails only its captured token, cancels unsent
+copies of that dispatch, and reports failure code -201 immediately. If a receiver
+has requested the image but zero bytes are accepted for 15 seconds, its job also
+fails instead of showing Uploading 0% for three minutes. The timer is wrap-safe
+and excludes Main's local self-flash. No-body waiting is not partial flash;
+full-body enqueue still waits for the exact post-reboot/build receipt. Stale
+callbacks cannot fail a replacement job or increment its progress. Select Main
+explicitly to install this capability before receivers; version 406 alone is
+insufficient. Stream failures do not claim the receiver resumed its old image.
+
+`runtimeMemoryV3:true` identifies native TCP idle limits and the dynamic cache
+workspace. API/image sockets have a 15-second native inactivity timeout even
+when their response cannot poll a full send window; TCP ACKs refresh it, so
+progressing long images are not cut after 15 seconds. Failed snapshots release
+their body and large-response lease immediately; retained image buffers/headers
+also release on failure. Queued TCP data owns copies, not those freed buffers.
+Cache workspace allocates once in the serviced loop and releases after finish,
+abort or failure. Receive callbacks still only validate/copy. Snapshot admission
+includes 512 bytes for response/header overhead in addition to the 6,000-byte
+network reserve. Tiny memory diagnostics add `apClients` and `largeSnapshot`.
+Select Main to bootstrap this tier before receivers; never infer it from 406.
+
+Desktop Auto keeps its normal five-second retry, but waits 20 seconds on memory
+pressure and does not probe a failed origin twice in one attempt. Refresh remains
+an explicit immediate retry; game/command writes are not automatically repeated.
+
+The relay hotfix preloads image bytes before publishing a successful header,
+sends the first body without waiting for a header-only ACK, disables Nagle and
+retains all unaccepted bytes. TCP copy memory is budgeted on every write.
+Immutable monitor/build responses use the same retained-write engine without
+a second body buffer. Receiver clients use an explicit stream timeout.
+Successful nonce-bound build replies cancel their queued probe retries.
+An unanswered pull expires after 12 seconds, not three minutes.
+
+Selected updates carry an explicit stopped-game assertion, rejected by Main
+while an active descriptor exists. Supporting targets persistently clear only
+the stale round reservation, retaining owner, sibling and pairing token. Legacy
+targets still need their owner to send the stopped state. Receiver reservation
+refusals are explicit. The `relayFirstBody` capability requires an explicitly
+selected Main upgrade before new relay images; Main is never silently added.

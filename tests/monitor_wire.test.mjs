@@ -37,13 +37,13 @@ int main(){
   {Sink sink;MonitorWriter<Sink> writer(sink,3051);assert(!writer.u8(0)&&sink.calls==0&&!writer.complete());}
   {Sink sink;MonitorWriter<Sink> writer(sink,3050);uint8_t byte=0;assert(!writer.raw(&byte,std::numeric_limits<size_t>::max())&&sink.calls==0);}
   {
-    Fleet fleet;static_assert(Fleet::kCapacity==40,"Registry bound changed");
-    for(uint8_t id=1;id<=9;++id)fleet.receive(gunMac(id),Packet(Telemetry,0),100);
-    for(uint8_t id=1;id<=31;++id){Mac target=gunMac(id);target.bytes[4]=0x50;fleet.receive(target,Packet(Telemetry,0),100);}
+    Fleet fleet;static_assert(Fleet::kCapacity==48,"Registry bound changed");
+    for(uint8_t id=1;id<=15;++id)fleet.receive(gunMac(id),Packet(Telemetry,0),100);
+    for(uint8_t id=1;id<=33;++id){Mac target=gunMac(id);target.bytes[4]=0x50;fleet.receive(target,Packet(Telemetry,0),100);}
     assert(fleet.dropped==0);for(const auto& device:fleet.devices)assert(device.seen);
-    Mac extra=gunMac(32);extra.bytes[4]=0x50;fleet.receive(extra,Packet(Telemetry,0),100);assert(fleet.dropped==1&&!fleet.find(extra));
+    Mac extra=gunMac(34);extra.bytes[4]=0x50;fleet.receive(extra,Packet(Telemetry,0),100);assert(fleet.dropped==1&&!fleet.find(extra));
     fleet.receive(gunMac(9),Packet(Telemetry,7),200);assert(fleet.dropped==1&&fleet.find(gunMac(9))->status==7);
-    fleet.receive(gunMac(10),Packet(Telemetry,0),200);assert(fleet.dropped==1&&!fleet.find(gunMac(10)));
+    fleet.receive(gunMac(16),Packet(Telemetry,0),200);assert(fleet.dropped==1&&!fleet.find(gunMac(16)));
     std::cout<<"Device bytes: "<<sizeof(Device)<<"; added registry bytes: "<<8*sizeof(Device)<<"\n";
   }
   uint8_t length=0;

@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {promises as dns} from 'node:dns';
 import {requestHost,validateHost} from './real-source.mjs';
 export function mdnsInstances(text) {
-  return [...new Set([...text.matchAll(/\bAdd\s+\d+\s+\d+\s+local\.\s+_lasergame\._tcp\.\s+lasergame-gun-([1-9])(?:\s|$)/g)].map(m=>Number(m[1])))];
+  return [...new Set([...text.matchAll(/\bAdd\s+\d+\s+\d+\s+local\.\s+_lasergame\._tcp\.\s+lasergame-gun-([1-9]|1[0-5])(?:\s|$)/g)].map(m=>Number(m[1])))];
 }
 async function discoverBonjour() {
   if(process.platform!=='darwin')return [];
@@ -41,7 +41,7 @@ export async function discoverGuns({addresses=broadcastAddresses(),timeout=1800}
     socket.on('message',(buffer,peer)=>{
       if(buffer.length>256)return;
       try{const data=JSON.parse(buffer.toString());
-        if(data.protocol!==5||!Number.isInteger(data.player)||data.player<1||data.player>9||data.origin!=='http://'+peer.address)return;
+        if(data.protocol!==5||!Number.isInteger(data.player)||data.player<1||data.player>15||data.origin!=='http://'+peer.address)return;
         found.set(data.player,{player:data.player,main:data.main,origin:data.origin});
       }catch{}
     });

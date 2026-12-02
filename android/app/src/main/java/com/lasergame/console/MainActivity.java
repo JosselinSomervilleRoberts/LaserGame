@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
   private final GameLink<Network> link = new GameLink<>();
   private ConnectivityManager.NetworkCallback monitor;
   private HomeDiscovery home;
+  private boolean foreground = true;
   private GameHistory history;
   private RulePresets presets;
   private final DebugCache debug = new DebugCache();
@@ -83,9 +84,10 @@ public class MainActivity extends Activity {
     history = new GameHistory(new AtomicHistoryStorage(getFilesDir()));
     presets = new RulePresets(new AtomicPresetsStorage(getFilesDir()));
     home = new HomeDiscovery(
-        (android.net.nsd.NsdManager) getSystemService(NSD_SERVICE), new HomeDiscovery.Listener() {
+        (android.net.nsd.NsdManager) getSystemService(NSD_SERVICE),
+        (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE), new HomeDiscovery.Listener() {
           public boolean active() {
-            return enabled && !destroyed && connection.mode.home;
+            return enabled && !destroyed && foreground && connection.mode.home;
           }
           public boolean allowed(Network network, String address, int port) {
             return localEndpoint(network, address, port);
@@ -421,9 +423,9 @@ public class MainActivity extends Activity {
             id, "NOT_CONNECTED", "Connect to a live gun before sending controls; nothing was sent");
         return;
       }
-      if (!scoped.allows(intended.generation)) {
+      if (command.version!=4 || !scoped.allows(intended.generation)) {
         error(id, "FIRMWARE_UPDATE_REQUIRED",
-            "Wait for a confirmed firmware 4.3 control API before sending commands");
+            "Wait for a confirmed firmware 4.8 control API before sending commands");
         return;
       }
       if (!scoped.matches(intended.generation, command.expectedMainId, command.expectedMainTerm)) {
@@ -668,7 +670,7 @@ public class MainActivity extends Activity {
             "Invalid control acknowledgement content type; the command was not repeated");
       Map<String, Object> ack;
       try {
-        ack = ControlWire.ack(result.bytes, result.status, command.requestId);
+        ack = ControlWire.ack(result.bytes, result.status, command.requestId,command.version);
       } catch (IllegalArgumentException malformed) {
         throw new ApiFailure(
             "INVALID_RESPONSE", malformed.getMessage() + "; the command was not repeated");
@@ -734,7 +736,7 @@ public class MainActivity extends Activity {
           "PROTOCOL_MISMATCH", "This is not real protocol-v5 game data with a valid host identity");
     org.json.JSONArray devices = data.getJSONArray("devices");
     if (devices.length() > MonitorWire.MAX_DEVICES)
-      throw new ApiFailure("RESPONSE_TOO_LARGE", "The source returned more than 40 devices");
+      throw new ApiFailure("RESPONSE_TOO_LARGE", "The source returned more than 48 devices");
     for (int i = 0; i < devices.length(); i++) {
       JSONObject device = devices.getJSONObject(i);
       Object value = device.opt("id");
@@ -804,6 +806,17 @@ public class MainActivity extends Activity {
     } finally {
       connection.disconnect();
     }
+  }
+  @Override
+  protected void onStart() {
+    super.onStart(); foreground = true;
+    if (home != null) { home.resume(); refreshDiscovery = true; }
+  }
+  @Override
+  protected void onStop() {
+    foreground = false;
+    if (home != null) home.pause();
+    super.onStop();
   }
   @Override
   protected void onDestroy() {

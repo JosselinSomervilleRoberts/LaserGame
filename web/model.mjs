@@ -31,7 +31,7 @@ export function rankPlayers(devices,match=activeMatch(devices)) {
     return a.id - b.id;
   });
 }
-export function deviceState(d) {
+export function deviceState(d,mode=null) {
   if (d.receivingFirmware) return 'Caching image on Main'+(Number.isFinite(d.uploadProgress)?' · '+d.uploadProgress+'%':'');
   if (d.verifyingFirmware) return 'Verifying';
   if (d.updating) return 'Updating';
@@ -45,10 +45,10 @@ export function deviceState(d) {
   if (d.kind === 'target') return targetLinked(d) ? 'Paired' : targetAssociated(d) ? 'Reconnecting' : 'Unpaired';
   if (!ready(d)) return 'Partial link';
   if (!d.playing) return 'Idle';
-  return d.alive ? 'Playing' : d.respawns > 0 ? 'Respawning' : 'Out';
+  return d.alive ? 'Playing' : mode==='score'||d.respawnsUnlimited===true||d.respawns>0 ? 'Respawning' : 'Out';
 }
 export function targetAssociated(target) {
-  return target.kind==='target' && Number.isInteger(target.gun) && target.gun>=1 && target.gun<=9 &&
+  return target.kind==='target' && Number.isInteger(target.gun) && target.gun>=1 && target.gun<=15 &&
     (target.finalized===true || target.finalized===1 || (target.finalized===undefined && !!target.linked));
 }
 export const targetLinked = target => targetAssociated(target)&&!!target.linked;
@@ -81,7 +81,7 @@ export function equipmentLamp(device,paired=false) {
 }
 export function usbRecord(port){
   const r=port.record;
-  return typeof port.connectionKey==='string'&&port.connectionKey&&r&&['gun','target'].includes(r.kind)&&Number.isInteger(r.id)&&r.id>=1&&r.id<=(r.kind==='gun'?9:254)&&['connected','uploading','complete','failed'].includes(r.state)?r:null;
+  return typeof port.connectionKey==='string'&&port.connectionKey&&r&&['gun','target'].includes(r.kind)&&Number.isInteger(r.id)&&r.id>=1&&r.id<=(r.kind==='gun'?15:254)&&['connected','uploading','complete','failed'].includes(r.state)?r:null;
 }
 export function withUsbStatus(devices,ports,stale=false,now=Date.now()){
   const result=devices.map(d=>({...d,usbConnected:false,usbUploading:false,usbUnavailableTarget:false}));
@@ -129,7 +129,7 @@ export function confirmed(pending, devices) {
   });
 }
 export function playerRoster(devices) {
-  const configured=new Set(CONFIGURED_GUNS.map(d=>d.id)),observed=new Map(devices.filter(d=>d.kind==='gun'&&Number.isInteger(d.id)&&d.id>=1&&d.id<=9).map(d=>[d.id,d])),ids=new Set([...configured,...observed.keys()]);
+  const configured=new Set(CONFIGURED_GUNS.map(d=>d.id)),observed=new Map(devices.filter(d=>d.kind==='gun'&&Number.isInteger(d.id)&&d.id>=1&&d.id<=15).map(d=>[d.id,d])),ids=new Set([...configured,...observed.keys()]);
   return [...ids].sort((a,b)=>a-b).map(id=>{const gun=observed.get(id);return gun?{...gun,seen:gun.seen!==false,unconfigured:!configured.has(id)}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0,unconfigured:!configured.has(id)};});
 }
 export function playerSignals(gun,devices) {

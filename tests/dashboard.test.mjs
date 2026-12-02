@@ -6,13 +6,15 @@ import {rankPlayers,deviceState,confirmed,uptime,scoreKnown,playerRoster,playerS
 import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS} from '../web/arena.mjs';
 import {CONFIGURED_GUNS} from '../web/equipment-config.mjs';
 import {decodeCommand,rulesFromBytes} from '../web/control-wire.mjs';
-const arena41=()=>({teamPolicy:'all-teams',names:[...DEFAULT_NAMES],teams:structuredClone(DEFAULT_TEAMS),rules:{...DEFAULT_RULES},defaults:{...DEFAULT_RULES},revisions:{names:1,teams:1,rules:1,defaults:1}});
-const snapshot41=(devices=[],extra={})=>({demo:false,controlVersion:3,firmware:'4.3',hostPlayer:1,mainPlayer:1,mainTerm:1,mainReady:true,channel:1,match:12,arena:arena41(),devices,...extra});
+const arena41=()=>({teamPolicy:'all-teams',names:[...DEFAULT_NAMES],teams:structuredClone(DEFAULT_TEAMS),rules:{...DEFAULT_RULES,irCorrection:false},defaults:{...DEFAULT_RULES,irCorrection:false},revisions:{names:1,teams:1,rules:1,defaults:1}});
+const snapshot41=(devices=[],extra={})=>({demo:false,controlVersion:4,firmware:'4.8',hostPlayer:1,mainPlayer:1,mainTerm:1,mainReady:true,channel:1,match:12,arena:arena41(),devices,...extra});
 
 const asScript=path=>readFileSync(new URL(path,import.meta.url),'utf8').replace(/^import .*?;\n/gm,'').replace(/^export /gm,'');
 const equipmentScript=asScript('../web/equipment-config.mjs');
+const lcdScript=asScript('../web/lcd-icons.mjs')+'\n'+asScript('../web/lcd-icon-view.mjs');
 const controlScript=asScript('../web/control-wire.mjs'),arenaScript=asScript('../web/arena.mjs');
 const historyScript=asScript('../web/history.mjs');
+const timelineScript=asScript('../web/timeline.mjs');
 const model=asScript('../web/model.mjs');
 const demoScript=asScript('../web/demo.mjs');
 const updatesScript=readFileSync(new URL('../web/updates.mjs',import.meta.url),'utf8').replace(/^export /gm,'');
@@ -22,15 +24,83 @@ function page(fetch=async()=>{throw new Error('offline');},android=false,clock=D
   const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',dataset:{},style:{},className:'',hidden:false,disabled:false,handlers:{},showModal(){this.open=true;},close(){this.open=false;},addEventListener(event,handler){this.handlers[event]=handler;},focus(){this.focused=true;},classList:{values:new Set(),toggle(name,on){if(on===undefined)on=!this.values.has(name);if(on)this.values.add(name);else this.values.delete(name);},contains(name){return this.values.has(name);}},setAttribute(key,value){this.attributes??={};this.attributes[key]=value;}});return elements.get(id);};
   const timers=[];
   const context=vm.createContext({fetch,isAndroid:android,Uint8Array,Uint32Array,ArrayBuffer,DataView,URLSearchParams,AbortSignal,AbortController,Date:clock,Blob,URL,structuredClone,clearTimeout(){},location:{hash:'',hostname,search},confirm(){return true;},setTimeout(handler,delay){timers.push({handler:handler.name,delay,callback:handler});if(runShortTimers&&delay<=750)queueMicrotask(handler);},navigator:{clipboard:{async writeText(){}}},document:{addEventListener(){},getElementById:element,querySelector(){return element('topbar');},querySelectorAll(){return [];},createElement(){return {click(){}};}}});
-  vm.runInContext(controlScript+'\n'+equipmentScript+'\n'+arenaScript+'\n'+model+'\n'+historyScript+'\n'+demoScript+'\n'+updatesScript+'\n'+script,context);
+  vm.runInContext(controlScript+'\n'+equipmentScript+'\n'+arenaScript+'\n'+model+'\n'+lcdScript+'\n'+historyScript+'\n'+timelineScript+'\n'+demoScript+'\n'+updatesScript+'\n'+script,context);
   vm.runInContext('meta='+JSON.stringify(snapshot41()),context);
   return {elements,timers,run(code){return vm.runInContext(code,context);}};
 }
-const gun={kind:'gun',protocol:5,firmwareCode:403,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},actionFresh:true,actionKnown:true,hasSavedKit:true,shots:10,shotsKnown:true,adminRevision:1,disabled:false,paused:false,enabled:true,cheats:0,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
+const gun={kind:'gun',protocol:5,firmwareCode:408,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},actionFresh:true,actionKnown:true,hasSavedKit:true,shots:10,shotsKnown:true,adminRevision:1,disabled:false,paused:false,enabled:true,cheats:0,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
 test('every static dashboard hook exists in its HTML',()=>{
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   const hooks=[...readFileSync(new URL('../web/app.js',import.meta.url),'utf8').matchAll(/byId\(['"]([^'"]+)['"]\)/g)].map(match=>match[1]);
   for(const hook of new Set(hooks))assert.ok(html.includes('id="'+hook+'"'),hook+' must exist');
+});
+test('all-player volume sends scoped sequential commands and reports unavailable guns',async()=>{
+  const sent=[],data=snapshot41([{...gun,firmwareCode:408},{...gun,id:2,firmwareCode:408},{...gun,id:3,firmwareCode:407}]);
+  const p=page(async(url,options)=>{assert.equal(url,'/api/command');const command=decodeCommand(options.body);sent.push(command);assert.equal(command.operation,14);assert.equal(command.mainPlayer,1);assert.equal(command.mainTerm,1);return {ok:true,json:async()=>({status:200,code:0,requestId:command.requestId,revision:17})};});
+  p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;render();byId("allVolumeLevel").value=17');
+  await p.elements.get('applyAllVolume').handlers.click();
+  assert.deepEqual(sent.map(command=>command.target),[1,2]);assert.ok(sent.every(command=>command.payload[0]===17));
+  assert.match(p.elements.get('allVolumeStatus').textContent,/Saved 17\/30: G1, G2/);assert.match(p.elements.get('allVolumeStatus').textContent,/Offline\/needs update:.*G3/);assert.equal(p.run('busy'),false);
+});
+test('all-player volume stops on ambiguous failure or a source change and never retries',async()=>{
+  for(const failure of ['reply','source','deadline']){
+    let sent=0,now=0;class Clock extends Date{static now(){return now;}}
+    const p=page(async(url,options)=>{sent++;const command=decodeCommand(options.body);if(failure==='source')p.run('generation++');if(failure==='deadline')now=30001;return {ok:true,json:async()=>({status:failure==='reply'?202:200,code:0,requestId:command.requestId,revision:17})};},false,Clock);
+    p.run('devices='+JSON.stringify([{...gun,firmwareCode:408},{...gun,id:2,firmwareCode:408}])+';feedHealthy=true;render();byId("allVolumeLevel").value=17');
+    await p.elements.get('applyAllVolume').handlers.click();assert.equal(sent,1);assert.match(p.elements.get('allVolumeStatus').textContent,/not confirmed|unconfirmed/);assert.match(p.elements.get('allVolumeStatus').textContent,/not retried/);assert.equal(p.run('busy'),false);
+  }
+});
+test('IR repair defaults on, remains an explicit draft and preserves a saved off choice',()=>{
+  const p=page(async()=>assert.fail('Draft must not send'));p.run('meta.arena.rules.irCorrection=true;fillRules(DEFAULT_RULES)');assert.equal(p.elements.get('irCorrection').checked,true);
+  p.run('byId("irCorrection").checked=false');assert.equal(p.run('readRules().irCorrection'),false);assert.equal(p.run('rulesBytes(readRules())[13]&64'),0);assert.equal(p.run('meta.arena.rules.irCorrection'),true);
+  p.run('fillRules({...DEFAULT_RULES,irCorrection:false})');assert.equal(p.elements.get('irCorrection').checked,false);
+  assert.doesNotMatch(readFileSync('web/index.html','utf8'),/<input\s+<input/);
+});
+test('score-mode dead reports with a legacy zero budget never render eliminated',()=>{
+  const data=snapshot41([{...gun,playing:1,alive:0,respawns:0}],{meta:{descriptorKnown:true,gameEnded:false,participantMask:1,mode:'score',teamPolicy:'all-teams'}});
+  const p=page();p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;render()');
+  assert.match(p.elements.get('players').innerHTML,/Respawn/);assert.doesNotMatch(p.elements.get('players').innerHTML,/Eliminated/);
+  assert.equal(deviceState(data.devices[0],'score'),'Respawning');
+  data.meta.mode='lives';data.devices[0].lives=0;p.run('meta='+JSON.stringify(data)+';devices=meta.devices;render()');assert.match(p.elements.get('players').innerHTML,/Eliminated/);
+});
+test('IR repair cannot send the new flag to an older Main',async()=>{
+  const p=page(async()=>assert.fail('Do not send unsupported rule flags'));
+  p.run('devices='+JSON.stringify([{...gun,firmwareCode:407}])+';feedHealthy=true;openRules();byId("irCorrection").checked=true');
+  await p.run('saveRules({preventDefault(){}})');assert.match(p.elements.get('rulesStatus').textContent,/ready 4.8 source/);assert.equal(p.run('pendingSetting'),null);
+});
+test('Unsafe IR is Lives-only and pause/resume cannot send when no game exists',async()=>{
+  let calls=0;const p=page(async path=>{if(path==='/api/presets')return {ok:true,json:async()=>({version:1,presets:DEFAULT_PRESETS})};calls++;throw new Error('No command expected');});p.run('devices='+JSON.stringify([{...gun,firmwareCode:407}])+';feedHealthy=true;openRules();selectRuleMode("lives");byId("unsafeIr").checked=true;updateRuleMode()');
+  assert.equal(p.elements.get('unsafeIrField').hidden,false);assert.equal(p.elements.get('irCorrection').disabled,true);assert.equal(p.run('readRules().unsafeIr'),true);
+  await p.run('saveRules({preventDefault(){}})');assert.match(p.elements.get('rulesStatus').textContent,/ready 4.8 source/);assert.equal(calls,0);
+  p.run('selectRuleMode("score")');assert.equal(p.elements.get('unsafeIrField').hidden,true);assert.equal(p.run('readRules().unsafeIr'),false);
+  p.run('meta.meta={descriptorKnown:true,gameEnded:true};render()');assert.equal(p.elements.get('pauseGame').disabled,true);await p.run('control("pause")');assert.equal(calls,0);assert.match(p.elements.get('notice').textContent,/No active game/);
+});
+test('failed OTA exposes Retry, preserves an offline selection and unlocks when original Main/device return',()=>{
+  const p=page();p.run('otaJob={state:"failed",hostPlayer:1,term:1,devices:[{kind:"gun",id:9,state:"failed",error:"Command pending"}]};pendingUpdate=null;renderOtaJob()');assert.match(p.elements.get('uploadList').innerHTML,/data-update-retry="0"/);assert.equal(p.elements.get('clearUploadFailures').hidden,false);
+  p.run('feedHealthy=false;retryFailedUpdate(0)');assert.equal(p.elements.get('updatesDialog').open,true);assert.equal(p.run('updateSelection.has("gun:9")'),true);assert.equal(p.elements.get('prepareUpdates').disabled,true);
+  p.run('devices='+JSON.stringify([{...gun,id:9,updateReady:true,sharedUpdateReady:true}])+';feedHealthy=true;byId("updatesConsent").checked=true;renderUpdateSelection()');assert.equal(p.elements.get('prepareUpdates').disabled,false);assert.equal(p.run('retryUpdateScope.expectedHostPlayer'),1);
+});
+test('offline failed targets remain visibly selected in the retry dialog',()=>{
+  const p=page();p.run('otaJob={state:"failed",hostPlayer:1,term:1,devices:[{kind:"target",id:19,state:"failed"}]};feedHealthy=false;retryFailedUpdate(0)');
+  assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Target 19/);assert.match(p.elements.get('updateDeviceChoices').innerHTML,/data-update-select="target:19" checked disabled/);assert.equal(p.elements.get('updateSelectionCount').textContent,'1 selected · 1 waiting');assert.equal(p.elements.get('prepareUpdates').textContent,'Waiting for connection');
+});
+test('Stop uploads is a scoped explicit request and a changed job cannot be mistaken for stopped',async()=>{
+  let sent;const p=page(async(path,options)=>{assert.equal(path,'/api/ota/stop');sent=JSON.parse(options.body);return {ok:true,json:async()=>({state:'waiting',hostPlayer:1,term:1,jobId:44,devices:[],stopRequested:true})};});p.run('otaJob={state:"waiting",hostPlayer:1,term:1,jobId:44,devices:[]};pendingUpdate={fleet:true}');await p.run('stopUploads()');assert.deepEqual(sent,{expectedHostPlayer:1,expectedMainTerm:1,expectedJobId:44});assert.equal(p.run('otaJob.stopRequested'),true);
+});
+test('live time graphs reuse polling, filter teams/players and expose inspectable sampled values',async()=>{
+  let now=0;class Clock extends Date{static now(){return now;}}
+  const data=snapshot41([{...gun,team:1,playing:1},{...gun,id:2,team:2,playing:1}],{meta:{descriptorKnown:true,gameEnded:false,gameId:'0100000100000001',participantMask:3,mode:'score',teamPolicy:'all-teams'}}),paths=[];
+  const p=page(async path=>{paths.push(path);return {ok:true,json:async()=>data};},false,Clock);
+  await p.run('poll()');now=2000;data.devices[0].score=400;await p.run('poll()');
+  assert.equal(paths.filter(path=>path==='/api/devices').length,2);assert.ok(paths.every(path=>['/api/devices','/api/source'].includes(path)));assert.equal(p.run('matchTimeline.data.samples.length'),2);
+  assert.match(p.elements.get('statsCharts').innerHTML,/Score|Kills|Deaths|Accuracy/);p.run('selectView("game");statsScope="players";statsChoice="p:2";renderStats();inspectStats(0)');
+  assert.match(p.elements.get('statsLegend').innerHTML,/PAM/);assert.doesNotMatch(p.elements.get('statsLegend').innerHTML,/MICHAEL/);assert.equal(p.elements.get('statsCursorLabel').textContent,'0:00');assert.equal(p.elements.get('statsFollow').disabled,false);
+  p.run('selectView("scores")');assert.equal(p.elements.get('statsPanel').hidden,true);
+});
+test('history selection renders saved time graphs and honestly handles old results without samples',async()=>{
+  const p=page();p.run('dataMode="demo"');await p.run('poll()');p.run('matchTimeline.observe(demo.snapshot(),Date.now()+2000,"demo")');await p.run('control("stop",null,true)');await p.run('poll()');
+  assert.ok(p.run('demoHistories[0].timeline.samples.length')>=1);p.run('selectView("history")');assert.equal(p.elements.get('statsPanel').hidden,false);assert.equal(p.elements.get('statsCaption').textContent,'Demo · simulated reports');
+  p.run('delete demoHistories[0].timeline;renderHistory()');assert.match(p.elements.get('statsCaption').textContent,/No timeline recorded/);assert.equal(p.elements.get('statsInspector').hidden,true);
 });
 test('compact connection modes expose actual route facts and source consent, not configured guesses',async()=>{
   const source={mode:'home',status:'connected',needsConsent:false,route:{transport:'wifi',kind:'home',hostPlayer:8,ssid:'Actual joined LAN',origin:'http://192.168.2.40',port:null}};
@@ -108,7 +178,7 @@ test('even participating team counts use a clock strip; odd counts preserve the 
   p.run('devices=[];meta.meta={descriptorKnown:false};render()');assert.equal(p.elements.get('gameOverview').classList.contains('clock-strip'),true);
 });
 test('team editor keeps eight nongray swatches next to each name in one desktop row',()=>{
-  const p=page();p.run('meta=demo.snapshot();openTeams()');const html=p.elements.get('teamEditor').innerHTML;assert.equal((html.match(/data-swatch-team=/g)??[]).length,64);assert.match(html,/data-team-name="0"[^]*color-swatches[^]*data-team-color="0"/);assert.doesNotMatch(html,/data-swatch="#8d8d94"/);assert.equal(DEFAULT_TEAMS[0].name,'PINK');assert.equal(DEFAULT_TEAMS[0].color,'#ef60a6');
+  const p=page();p.run('meta=demo.snapshot();openTeams()');const html=p.elements.get('teamEditor').innerHTML;assert.equal((html.match(/data-swatch-team=/g)??[]).length,256);assert.match(html,/data-team-name="0"[^]*color-swatches[^]*data-team-color="0"/);assert.doesNotMatch(html,/data-swatch="#8d8d94"/);assert.equal(DEFAULT_TEAMS[0].name,'PINK');assert.equal(DEFAULT_TEAMS[0].color,'#ef60a6');
 });
 test('explicit all-teams policy includes PINK team zero, while a legacy descriptor retains singleton semantics',()=>{
   const p=page();p.run('dataMode="demo";meta=demo.snapshot();devices=meta.devices;devices[0].team=0;devices[2].team=0;feedHealthy=true;render()');assert.match(p.elements.get('teamStandings').innerHTML,/PINK[^]*title="1,600"/);p.run('meta.meta.teamPolicy="zero-is-solo";render()');assert.doesNotMatch(p.elements.get('teamStandings').innerHTML,/PINK/);
@@ -123,11 +193,11 @@ test('ending a legacy descriptor under a new arena policy tries one verified old
   let reads=0,posts=0;const p=page(async(path,options)=>{if(options?.method==='POST')posts++;else if(path==='/api/result')reads++;return {ok:false,status:404,text:async()=> 'No stored result'};});p.run('meta=demo.snapshot();meta.demo=false;meta.meta.teamPolicy="zero-is-solo";meta.meta.gameEnded=true;observedGames.add("real:"+meta.meta.gameId)');await p.run('archiveConfirmedResult()');await p.run('archiveConfirmedResult()');assert.equal(reads,1);assert.equal(posts,0);assert.equal(p.run('completedResults.size'),0);assert.match(p.elements.get('notice').textContent,/Legacy game ended; verified result unavailable/);
 });
 test('a verified matching old result keeps its legacy policy and names when the current arena is4.3',async()=>{
-  const current=snapshot41([{...gun,playing:0}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:true,participantMask:1,mode:'score',teamPolicy:'zero-is-solo',rulesRevision:1}}),old=structuredClone(current);old.controlVersion=2;old.arena.teamPolicy='zero-is-solo';old.arena.names[0]='OLDNAME';current.arena.names[0]='NEWNAME';let saved=null,reads=0;const p=page(async(path,options)=>{if(path==='/api/result'){reads++;return {ok:true,json:async()=>old};}if(options?.method==='POST'){saved=JSON.parse(options.body);return {ok:true,json:async()=>({saved:true})};}return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};});p.run('meta='+JSON.stringify(current)+';devices=meta.devices');await p.run('archiveConfirmedResult()');assert.equal(reads,1);assert.equal(saved.version,1);assert.equal(saved.players[0].name,'OLDNAME');assert.notEqual(saved.players[0].name,'NEWNAME');
+  const current=snapshot41([{...gun,playing:0}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:true,participantMask:1,mode:'score',teamPolicy:'zero-is-solo',rulesRevision:1}}),old=structuredClone(current);old.controlVersion=2;old.arena.names=old.arena.names.slice(0,9);old.arena.teams=old.arena.teams.slice(0,8);old.arena.teamPolicy='zero-is-solo';old.arena.names[0]='OLDNAME';current.arena.names[0]='NEWNAME';let saved=null,reads=0;const p=page(async(path,options)=>{if(path==='/api/result'){reads++;return {ok:true,json:async()=>old};}if(options?.method==='POST'){saved=JSON.parse(options.body);return {ok:true,json:async()=>({saved:true})};}return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};});p.run('meta='+JSON.stringify(current)+';devices=meta.devices');await p.run('archiveConfirmedResult()');assert.equal(reads,1);assert.equal(saved.version,1);assert.equal(saved.players[0].name,'OLDNAME');assert.notEqual(saved.players[0].name,'NEWNAME');
 });
 test('FFA is one control3 Main-owned request and only exact job/state reports complete it',async()=>{
   const players=CONFIGURED_GUNS.map(g=>({...gun,id:g.id,playing:0,team:7,controlReady:true})),data=snapshot41(players,{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:true,teamPolicy:'all-teams',participantMask:479,mode:'score'},setup:{known:true,busy:false,failed:false,errorCode:0,mask:0,requestId:0}});let command=null,writes=0;
-  const p=page(async(path,options)=>{if(path==='/api/command'){writes++;command=decodeCommand(options.body);data.setup={known:true,busy:true,failed:false,errorCode:0,mask:479,requestId:command.requestId};return {ok:true,json:async()=>({queued:true,status:202,code:0,requestId:command.requestId,revision:10})};}return {ok:true,json:async()=>data};});p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;openTeams()');await p.run('startFfaSetup()');assert.equal(writes,1);assert.equal(command.version,3);assert.equal(command.operation,13);assert.equal(p.elements.get('matchButton').disabled,true);assert.equal(p.run('devices[0].team'),7);
+  const p=page(async(path,options)=>{if(path==='/api/command'){writes++;command=decodeCommand(options.body);data.setup={known:true,busy:true,failed:false,errorCode:0,mask:479,requestId:command.requestId};return {ok:true,json:async()=>({queued:true,status:202,code:0,requestId:command.requestId,revision:10})};}return {ok:true,json:async()=>data};});p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;openTeams()');await p.run('startFfaSetup()');assert.equal(writes,1);assert.equal(command.version,4);assert.equal(command.operation,13);assert.equal(p.elements.get('matchButton').disabled,true);assert.equal(p.run('devices[0].team'),7);
   for(const [index,player] of data.devices.entries()){player.team=index;player.teamConfirmed=true;}data.setup={known:true,busy:false,failed:false,errorCode:0,mask:0,requestId:command.requestId+1};await p.run('poll()');assert.notEqual(p.run('pendingSetup'),null);data.setup.requestId=command.requestId;await p.run('poll()');assert.equal(p.run('pendingSetup'),null);assert.equal(p.elements.get('ffaStatus').textContent,'Free-for-all setup confirmed');assert.equal(writes,1);
 });
 test('verified ACK200 FFA accepts fresh desired teams without claiming a new job or clearing old failed setup',async()=>{
@@ -146,7 +216,7 @@ test('offline FFA preflight sends nothing and partial failure retains applied te
   let writes=0;const players=CONFIGURED_GUNS.map(g=>({...gun,id:g.id,playing:0,team:7,controlReady:true})),data=snapshot41(players,{meta:{descriptorKnown:true,gameEnded:true,teamPolicy:'all-teams'},setup:{known:true,busy:false,failed:false,errorCode:0,mask:0,requestId:0}});const p=page(async(path,options)=>{if(path==='/api/command'){writes++;const command=decodeCommand(options.body);data.devices[0].team=0;data.setup={known:true,busy:false,failed:true,errorCode:1,mask:478,requestId:command.requestId};return {ok:true,json:async()=>({queued:true,status:202,code:0,requestId:command.requestId,revision:5})};}return {ok:true,json:async()=>data};});p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;openTeams();devices[7].online=false');await p.run('startFfaSetup()');assert.equal(writes,0);assert.match(p.elements.get('ffaStatus').textContent,/G09/);p.run('devices[7].online=true');await p.run('startFfaSetup()');await p.run('poll()');assert.equal(writes,1);assert.equal(p.run('pendingSetup'),null);assert.equal(p.run('devices[0].team'),0);assert.equal(p.run('devices[1].team'),7);assert.match(p.elements.get('ffaStatus').textContent,/applied teams retained/);assert.match(p.elements.get('ffaPlayers').innerHTML,/Unresolved/);
 });
 test('update selection includes configured unseen guns disabled without hiding observed targets',()=>{
-  const p=page();p.run('devices='+JSON.stringify([{...gun,id:1,updateReady:true,sharedUpdateReady:true},{kind:'target',id:17,position:'Front',online:true,protocol:5,firmwareCode:403,updateReady:true,sharedUpdateReady:true}])+';renderUpdateSelection()');const html=p.elements.get('updateDeviceChoices').innerHTML;assert.equal((html.match(/data-update-select=/g)??[]).length,9);for(const id of [7,8,9])assert.match(html,new RegExp('data-update-select="gun:'+id+'"[^>]*disabled[^]*Not seen'));assert.match(html,/data-update-select="target:17"/);
+  const p=page();p.run('devices='+JSON.stringify([{...gun,id:1,updateReady:true,sharedUpdateReady:true},{kind:'target',id:17,position:'Front',online:true,protocol:5,firmwareCode:407,updateReady:true,sharedUpdateReady:true}])+';renderUpdateSelection()');const html=p.elements.get('updateDeviceChoices').innerHTML;assert.equal((html.match(/data-update-select=/g)??[]).length,9);for(const id of [7,8,9])assert.match(html,new RegExp('data-update-select="gun:'+id+'"[^>]*disabled[^]*Not seen'));assert.match(html,/data-update-select="target:17"/);
 });
 test('known participant masks exclude same-session foreign guns from game rows, team totals and clocks, but not equipment',()=>{
   const p=page();p.run('meta=demo.snapshot();devices=meta.devices;feedHealthy=true;devices.find(d=>d.kind==="gun"&&d.id===5).online=true;devices.find(d=>d.kind==="gun"&&d.id===5).statusFresh=true;devices.find(d=>d.kind==="gun"&&d.id===5).scoreFresh=true;devices.find(d=>d.kind==="gun"&&d.id===5).score=999999;render()');assert.match(p.elements.get('teamStandings').innerHTML,/BLUE[^]*title="950"[^]*1\/1 players/);assert.doesNotMatch(p.elements.get('players').innerHTML,/data-select="5"/);assert.match(p.elements.get('playerOverview').innerHTML,/data-select="5"/);
@@ -312,7 +382,7 @@ test('configured player slots have three independent signals',()=>{
   assert.deepEqual(states.map(s=>s.state),['on','off','warn']);
 });
 test('inventory has eight configured IDs without renumbering; valid observed Gun 6 stays visible and flagged',()=>{
-  const configured=playerRoster([]);assert.deepEqual(configured.map(d=>d.id),[1,2,3,4,5,7,8,9]);assert.deepEqual(DEFAULT_NAMES,['MICHAEL','PAM','JIM','DWIGHT','TOBY','PLAYER6','RYAN','KEVIN','CREED']);
+  const configured=playerRoster([]);assert.deepEqual(configured.map(d=>d.id),[1,2,3,4,5,7,8,9]);assert.deepEqual(DEFAULT_NAMES.slice(0,9),['MICHAEL','PAM','JIM','DWIGHT','TOBY','PLAYER6','RYAN','KEVIN','CREED']);
   const observed=playerRoster([{...gun,id:6,name:'SPARE'}]);assert.equal(observed.length,9);assert.equal(observed.find(d=>d.id===6).unconfigured,true);assert.equal(observed.find(d=>d.id===9).unconfigured,false);
   const p=page();p.run('devices='+JSON.stringify([{...gun,id:6,name:'SPARE'}])+';render()');assert.match(p.elements.get('playerOverview').innerHTML,/data-select="6"[^]*Unconfigured/);assert.match(p.elements.get('playerOverview').innerHTML,/CREED/);assert.doesNotMatch(p.elements.get('playerOverview').innerHTML,/ANGELA/);
 });
@@ -431,7 +501,7 @@ test('Android displays the discovered home endpoint instead of the arena address
 });
 test('update selection waits for current Main control readiness',()=>{
   const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,updateReady:true,sharedUpdateReady:true,controlReady:false}])+';requestUpdate()');
-  assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Syncing Main/);
+  assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Will re-sync Main/);
   assert.match(p.elements.get('updateDeviceChoices').innerHTML,/disabled/);
   assert.equal(p.elements.get('prepareUpdates').disabled,true);
 });
@@ -668,7 +738,7 @@ test('receiver verification remains blue with a spinner and never claims upload 
   p.run('otaJob.state="failed";render()');assert.doesNotMatch(p.elements.get('targets').innerHTML,/status-dot transfer|Verifying/);
 });
 test('actual start opens Game, an acknowledgement alone does not',async()=>{
-  let running=false;const targets=['Front','Back'].map((position,i)=>({kind:'target',id:17+i,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:403}));
+  let running=false;const targets=['Front','Back'].map((position,i)=>({kind:'target',id:17+i,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:408}));
   const p=page(async(url,options)=>url==='/api/command'?{ok:true,json:async()=>({queued:true,status:202,code:0,requestId:decodeCommand(options.body).requestId,revision:13})}:{ok:true,json:async()=>snapshot41([{...gun,playing:running?1:0,match:running?13:12},...targets],{match:running?13:12})});
   p.run('devices='+JSON.stringify([gun,...targets])+';feedHealthy=true;render()');await p.run('control("start")');assert.equal(p.run('currentView'),'scores');
   await p.run('poll()');assert.equal(p.run('currentView'),'scores');running=true;await p.run('poll()');assert.equal(p.run('currentView'),'game');
@@ -703,4 +773,27 @@ test('Android removes firmware actions entirely but keeps setup and game control
   const p=page(undefined,true);p.run('devices='+JSON.stringify([gun])+';feedHealthy=true;render()');
   assert.equal(p.elements.get('fleetUpdates').hidden,true);assert.equal(p.elements.get('firmwareColumn').hidden,true);assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Wi-Fi update|data-update-id/);
   p.run('requestUpdate()');assert.notEqual(p.elements.get('updatesDialog').open,true);
+});
+function startFixture44(){
+  const devices=[{...gun,id:9,firmwareCode:408,front:0,back:0},{...gun,id:2,firmwareCode:408},{...gun,id:5,firmwareCode:408}];
+  for(const id of [2,5])for(const [index,position]of ['Front','Back'].entries())devices.push({kind:'target',id:id*10+index+1,gun:id,position,online:true,statusFresh:true,linked:1,finalized:true,protocol:5,firmwareCode:408});
+  return snapshot41(devices,{hostPlayer:9,mainPlayer:9,mainTerm:8,firmware:'4.8',meta:{descriptorKnown:false,gameEnded:true}});
+}
+test('4.4 Start sends the exact UI mask and remains cancellable before descriptor telemetry arrives',async()=>{
+  const data=startFixture44(),sent=[];const p=page(async(url,options)=>{if(url==='/api/command'){const c=decodeCommand(options.body);sent.push(c);return {ok:true,json:async()=>({status:202,code:0,requestId:c.requestId,revision:42})};}return {ok:true,json:async()=>data};});
+  p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');
+  await p.run('control("start")');assert.deepEqual([...sent[0].payload],[1,0,0,18,0]);assert.equal(p.elements.get('matchButton').textContent,'Cancel start');assert.equal(p.elements.get('matchButton').disabled,false);
+  await p.run('control("stop")');assert.deepEqual([...sent[1].payload],[2,42,0]);assert.equal(p.run('pending.cancelledStart'),true);assert.notEqual(p.elements.get('stopConfirm').open,true);
+  assert.equal(p.run('actionConfirmed(pending)'),false);data.match=42;data.meta={descriptorKnown:true,gameEnded:true,participantMask:18};await p.run('poll()');assert.equal(p.run('pending'),null);assert.equal(p.elements.get('notice').textContent,'Start cancelled');
+});
+test('Main readiness rejection identifies the selected missing gun without retry or optimistic start',async()=>{
+  const data=startFixture44();let writes=0;const p=page(async(url,options)=>{if(url==='/api/command'){writes++;return {ok:false,status:409,text:async()=>JSON.stringify({version:4,code:7,revision:16,error:{code:'ACK_7',message:'Equipment unavailable'}})};}return {ok:true,json:async()=>data};});
+  p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');await p.run('control("start")');assert.equal(writes,1);assert.equal(p.run('pending'),null);assert.match(p.elements.get('notice').textContent,/G05 not ready/);assert.equal(p.run('devices.some(d=>d.playing)'),false);
+});
+test('Start timeout lists only unconfirmed selected guns and never replays the command',async()=>{
+  let now=0,writes=0;class Clock extends Date{static now(){return now;}}
+  const data=startFixture44();const p=page(async(url,options)=>{if(url==='/api/command'){writes++;return {ok:true,json:async()=>({status:202,code:0,requestId:decodeCommand(options.body).requestId,revision:42})};}return {ok:true,json:async()=>data};},false,Clock);
+  p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');await p.run('control("start")');
+  data.match=42;data.meta={descriptorKnown:true,gameEnded:false,participantMask:18};data.devices.find(d=>d.kind==='gun'&&d.id===2).playing=1;data.devices.find(d=>d.kind==='gun'&&d.id===2).match=42;now=13000;
+  await p.run('poll()');assert.equal(writes,1);assert.equal(p.run('pending'),null);assert.match(p.elements.get('notice').textContent,/G05/);assert.doesNotMatch(p.elements.get('notice').textContent,/G02/);
 });

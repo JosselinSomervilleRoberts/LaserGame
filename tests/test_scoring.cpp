@@ -47,8 +47,8 @@ int main() {
   assert(!shooter.receive(2,Packet(KillCredit,99).inSession(124)));
   auto oldVersion=Packet(KillCredit,99).inSession(123); oldVersion.reserved[0]=3;
   assert(!shooter.receive(2,oldVersion));
-  assert(!shooter.receive(0,cumulative) && !shooter.receive(10,cumulative));
-  assert(victim.credit(0)==0 && victim.credit(10)==0);
+  assert(!shooter.receive(0,cumulative) && !shooter.receive(16,cumulative));
+  assert(victim.credit(0)==0 && victim.credit(16)==0);
   Scores restored=shooter;
   assert(restored.valid() && restored.kills()==4);
   prices.killFront=700;prices.deathBack=-300;
@@ -59,7 +59,7 @@ int main() {
   assert(shooter.receive(2,Packet(KillCredit,victim.credit(1)).inSession(123))&&shooter.kills()==5&&victim.deaths==5);
   assert(shooterPoints.points()==950&&victimPoints.points()==-250);
   auto foreignEarned=earned;foreignEarned.inSession(124);assert(!shooterPoints.receive(2,1,foreignEarned));
-  assert(!shooterPoints.receive(0,1,earned)&&!shooterPoints.receive(10,1,earned));
+  assert(!shooterPoints.receive(0,1,earned)&&!shooterPoints.receive(16,1,earned));
   uint8_t ledger[128];shooterPoints.encode(ledger);ScoreLedger restoredPoints;
   assert(restoredPoints.decode(ledger,sizeof(ledger))&&restoredPoints.points()==950&&restoredPoints.match()==123);
   ledger[50]^=1;assert(!restoredPoints.decode(ledger,sizeof(ledger)));
@@ -84,21 +84,20 @@ int main() {
   fleet.receive(gunMac(1),status,100);
   fleet.receive(gunMac(1),Packet(ScorePoints,uint32_t(-50)).inSession(123),110);
   assert(!fleet.find(gunMac(1))->scoreKnown());
-  fleet.receive(gunMac(1),Packet(ScoreStats,1|(3<<16)).inSession(123),120);
+  fleet.receiveStats47(gunMac(1),statsReport47(123,-50,1,3,10,11,true,40),120);
   assert(fleet.find(gunMac(1))->scoreKnown());
-  assert(fleet.find(gunMac(1))->score==-50 && fleet.find(gunMac(1))->kills==1);
+  assert(fleet.find(gunMac(1))->gun().score==-50 && fleet.find(gunMac(1))->gun().kills==1);
   assert(fleet.runningMatch(200)==123 && fleet.runningMatch(4100)==0);
   assert(!fleet.find(gunMac(1))->scoreFresh(4200));
   fleet.receive(gunMac(1),Packet(Telemetry,0x300).inSession(124),4300);
   fleet.receive(gunMac(1),Packet(ScoreStats,99).inSession(123),4310);
   assert(!fleet.find(gunMac(1))->scoreKnown()); // Never mix games.
-  fleet.receive(gunMac(1),Packet(ScorePoints,0).inSession(124),4320);
-  fleet.receive(gunMac(1),Packet(ScoreStats,0).inSession(124),4330);
-  assert(fleet.find(gunMac(1))->scoreKnown() && fleet.find(gunMac(1))->score==0);
+  fleet.receiveStats47(gunMac(1),statsReport47(124,0,0,0,0,1,true,2),4330);
+  assert(fleet.find(gunMac(1))->scoreKnown() && fleet.find(gunMac(1))->gun().score==0);
   CommandQueue queue;
   assert(queue.add(1,Packet(Game,1).inSession(124),100));
   assert(!queue.add(1,Packet(Game,2),100));
-  assert(!queue.add(0,Packet(Game,2),100) && !queue.add(10,Packet(Game,2),100));
+  assert(!queue.add(0,Packet(Game,2),100) && !queue.add(16,Packet(Game,2),100));
   Outgoing outgoing;
   assert(queue.next(100,outgoing) && outgoing.to==gunMac(1) && outgoing.packet.session()==124);
   assert(!queue.next(200,outgoing));

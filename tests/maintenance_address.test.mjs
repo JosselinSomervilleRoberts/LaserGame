@@ -23,14 +23,18 @@ test('actual maintenance allocator excludes associated and failed clients and re
 #include <vector>
 #include <type_traits>
 #include "fleet.h"
+#include "settings_wire.h"
 #include "update_mode.h"
 #include "local_api.h"
+#include "start_job.h"
 using namespace lasergame;
 struct String:std::string {
   using std::string::string;String(const std::string& text):std::string(text){}
   template<class T,typename std::enable_if<std::is_integral<T>::value,int>::type=0>explicit String(T value):std::string(std::to_string(value)){}
 };
 struct ApiResult{uint16_t status;String body;};
+struct{uint32_t heap=14000;uint32_t getFreeHeap(){return heap;}}ESP;
+bool snapshotBusy=false;struct SnapshotResponse{static bool largeBusy(){return snapshotBusy;}};
 uint32_t millis(){return 10000;}uint32_t os_random(){return 0x123400;}uint32_t lastFlashResult(){return 0;}
 struct Guard{bool failed=false;};Guard& storageGuard(){static Guard guard;return guard;}
 struct IPAddress{uint32_t address;explicit IPAddress(uint32_t value):address(value){}operator uint32_t()const{return address;}uint8_t operator[](uint8_t index)const{return uint8_t(address>>(index*8));}};
@@ -48,7 +52,7 @@ const size_t ARP_TABLE_SIZE=10;int arpReads=0;
 struct ArpEntry{bool valid=false;ip4_addr_t address;netif network;eth_addr hardware;};ArpEntry arpEntries[ARP_TABLE_SIZE];
 int etharp_get_entry(size_t index,ip4_addr_t** address,netif** network,eth_addr** hardware){++arpReads;assert(index<ARP_TABLE_SIZE);auto& entry=arpEntries[index];if(!entry.valid)return 0;*address=&entry.address;*network=&entry.network;*hardware=&entry.hardware;return 1;}
 void learn(const Mac& client,uint8_t address,size_t index=0,bool home=false){auto& entry=arpEntries[index];entry.valid=true;entry.address.addr=ip(address);entry.network.address.addr=home?ip(1)-(3u<<16):ip(1);memcpy(entry.hardware.addr,client.bytes,6);}
-void reset(){stations=nullptr;stationCount=0;sdkReads=frees=numCalls=arpReads=0;changed=false;for(auto& entry:arpEntries)entry=ArpEntry();}
+void reset(){stations=nullptr;stationCount=0;sdkReads=frees=numCalls=arpReads=0;changed=false;ESP.heap=14000;snapshotBusy=false;for(auto& entry:arpEntries)entry=ArpEntry();}
 struct ImageMeta{uint32_t bytes=4096;char md5[33]="0123456789abcdef0123456789abcdef";};
 struct ImageCache{static bool kindValid(const char* kind){return kind&&(!strcmp(kind,"gun")||!strcmp(kind,"target"));}};
 int opens=0,writes=0;
@@ -56,12 +60,13 @@ struct File{explicit operator bool()const{return true;}size_t write(const uint8_
 struct {File open(const char*,const char*){++opens;return {};}}LittleFS;
 struct Context {
   bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}
-  Fleet fleet;uint8_t selfId=9;Mac host=gunMac(9);
+  Fleet fleet;ReportState47 reporting47;StartJob44 startJob44;uint8_t selfId=9;Mac host=gunMac(9);
+  GameDescriptor42 descriptor42;
   struct{uint8_t id=9;uint32_t generation=1;}role;
   struct{bool busy()const{return false;}bool metadata(const char*,ImageMeta&){return true;}}cache;
   uint32_t relayToken=0,relayAt=0,relayTransferred=0,relayBytes=0;Mac relayDevice;uint8_t relayState=0;bool relaySelf=false;const char* relayError="";int32_t relayFailureCode=0;
   Mac updateDevice;uint32_t updateToken=0,updateAt=0;uint8_t updateStatus=0;bool updateShared=false;
-  int commands=0;uint32_t lastCommand=0;
+  struct Counter{int n=0;bool canAddDevice(const Mac&)const{return true;}operator int()const{return n;}Counter& operator++(){++n;return *this;}}commands;uint32_t lastCommand=0;
   void setRelayError43(const char* value){relayError=value;}
   bool relayFromRunningImage=false;bool runningImageMeta(ImageMeta&){return false;}
   bool pendingGameCommand=false,commandExecuting41=false;bool commandPending41()const{return pendingGameCommand;}
@@ -76,6 +81,14 @@ struct Context {
   Context(){auto& device=fleet.devices[32];device.mac=gunMac(18);device.mac.bytes[4]=0x50;device.seen=device.hasStatus=true;device.lastSeen=device.statusAt=device.capabilitiesAt=10000;device.onlineSince=8000;device.protocol=5;device.capabilities=15;}
 };
 int main(){
+  for(bool overlap:{false,true}){reset();opens=writes=0;Context context;
+    if(overlap)snapshotBusy=true;else ESP.heap=11509;
+    const auto result=context.dispatchAction("target","18");
+    assert(result.status==503&&result.body=="Relay memory busy; wait for status response");
+    assert(opens==0&&writes==0&&context.commands==0&&sdkReads==0&&!context.relayToken);
+    ESP.heap=14000;snapshotBusy=false;
+    assert(context.dispatchAction("target","18").status==202&&opens==1&&writes==1&&context.commands==1);
+  }
   for(int mismatch=0;mismatch<3;++mismatch){reset();opens=writes=0;Context context;
     const auto result=context.dispatchAction("target","18",false,mismatch==1?"fedcba9876543210fedcba9876543210":"0123456789abcdef0123456789abcdef",mismatch==0?"8192":mismatch==2?nullptr:"4096");
     assert(result.status>=400&&opens==0&&writes==0&&context.commands==0&&sdkReads==0);}

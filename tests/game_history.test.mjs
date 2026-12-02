@@ -40,3 +40,11 @@ test('Atomic local history deduplicates IDs, upgrades incomplete data and reject
   await fs.writeFile(path,'not JSON');await assert.rejects(history.read(),{code:'INVALID_HISTORY'});
   await assert.rejects(history.append(record()),{code:'INVALID_HISTORY'});assert.equal(await fs.readFile(path,'utf8'),'not JSON');
 });
+test('optional timelines round-trip locally, strip extras and cannot replace a frozen recording',async t=>{
+  const root=await fs.mkdtemp(tmpdir()+'/lasergame-trends-');t.after(()=>fs.rm(root,{recursive:true,force:true}));const history=new GameHistory({path:pathToFileURL(root+'/games.json')}),value=record();
+  await history.append(value);assert.equal((await history.read()).games[0].timeline,undefined);
+  value.timeline={version:1,startedAt:'2026-11-30T11:59:58.000Z',stepMs:2000,players:[1,2],samples:[[0,[1,0,0,0,null,null],[2,0,0,0,0,null]],[2000,[1,100,2,1,10,null],[2,0,1,2,12,null]]],password:'never store'};
+  assert.equal((await history.append(value)).saved,true);const saved=(await history.read()).games[0];assert.equal(saved.timeline.samples.length,2);assert.ok(!JSON.stringify(saved).includes('password'));
+  value.timeline.samples[1][1][1]=500;assert.equal((await history.append(value)).saved,false);assert.equal((await history.read()).games[0].timeline.samples[1][1][1],100);
+  value.timeline.samples[1][0]=0;await assert.rejects(history.append(value),{code:'INVALID_HISTORY'});assert.equal((await history.read()).games[0].timeline.samples[1][0],2000);
+});

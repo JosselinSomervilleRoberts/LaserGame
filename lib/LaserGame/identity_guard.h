@@ -12,7 +12,7 @@ class IdentityGuard {
     const bool gun = isGun(self);
     const Mac sibling(data + 6);
     if (!gun && (!isTarget(self) || !isTarget(sibling) || self == sibling ||
-                 (data[24] != 1 && data[24] != 2) || data[25] % 32))
+                 (data[24] != 1 && data[24] != 2) || data[25] % 16))
       return false;
     if (gun && data[30] != self.bytes[5]) return false;
     if (armed) return !failed && matches(data);

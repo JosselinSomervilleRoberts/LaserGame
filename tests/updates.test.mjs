@@ -13,6 +13,22 @@ test('only active device gets a spinner; success and errors are explicit',()=>{
   assert.equal(updateStatus({state:'complete'},{}).icon,'success');
   assert.equal(updateStatus({state:'failed',error:'Lost'},{}).error,'Lost');
 });
+test('explicit stop cancels only the bound batch before dispatch, clear retains outcome and permits a new job',async()=>{
+  const {updater}=harness();updater.job={state:'waiting',hostPlayer:5,term:11,jobId:17,index:0,devices:[{kind:'target',id:9,state:'preparing'}]};
+  await assert.rejects(updater.stop({expectedHostPlayer:5,expectedMainTerm:11,expectedJobId:18}),{code:'SOURCE_CHANGED'});assert.equal(updater.stopRequested,false);
+  await updater.stop({expectedHostPlayer:5,expectedMainTerm:11,expectedJobId:17});assert.equal(updater.stopRequested,true);await updater.run('test',[]);assert.equal(updater.status().state,'cancelled');assert.equal(updater.active(),false);
+  const cleared=updater.clearFailures();assert.equal(cleared.state,'idle');assert.equal(cleared.lastOutcome.devices[0].state,'cancelled');
+});
+test('dispatch waits for explicit command or memory contention, but never retries a lost dispatch reply',async()=>{
+  for(const rejection of ['command','memory','unrelated','ambiguous']){
+    let posts=0,token=0;const updater=new FleetUpdater({wait:async()=>{},request:async(config,path,options)=>{
+      if(path==='/api/dispatch'){posts++;if(posts===1){if(rejection==='ambiguous')throw new ConnectionError('TIMEOUT','Lost reply');return {status:rejection==='command'?409:503,text:JSON.stringify({error:{message:rejection==='command'?'Command pending':rejection==='memory'?'Relay memory busy; wait for status response':'Other failure'}})};}token=42;return {status:202,text:'{"kind":"target","id":9,"token":42}'};}
+      assert.equal(path,'/api/relay');return {status:200,text:JSON.stringify({mainPlayer:5,mainTerm:11,lastFlashToken:0,relay:{token,state:token?5:0,sent:token?4096:0,bytes:token?4096:0,error:null},device:token?{kind:'target',id:9,online:true,firmwareCode:400,lastFlashToken:42}:null})};
+    }});updater.job={hostPlayer:5,term:11,sourceFirmware:400,devices:[{kind:'target',id:9}],index:0};
+    const update=updater.updateDevice(0,'test',[{kind:'target',firmwareCode:400,bytes:Buffer.alloc(4096),md5:'0'.repeat(32)}]);
+    if(rejection==='ambiguous'){await assert.rejects(update,{code:'TIMEOUT'});assert.equal(posts,1);}else if(rejection==='unrelated'){await assert.rejects(update);assert.equal(posts,1);}else{await update;assert.equal(posts,2);assert.equal(updater.job.devices[0].state,'complete');}
+  }
+});
 test('only fresh active fleet devices have an updating overlay',()=>{
   const active={kind:'target',id:17,state:'uploading'};
   for(const state of ['preparing','uploading','verifying','restarting'])assert.deepEqual(activeUpdateDevices({state,devices:[{...active,state}]},1000,1001),[{...active,state}]);
@@ -20,7 +36,7 @@ test('only fresh active fleet devices have an updating overlay',()=>{
   for(const state of ['queued','complete','failed','simulated'])assert.deepEqual(activeUpdateDevices({state:'uploading',devices:[{...active,state}]},1000,1001),[]);
   assert.deepEqual(activeUpdateDevices({state:'uploading',devices:[active]},1000,10999),[active]);
   for(const [received,now] of [[1000,11000],[null,1001],[1000,999],[1000,NaN]])assert.deepEqual(activeUpdateDevices({state:'uploading',devices:[active]},received,now),[]);
-  const malformed=[{...active,kind:'usb'},{...active,id:0},{...active,id:255},{...active,id:'17'},{...active,kind:'gun',id:10}];
+  const malformed=[{...active,kind:'usb'},{...active,id:0},{...active,id:255},{...active,id:'17'},{...active,kind:'gun',id:16}];
   assert.deepEqual(activeUpdateDevices({state:'uploading',devices:malformed},1000,1001),[]);
   assert.deepEqual(activeUpdateDevices({state:'uploading',devices:null},1000,1001),[]);
 });
@@ -35,14 +51,14 @@ test('cache reception and Main commit pause monitoring only for a fresh matching
   assert.equal(updateMonitoringPaused({state:'verifying',hostPlayer:9,devices:[{kind:'target',id:18,state:'verifying'}]},1000,'RECEIVER_UPDATING',1001),true);
   for(const state of ['complete','failed','idle'])assert.equal(updateMonitoringPaused({...cache,state},1000,'CACHE_RECEIVING',1001),false);
   assert.equal(updateMonitoringPaused(cache,1000,'CACHE_RECEIVING',11000),false);
-  assert.equal(updateMonitoringPaused({...cache,hostPlayer:10},1000,'CACHE_RECEIVING',1001),false);
+  assert.equal(updateMonitoringPaused({...cache,hostPlayer:16},1000,'CACHE_RECEIVING',1001),false);
 });
 test('fleet plan keeps main last and excludes legacy/offline boards',()=>{
   const ds=[base,{...base,id:2},{...base,kind:'target',id:5}];
   assert.deepEqual(planUpdates(ds,['gun:5','target:5','gun:2'],5),[{kind:'target',id:5},{kind:'gun',id:2},{kind:'gun',id:5}]);
   assert.deepEqual(planUpdates(ds,['gun:5','target:5','gun:2'],5,{mainFirst:true}),[{kind:'gun',id:5},{kind:'target',id:5},{kind:'gun',id:2}]);
   assert.equal(canUpdate({...base,sharedUpdateReady:false}),false);
-  assert.equal(canUpdate({...base,controlReady:false}),false);
+  assert.equal(canUpdate({...base,controlReady:false}),true); // Authenticated sync is update preflight, not a disabled button.
   assert.equal(canUpdate({...base,controlReady:true}),true);
   assert.equal(canUpdate({...base,protocol:4}),false);
   assert.throws(()=>planUpdates([{...base,playing:true}],['gun:5'],5));
@@ -138,7 +154,7 @@ test('explicit recovery is bound to exactly one other gun and stays authenticate
   assert.equal(dispatch[0].body.get('recovery'),'1');
 });
 test('recovery cannot bypass selection for Main, targets or multiple devices',async()=>{
-  for(const [recoverGun,keys] of [[5,['gun:5']],[2,['target:2']],[2,['gun:2','target:9']],[10,['gun:10']],[2.5,['gun:2.5']]]) {
+  for(const [recoverGun,keys] of [[5,['gun:5']],[2,['target:2']],[2,['gun:2','target:9']],[16,['gun:16']],[2.5,['gun:2.5']]]) {
     const {updater,posts}=harness();
     await assert.rejects(updater.start({confirmed:true,keys,recoverGun,password:'test'}),/Recovery requires/);
     assert.equal(posts.length,0);
@@ -179,7 +195,7 @@ test('only Main self-update bootstraps tiny status, without a large polling fall
   assert.deepEqual(old.gets,['/api/devices','/api/relay','/api/devices','/api/relay']);
 });
 test('wrong Main, relay token, receiver identity or malformed progress halts the queue',async()=>{
-  const changes=[r=>({...r,mainTerm:12}),r=>({...r,relay:{...r.relay,token:r.relay.token+1}}),r=>({...r,device:{...r.device,id:10}}),r=>({...r,device:{...r.device,kind:'gun'}}),r=>({...r,relay:{...r.relay,sent:5000}})];
+  const changes=[r=>({...r,mainTerm:12}),r=>({...r,relay:{...r.relay,token:r.relay.token+1}}),r=>({...r,device:{...r.device,id:16}}),r=>({...r,device:{...r.device,kind:'gun'}}),r=>({...r,relay:{...r.relay,sent:5000}})];
   for(const change of changes){
     const {updater,posts,gets}=harness({relayTransform:r=>r.device?change(r):r});
     await updater.start({confirmed:true,keys:['target:9','gun:5'],password:'test'});await settle(updater);

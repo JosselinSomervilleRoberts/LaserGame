@@ -7,9 +7,9 @@ struct GameDescriptor42 {
   uint8_t mode = 0;
   bool ended = false, allTeams = true;
   bool valid() const {
-    return id && uint8_t(id >> 56) >= 1 && uint8_t(id >> 56) <= 9 &&
+    return id && validPlayer48(uint8_t(id >> 56)) &&
            uint32_t((id >> 24) & UINT32_MAX) && uint32_t(id & 0xffffff) && match && participants &&
-           !(participants & ~uint16_t(511)) && mode <= 1;
+           !(participants & ~uint16_t((1u<<kPlayers)-1u)) && mode <= 1;
   }
   bool same(const GameDescriptor42& other) const {
     return id == other.id && match == other.match && participants == other.participants &&
@@ -50,7 +50,7 @@ struct GameDescriptor42 {
     next.mode = b[16];
     next.ended = b[17] & 1;
     next.allTeams = !legacy && bool(b[17] & 2);
-    if (!next.valid()) return false;
+    if (!next.valid() || (legacy&&(uint8_t(next.id>>56)>9||(next.participants&~uint16_t(511))))) return false;
     *this = next;
     return true;
   }
@@ -63,7 +63,7 @@ class DescriptorReceiver42 {
   }
   bool receive(const Mac& from, const Packet& packet, uint8_t main, uint32_t term, uint32_t now,
                const GameDescriptor42& current, GameDescriptor42& candidate,
-               uint8_t requestedPeer = 0) {
+               uint8_t requestedPeer = 0, bool replaceIdle = false) {
     if (pending && elapsed(now, at, 3000)) cancel();
     if (!isGun(from) || packet.reserved[0] != 5 || !term || packet.term != term ||
         from != gunMac(requestedPeer ? requestedPeer : main) || !packet.session())
@@ -110,7 +110,7 @@ class DescriptorReceiver42 {
     next.match = match;
     if (!next.valid() ||
         (current.id == next.id && (!current.same(next) || (current.ended && !next.ended))) ||
-        (current.valid() && !current.ended && current.id != next.id))
+        (current.valid() && !current.ended && current.id != next.id && !replaceIdle))
       return false;
     candidate = next;
     cancel();
@@ -126,7 +126,7 @@ class DescriptorReceiver42 {
 };
 inline bool nextGameId42(uint8_t* eeprom, size_t size, uint8_t origin, uint32_t generation,
                          uint64_t& id) {
-  if (!eeprom || size < 748 || origin < 1 || origin > 9 || !generation) return false;
+  if (!eeprom || size < 748 || !validPlayer48(origin) || !generation) return false;
   const uint8_t* stored = eeprom + 740;
   bool zero = true, ff = true;
   for (uint8_t i = 0; i < 8; ++i) {

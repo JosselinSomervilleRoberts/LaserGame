@@ -17,7 +17,7 @@ final class MonitorWire {
   static final String MIME = "application/vnd.lasergame.monitor";
   static final int HEADER = 136, DEVICE = 56, DEVICE_V2 = 76, PROFILE = 212, EVENT = 21,
                    HEADER_V3 = 164, HEADER_V4 = 168, DEVICE_V3 = 96, PROFILE_V3 = 248,
-                   MAX_DEVICES = 40, MAX_BYTES = 4998;
+                   MAX_DEVICES = 48, MAX_BYTES = 5910;
   static boolean validJsonPages(int pages) {
     return pages >= 1 && pages <= (MAX_DEVICES + 7) / 8;
   }
@@ -26,33 +26,34 @@ final class MonitorWire {
     if (bytes == null || bytes.length < HEADER || bytes.length > MAX_BYTES)
       throw invalid("length");
     Frame f = new Frame(bytes);
-    if (f.u8(0) != 'L' || f.u8(1) != 'G' || f.u8(2) != 'M' || f.u8(3) < 1 || f.u8(3) > 4)
+    if (f.u8(0) != 'L' || f.u8(1) != 'G' || f.u8(2) != 'M' || f.u8(3) < 1 || f.u8(3) > 5)
       throw invalid("magic/version");
     int version = f.u8(3);
-    boolean modern = version >= 2, latest = version >= 3, current = version == 4;
+    boolean modern = version >= 2, latest = version >= 3, current = version >= 4, expanded=version==5;
+    int players=expanded?15:9;
     int headerSize = current ? HEADER_V4
         : latest             ? HEADER_V3
                              : HEADER,
         recordSize = latest ? DEVICE_V3
         : modern            ? DEVICE_V2
                             : DEVICE;
-    int profileSize = latest ? PROFILE_V3 : modern ? PROFILE : 0;
+    int profileSize = expanded ? 392 : latest ? PROFILE_V3 : modern ? PROFILE : 0;
     if (bytes.length < headerSize
         || latest && f.u32(bytes.length - 4) != ControlWire.crc(bytes, bytes.length - 4))
       throw invalid("header/CRC");
     int homeLength = latest ? f.u8(149) : 0, apLength = latest ? f.u8(150) : 0;
     int devices = f.u8(6), events = f.u8(7), relayErrorLength = f.u8(124),
         cacheErrorLength = f.u8(125);
-    if (devices > MAX_DEVICES || events > 20 || relayErrorLength > 127 || cacheErrorLength > 127
+    if (devices > (expanded?MAX_DEVICES:40) || events > 20 || relayErrorLength > 127 || cacheErrorLength > 127
         || f.u16(4) != bytes.length || homeLength > 32 || apLength > 32
         || headerSize + devices * recordSize + events * EVENT + relayErrorLength + cacheErrorLength
                 + homeLength + apLength + profileSize + (latest ? 4 : 0)
             != bytes.length)
       throw invalid("length/count");
     int host = f.u8(8), main = f.u8(9), channel = f.u8(10), flags = f.u16(12);
-    if (!ApiPolicy.hostId(host) || !ApiPolicy.hostId(main) || channel < 1 || channel > 13
+    if (host<1||host>players||main<1||main>players || channel < 1 || channel > 13
         || f.u8(11) != 5
-        || f.u16(14) < (current ? 403
+        || f.u16(14) < (expanded ? 408 : current ? 403
                    : latest     ? 402
                    : modern     ? 401
                                 : 400)
@@ -65,7 +66,7 @@ final class MonitorWire {
       throw invalid("token");
     int updateKind = f.u8(117), updateId = f.u8(118), updateState = f.u8(119);
     if (updateToken == 0 ? (updateKind != 0 || updateId != 0 || updateState != 0)
-                         : (!identity(updateKind, updateId) || updateState < 1 || updateState > 5))
+                         : (!identity(updateKind, updateId,players) || updateState < 1 || updateState > 5))
       throw invalid("maintenance");
 
     Map<String, Object> result = map();
@@ -92,7 +93,7 @@ final class MonitorWire {
     if (!latest)
       result.put("meta", values("teamPolicy", "zero-is-solo"));
     if (modern) {
-      result.put("controlVersion", current ? 3 : latest ? 2 : 1);
+      result.put("controlVersion", expanded ? 4 : current ? 3 : latest ? 2 : 1);
       result.put("clockEpoch", f.u16(134));
     }
     result.put("radioIdentity",
@@ -154,17 +155,18 @@ final class MonitorWire {
   }
 
   private static Map<String, Object> device(Frame f, int at, boolean modern, boolean latest) {
+    boolean expanded=f.u8(3)==5;int players=expanded?15:9;
     int kind = f.u8(at), id = f.u8(at + 1), flags = f.u16(at + 4);
-    if (!identity(kind, id) || f.u8(at + 3) != 0 || f.u8(at + 11) != 0
+    if (!identity(kind, id,players) || f.u8(at + 3) != 0 || f.u8(at + 11) != 0
         || !latest && (flags & 0x8000) != 0 || (bit(flags, 1) && !bit(flags, 14))
         || (bit(flags, 6) && !bit(flags, 5)) || (bit(flags, 9) && !bit(flags, 8)))
       throw invalid("device flags/identity");
     long status = f.u32(at + 16), age = f.u32(at + 12);
     boolean gun = kind == 1, known = bit(flags, 14), fresh = bit(flags, 1);
     if (known
-        && (gun ? ((status >>> 16) & 255) > (modern ? 99 : 50)
-                : (status & 0xff00f000L) != 0 || (status & 255) % 32 != 0
-                    || ((status >>> 16) & 255) > 9))
+        && (gun ? ((status >>> (expanded?17:16)) & (expanded?127:255)) > (modern ? 99 : 50)
+                : (status & 0xff00f000L) != 0 || (status & 255) % (expanded?16:32) != 0
+                    || ((status >>> 16) & 255) > players))
       throw invalid("telemetry");
     String type = gun ? "gun" : "target";
     Map<String, Object> result = values("mac", canonicalMac(kind, id), "kind", type, "id", id,
@@ -176,7 +178,7 @@ final class MonitorWire {
         "heap", bit(flags, 3) ? f.u32(at + 32) : null, "gap",
         bit(flags, 3) ? f.u32(at + 36) : null);
     if (gun) {
-      result.put("team", latest && !known ? null : (status >>> 13) & 7);
+      result.put("team", latest && !known ? null : (status >>> 13) & (expanded?15:7));
       result.put("remainingMs", bit(flags, 7) ? f.u32(at + 40) : null);
       if (!latest && bit(flags, 8)) {
         long rules = f.u32(at + 52);
@@ -191,7 +193,7 @@ final class MonitorWire {
       result.put("playing", latest && !fresh ? null : fresh && bit(status, 10) ? 1 : 0);
       result.put("alive", latest && !fresh ? null : fresh && bit(status, 11) ? 1 : 0);
       result.put("lights", bit(status, 12) ? 1 : 0);
-      result.put("ammo", fresh ? (status >>> 16) & 255 : null);
+      result.put("ammo", fresh ? (status >>> (expanded?17:16)) & (expanded?127:255) : null);
       result.put("respawns", fresh ? status >>> 24 : null);
       result.put("score", bit(flags, 5) ? f.i32(at + 44) : null);
       result.put("kills", bit(flags, 5) ? f.u16(at + 48) : null);
@@ -208,12 +210,13 @@ final class MonitorWire {
   }
 
   private static Map<String, Object> profile(Frame f, int at, boolean latest) {
-    List<Object> names = new ArrayList<>(9), teams = new ArrayList<>(8);
-    for (int i = 0; i < 9; i++) names.add(ControlWire.name(f.bytes, at + i * 8));
-    for (int i = 0; i < 8; i++)
-      teams.add(latest ? ControlWire.team(f.bytes, at + 72 + i * 12, i)
+    boolean expanded=f.u8(3)==5;int players=expanded?15:9,teamCount=expanded?16:8,rulesAt=players*8+teamCount*12;
+    List<Object> names = new ArrayList<>(players), teams = new ArrayList<>(teamCount);
+    for (int i = 0; i < players; i++) names.add(ControlWire.name(f.bytes, at + i * 8));
+    for (int i = 0; i < teamCount; i++)
+      teams.add(latest ? ControlWire.team(f.bytes, at + players*8 + i * 12, i)
                        : ControlWire.team41(f.bytes, at + 72 + i * 12, i));
-    int revisionsAt = latest ? at + 232 : at + 200;
+    int revisionsAt = latest ? at + rulesAt+64 : at + 200;
     long namesRevision = f.u32(revisionsAt), teamsRevision = f.u32(revisionsAt + 4),
          rulesRevision = f.u32(revisionsAt + 8);
     if (namesRevision == 0 || teamsRevision == 0 || rulesRevision == 0
@@ -221,11 +224,11 @@ final class MonitorWire {
       throw invalid("profile revisions");
     Map<String, Object> result =
         values("names", names, "teams", teams, "teamPolicy", "zero-is-solo", "rules",
-            latest ? ControlWire.rules(f.bytes, at + 168) : ControlWire.rules41(f.bytes, at + 168),
+            latest ? ControlWire.rules(f.bytes, at + rulesAt) : ControlWire.rules41(f.bytes, at + 168),
             "revisions",
             values("names", namesRevision, "teams", teamsRevision, "rules", rulesRevision));
     if (latest) {
-      result.put("defaults", ControlWire.rules(f.bytes, at + 200));
+      result.put("defaults", ControlWire.rules(f.bytes, at + rulesAt+32));
       @SuppressWarnings("unchecked")
       Map<String, Object> revisions = (Map<String, Object>) result.get("revisions");
       revisions.put("defaults", f.u32(revisionsAt + 12));
@@ -235,15 +238,16 @@ final class MonitorWire {
   @SuppressWarnings("unchecked")
   private static void descriptor(Frame f, Map<String, Object> result, Map<String, Object> arena,
       int at, int homeLength, int apLength, boolean current) {
+    boolean expanded=f.u8(3)==5;int players=expanded?15:9,maskLimit=expanded?32767:511;
     int flags = f.u16(140), descriptor = f.u8(143), mask = f.u16(160);
     long revision = f.u32(136), low = f.u32(152), high = f.u32(156);
     boolean known = (descriptor & 1) != 0, adminKnown = (flags & 2) != 0;
     if ((flags & ~3) != 0 || (descriptor & ~3) != 0 || (descriptor & 2) != 0 && !known
-        || f.u8(142) > 1 || f.u8(148) != (current ? 3 : 2)
+        || f.u8(142) > 1 || f.u8(148) != (expanded ? 4 : current ? 3 : 2)
         || !current && (f.u8(151) != 0 || f.u16(162) != 0)
-        || mask > 511 || revision > 0xffffff || adminKnown && revision == 0
+        || mask > maskLimit || revision > 0xffffff || adminKnown && revision == 0
         || !known && (low != 0 || high != 0 || mask != 0)
-        || known && (high >>> 24 < 1 || high >>> 24 > 9 || (low & 0xffffff) == 0
+        || known && (high >>> 24 < 1 || high >>> 24 > players || (low & 0xffffff) == 0
             || (((high & 0xffffff) << 8) | (low >>> 24)) == 0 || mask == 0)
         || !((Boolean)((Map<?,?>) result.get("home")).get("connected")) && homeLength != 0)
       throw invalid("descriptor/administration");
@@ -257,7 +261,7 @@ final class MonitorWire {
       boolean setupKnown = (policy & 4) != 0, busy = (policy & 8) != 0, failed = (policy & 16) != 0;
       int error = policy >>> 5, pending = f.u16(162);
       long requestId = f.u32(164);
-      if (pending > 511 || error > 6 || busy && failed
+      if (pending > maskLimit || error > 6 || busy && failed
           || !setupKnown && ((policy & 248) != 0 || pending != 0 || requestId != 0)
           || setupKnown
               && (busy         ? error != 0 || pending == 0 || requestId == 0
@@ -348,8 +352,8 @@ final class MonitorWire {
       throw invalid("factory/sibling metadata");
     report.put("factoryMac", factoryKnown ? f.mac(at + 88).toUpperCase(Locale.ROOT) : null);
     report.put("sibling", factoryKnown && !gun ? f.u8(at + 94) : null);
-    if (!gun)
-      report.put("position", factoryKnown ? f.u8(at + 95) == 1 ? "Front" : "Back" : null);
+    if (!gun && factoryKnown)
+      report.put("position", f.u8(at + 95) == 1 ? "Front" : "Back");
     if (gun) {
       Map<String, Object> meta = (Map<String, Object>) result.get("meta");
       boolean fresh = Boolean.TRUE.equals(report.get("statusFresh")),
@@ -381,8 +385,8 @@ final class MonitorWire {
     }
   }
 
-  private static boolean identity(int kind, int id) {
-    return id >= 1 && id <= (kind == 1 ? 9 : kind == 2 ? 254 : 0);
+  private static boolean identity(int kind, int id,int players) {
+    return id >= 1 && id <= (kind == 1 ? players : kind == 2 ? 254 : 0);
   }
   private static String canonicalMac(int kind, int id) {
     return String.format(Locale.ROOT, "32:32:32:32:%02x:%02x", kind == 1 ? 0x32 : 0x50, id);

@@ -4,7 +4,7 @@
 namespace lasergame {
 constexpr uint8_t kForwardBegin41 = 110, kForwardChunk41 = 111, kForwardCommit41 = 112,
                   kForwardAck41 = 113, kForwardRevision41 = 114;
-constexpr size_t kForwardBytes41 = 128;
+constexpr size_t kForwardBytes41 = kCommandBufferBytes48;
 class CommandReceiver41 {
   // A ready buffer stays pinned until the owner consumes/cancels it. Source or
   // Main-generation changes cannot complete an older partial transaction.
@@ -69,7 +69,7 @@ class CommandReceiver41 {
     const uint32_t all = chunks == 32 ? UINT32_MAX : (1u << chunks) - 1;
     if (mask != all || packet.value != controlCrc41(bytes, used)) return false;
     ControlView41 command;
-    if (!decodeControl43(bytes, used, command) || command.request != request||command.expectedMain!=owner||command.expectedMainTerm!=generation) {
+    if (!decodeControl48(bytes, used, command) || command.request != request||command.expectedMain!=owner||command.expectedMainTerm!=generation) {
       cancel();
       return false;
     }
@@ -101,7 +101,7 @@ class CommandSender41 {
   bool begin(const uint8_t* data, size_t size, uint8_t peer, uint32_t generation, uint32_t now,
              uint32_t timeout = 3000) {
     ControlView41 command;
-    if (size > sizeof(bytes) || !decodeControl43(data, size, command) || peer < 1 || peer > 9 ||
+    if (size > sizeof(bytes) || !decodeControl48(data, size, command) || !validPlayer48(peer) ||
         !generation ||command.expectedMainTerm!=generation||!timeout || timeout > 6000)
       return false;
     memcpy(bytes, data, size);

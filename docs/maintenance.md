@@ -65,11 +65,14 @@ preserves self/sibling/kit MACs, rules, score schema and sound tracks.
 It initializes pairing transition records once, using the gun's unused
 secondary-MAC storage at 18..23 and target bytes 32..55. Retain the backup;
 subsequent record corruption is an error, not permission to reinitialize.
-Firmware 4.1 / radio v5 must be installed on Main, the gun and both targets
-before starting a new game. Old IR is rejected; existing 3.x equipment needs
+Firmware 4.4 / radio v5 must be installed on Main, the gun and both targets
+before starting a new game. Existing 3.x equipment needs
 this one USB migration. The old ArduinoOTA tools remain available for recovery
 on their original maintenance networks; the new relay does not pretend old
 firmware understands receiver pull.
+For 4.3 to 4.4, use the normal Wi-Fi relay with games stopped: targets first,
+then guns, Main last. New targets temporarily receive both 4.3 and 4.4 IR;
+old targets cannot decode the shorter frame. Pairing identities are unchanged.
 A first gun migration ends an incompatible legacy round; ordinary updates of
 current firmware do not erase its running-round flag. A truly blank/replacement
 board requires separate, explicitly authorized identity provisioning.

@@ -19,7 +19,7 @@ uint32_t millis(){return clockNow;}
 void esp_now_del_peer(uint8_t*){++deletes;}
 struct {uint8_t stored=11;uint8_t read(int){return stored;}void write(int,uint8_t value){stored=value;++writes;}void commit(){++commits;}} EEPROM;
 namespace lasergame{bool commitStorage(){EEPROM.commit();return true;}}
-struct Radio {bool ready=true;uint8_t channel=11,head=7,tail=5;uint32_t tunedAt=0;Mac peers[16];const uint8_t broadcastBytes[6]={255,255,255,255,255,255};
+struct Radio {bool ready=true;uint8_t channel=11,head=7,tail=5;uint32_t tunedAt=0;Mac peers[16];uint8_t inFlight[6]={};const uint8_t broadcastBytes[6]={255,255,255,255,255,255};
 ${source.slice(begin,end)}
 };
 int main(){

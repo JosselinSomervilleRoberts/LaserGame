@@ -11,3 +11,7 @@ arguments = [os.environ.get("NODE", "node"), str(project / "scripts" / "sync-equ
 command = subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
 if env.Execute(command) != 0:
     raise RuntimeError("Equipment defaults generation failed; firmware build stopped")
+arguments = [os.environ.get("NODE", "node"), str(project / "scripts" / "sync-lcd-icons.mjs")]
+command = subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
+if env.Execute(command) != 0:
+    raise RuntimeError("LCD icon generation failed; firmware build stopped")

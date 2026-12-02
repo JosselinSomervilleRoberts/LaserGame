@@ -12,12 +12,12 @@ const keys=(value,wanted)=>value&&typeof value==='object'&&!Array.isArray(value)
 
 export function validateEquipment(input){
   if(!keys(input,'guns,version')||input.version!==1||!Array.isArray(input.guns)||
-     input.guns.length<1||input.guns.length>9)throw invalid('Use version 1 and one to nine gun records only');
+     input.guns.length<1||input.guns.length>15)throw invalid('Use version 1 and one to fifteen gun records only');
   const seen=new Set();
   const guns=input.guns.map(gun=>{
-    if(!keys(gun,'id,name')||!Number.isInteger(gun.id)||gun.id<1||gun.id>9||seen.has(gun.id)||
+    if(!keys(gun,'id,name')||!Number.isInteger(gun.id)||gun.id<1||gun.id>15||seen.has(gun.id)||
        typeof gun.name!=='string'||!/^[A-Z0-9 _-]{1,7}$/.test(gun.name)||!gun.name.trim())
-      throw invalid('Each gun needs a unique ID 1–9 and an uppercase name of 1–7 characters');
+      throw invalid('Each gun needs a unique ID 1–15 and an uppercase name of 1–7 characters');
     seen.add(gun.id);return {id:gun.id,name:gun.name};
   }).sort((a,b)=>a.id-b.id);
   return {version:1,guns};
@@ -45,15 +45,16 @@ export async function syncEquipment({root=PROJECT_ROOT,check=false}={}){
   const directory=resolve(root);let parsed;
   try{parsed=JSON.parse(await readBounded(join(directory,'config/guns.json')));}
   catch(error){if(error.code==='INVALID_EQUIPMENT_CONFIG'||error.code==='ENOENT')throw error;throw invalid('Invalid equipment JSON');}
-  const roster=validateEquipment(parsed),names=Array.from({length:9},(_,slot)=>'PLAYER'+(slot+1));
+  const roster=validateEquipment(parsed),names=Array.from({length:15},(_,slot)=>slot<9?'PLAYER'+(slot+1):'GUN'+(slot+1));
   for(const gun of roster.guns)names[gun.id-1]=gun.name;
   const outputs=[
     {path:'web/equipment-config.mjs',text:MARKER+
       'export const CONFIGURED_GUNS = '+JSON.stringify(roster.guns,null,2)+';\n'+
       'export const DEFAULT_PLAYER_NAMES = '+JSON.stringify(names)+';\n'},
-    {path:'lib/LaserGame/equipment_defaults.h',text:MARKER+'#pragma once\n\nnamespace lasergame {\n'+
-      'constexpr char kEquipmentPlayerNames42[9][8] = {\n'+names.map(name=>'  '+JSON.stringify(name)).join(',\n')+
-      '\n};\nstatic_assert(sizeof(kEquipmentPlayerNames42) == 72, "Equipment name slots changed");\n}\n'}
+    {path:'lib/LaserGame/equipment_defaults.h',text:MARKER+'#pragma once\n'+
+      '#if defined(ESP8266) || defined(ARDUINO_ARCH_ESP8266)\n#include <pgmspace.h>\n#define LASERGAME_EQUIPMENT_STORAGE PROGMEM\n#else\n#define LASERGAME_EQUIPMENT_STORAGE\n#endif\n\nnamespace lasergame {\n'+
+      'constexpr char kEquipmentPlayerNames42[15][8] LASERGAME_EQUIPMENT_STORAGE = {\n'+names.map(name=>'  '+JSON.stringify(name)).join(',\n')+
+      '\n};\nstatic_assert(sizeof(kEquipmentPlayerNames42) == 120, "Equipment name slots changed");\n}\n#undef LASERGAME_EQUIPMENT_STORAGE\n'}
   ];
   const changed=[];
   for(const output of outputs){

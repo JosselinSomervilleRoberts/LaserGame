@@ -7,12 +7,12 @@
 
 namespace lasergame {
 constexpr uint32_t kConfigBankA = 0x3f8000, kConfigBankB = 0x3fa000, kConfigMirror = 0x3fb000;
-constexpr size_t kConfigBytes = 256, kConfigMaxBytes = 768, kConfigSectorBytes = 4096,
+constexpr size_t kConfigBytes = 256, kConfigMaxBytes = 1152, kConfigSectorBytes = 4096,
                  kConfigHeaderBytes = 32;
 constexpr uint32_t kConfigOwned = 0x314e574f, kConfigComplete = 0x31544957;
 // LGCF header: schema/kind/size at 4, factory 8, generation 12, payload CRC 16,
 // header CRC 20, ownership 24, completion 28. Schema 1 implies 256 bytes;
-// schema 2 stores an explicit length (768 for 4.1 guns). Completion is programmed last.
+// schema 2 stores an explicit length (768 legacy / 1152 current guns). Completion is programmed last.
 inline uint32_t configRead32(const uint8_t* bytes) {
   uint32_t value = 0;
   for (uint8_t i = 0; i < 4; ++i) value |= uint32_t(bytes[i]) << (i * 8);
@@ -37,7 +37,7 @@ inline uint8_t configKind(const uint8_t* bytes) {
   return isGun(Mac(bytes)) ? GunKind : bytes[24] == 1 ? FrontKind : BackKind;
 }
 
-// One 768-byte working payload; bank validation and comparisons use 256-byte
+// One bounded working payload; bank validation and comparisons use 256-byte
 // chunks. Complete owned records claim both banks, never the legacy 0x3f9000.
 template <class Flash>
 class ConfigJournal {
@@ -74,6 +74,7 @@ class ConfigJournal {
       selected = 0;
     }
     const Record& active = selected == 0 ? a : b;
+    if(!kindSize(active.header[5],wanted))return fail("Configuration role or size changed");
     if (active.size > wanted) return fail("Configuration downgrade is not supported");
     identity = active.identity;
     if (!mirrorIdentity() || !flash.read(bank(selected) + 32, payload, active.size))
@@ -136,7 +137,7 @@ class ConfigJournal {
     return false;
   }
   static uint32_t bank(int index) { return index ? kConfigBankB : kConfigBankA; }
-  static bool sizeValid(size_t size) { return size == 256 || size == 768; }
+  static bool sizeValid(size_t size) { return size == 256 || size == 768 || size == 1152; }
   static bool kindSize(uint8_t kind, size_t size) {
     return (kind == GunKind && sizeValid(size)) ||
            ((kind == FrontKind || kind == BackKind) && size == 256);
@@ -155,10 +156,11 @@ class ConfigJournal {
     alignas(4) uint8_t chunk[256];
     uint32_t crc = UINT32_MAX;
     for (size_t offset = 0; offset < size; offset += 256) {
-      if (!flash.read(address + 32 + offset, chunk, 256))
+      const size_t count=size-offset<256?size-offset:256;
+      if (!flash.read(address + 32 + offset, chunk, count))
         return fail("Configuration payload read failed");
       if (!offset && (configKind(chunk) != h[5] || !record.identity.arm(chunk))) return true;
-      crc = configCrcUpdate(crc, chunk, 256);
+      crc = configCrcUpdate(crc, chunk, count);
     }
     record.size = uint16_t(size);
     record.valid = ~crc == configRead32(h + 16);
@@ -177,10 +179,11 @@ class ConfigJournal {
           return fail("Configuration generations conflict");
         alignas(4) uint8_t first[256], second[256];
         for (size_t offset = 0; offset < a.size; offset += 256) {
-          if (!flash.read(kConfigBankA + 32 + offset, first, 256) ||
-              !flash.read(kConfigBankB + 32 + offset, second, 256))
+          const size_t count=a.size-offset<256?a.size-offset:256;
+          if (!flash.read(kConfigBankA + 32 + offset, first, count) ||
+              !flash.read(kConfigBankB + 32 + offset, second, count))
             return fail("Configuration comparison read failed");
-          if (memcmp(first, second, 256)) return fail("Configuration generations conflict");
+          if (memcmp(first, second, count)) return fail("Configuration generations conflict");
         }
       }
     }
@@ -208,9 +211,10 @@ class ConfigJournal {
     same = true;
     alignas(4) uint8_t bytes[256];
     for (size_t offset = 0; offset < size; offset += 256) {
-      if (!flash.read(address + offset, bytes, 256))
+      const size_t count=size-offset<256?size-offset:256;
+      if (!flash.read(address + offset, bytes, count))
         return fail("Configuration comparison read failed");
-      if (memcmp(bytes, payload + offset, 256)) same = false;
+      if (memcmp(bytes, payload + offset, count)) same = false;
     }
     return true;
   }

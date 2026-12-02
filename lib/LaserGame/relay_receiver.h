@@ -44,7 +44,7 @@ class RelayReceiver {
     }
     // Only maintenance runs here. HTTPUpdate streams into separate OTA staging;
     // gameplay and ESP-NOW are stopped on this board, not the main gun.
-    WiFiClient client; HTTPClient http;
+    WiFiClient client; client.setTimeout(10000); HTTPClient http;
     const String url="http://192.168.4.1/api/firmware?kind="+String(role)+"&id="+String(self)+"&token="+String(token);
     http.begin(client,url); http.setAuthorization("admin",LASERGAME_PASSWORD); http.setTimeout(10000);
     ESPhttpUpdate.rebootOnUpdate(false); ESPhttpUpdate.setLedPin(-1);

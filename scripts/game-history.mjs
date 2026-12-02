@@ -3,13 +3,14 @@ import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {validRules} from '../web/control-wire.mjs';
+import {validateTimeline} from '../web/timeline.mjs';
 
 const MAX_GAMES = 200, MAX_BYTES = 5 * 1024 * 1024, MAX_RESULT = 65536;
 const integer = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
 const optional = (value, low, high) => value === null || integer(value, low, high);
 const name = value => typeof value === 'string' && /^[A-Z0-9 _-]{1,7}$/.test(value);
 const RULE_FIELDS = ['mode', 'respawnMs', 'reloadMs', 'fireIntervalMs', 'ammoMax', 'lives', 'minutes',
-  'lights', 'friendlyFire', 'ammoUnlimited', 'holdToFire', 'disableShootingSound', 'disableKillConfirmationSound', 'killFront', 'killBack', 'deathFront', 'deathBack'];
+  'lights', 'friendlyFire', 'ammoUnlimited', 'holdToFire', 'disableShootingSound', 'disableKillConfirmationSound', 'irCorrection', 'unsafeIr', 'killFront', 'killBack', 'deathFront', 'deathBack'];
 const invalid = message => Object.assign(new Error(message), {code: 'INVALID_HISTORY'});
 const requireValue = (condition, message) => { if (!condition) throw invalid(message); };
 function iso(value, nullable = false) {
@@ -25,7 +26,7 @@ export function resultWinner(players, mode, complete, teamPolicy='zero-is-solo')
   if(!['zero-is-solo','all-teams'].includes(teamPolicy))return null;
   const sides = new Map();
   for (const player of players) {
-    if (!integer(player.team, 0, 7)) return null;
+    if (!integer(player.team, 0, teamPolicy==='all-teams'?15:7)) return null;
     const kind = teamPolicy==='all-teams'||player.team!==0 ? 'team' : 'player';
     const id = kind==='team' ? player.team : player.id;
     const key = `${kind}:${id}`, value = mode === 'score' ? player.score : player.lives;
@@ -43,26 +44,27 @@ export function resultWinner(players, mode, complete, teamPolicy='zero-is-solo')
 }
 
 export function validateResult(input) {
-  requireValue(input && [1,2].includes(input.version) && input.demo === false && typeof input.id === 'string' &&
+  requireValue(input && [1,2,3].includes(input.version) && input.demo === false && typeof input.id === 'string' &&
     /^[a-zA-Z0-9:_-]{1,96}$/.test(input.id) && integer(input.match, 1, 65535) && ['score', 'lives'].includes(input.mode), 'Invalid history identity');
-  const teamPolicy=input.version===2?'all-teams':'zero-is-solo';
-  requireValue(input.version===2?input.teamPolicy==='all-teams':input.teamPolicy===undefined||input.teamPolicy==='zero-is-solo','Invalid history team policy');
+  const expanded=input.version===3,teamPolicy=input.version>=2?'all-teams':'zero-is-solo';
+  const playersMax=expanded?15:9,teamsMax=expanded?16:8;
+  requireValue(input.version>=2?input.teamPolicy==='all-teams':input.teamPolicy===undefined||input.teamPolicy==='zero-is-solo','Invalid history team policy');
   // Early 4.2 drafts used the same zero/reserved bit before hold-to-fire was
   // exposed. Absence in that local record means false, not an invented setting.
   const rules=input.rules&&{...input.rules,holdToFire:input.rules.holdToFire??false,
-    disableShootingSound:input.rules.disableShootingSound??false,disableKillConfirmationSound:input.rules.disableKillConfirmationSound??false};
+    disableShootingSound:input.rules.disableShootingSound??false,disableKillConfirmationSound:input.rules.disableKillConfirmationSound??false,irCorrection:input.rules.irCorrection??false,unsafeIr:input.rules.unsafeIr??false};
   requireValue(validRules(rules) && rules.mode === input.mode, 'Invalid result rules');
   requireValue(typeof input.outcomeComplete === 'boolean' && typeof input.statsComplete === 'boolean', 'Invalid result completeness');
-  requireValue(Array.isArray(input.teams) && input.teams.length === 8, 'Invalid result teams');
+  requireValue(Array.isArray(input.teams) && input.teams.length === teamsMax, 'Invalid result teams');
   const teams = input.teams.map((team, id) => {
     requireValue(team?.id === id && name(team.name) && /^#[0-9a-f]{6}$/.test(team.color) && typeof team.lightsOff === 'boolean', 'Invalid result team');
     return {id, name: team.name, color: team.color, lightsOff: team.lightsOff};
   });
-  requireValue(Array.isArray(input.players) && input.players.length >= 1 && input.players.length <= 9, 'Invalid participant list');
+  requireValue(Array.isArray(input.players) && input.players.length >= 1 && input.players.length <= playersMax, 'Invalid participant list');
   const seen = new Set();
   const players = input.players.map(player => {
-    requireValue(player && integer(player.id, 1, 9) && !seen.has(player.id) && name(player.name) &&
-      (player.team === null || integer(player.team, 0, 7)), 'Invalid result player');
+    requireValue(player && integer(player.id, 1, playersMax) && !seen.has(player.id) && name(player.name) &&
+      (player.team === null || integer(player.team, 0, teamsMax-1)), 'Invalid result player');
     requireValue(optional(player.score, -2147483648, 2147483647) && optional(player.kills, 0, 65535) && optional(player.deaths, 0, 65535) &&
       optional(player.shots, 0, 0xffffffff) && optional(player.lives, 0, 255) &&
       (player.alive === null || typeof player.alive === 'boolean') && (player.enabled === null || typeof player.enabled === 'boolean'), 'Invalid result measurements');
@@ -76,11 +78,14 @@ export function validateResult(input) {
   requireValue(winner === null ? input.winner === null : input.winner?.kind === winner.kind && input.winner?.id === winner.id, 'Winner is inconsistent with the recorded outcome');
   const startedAt = iso(input.startedAt, true), endedAt = iso(input.endedAt);
   requireValue(!startedAt || Date.parse(endedAt) >= Date.parse(startedAt), 'Result ends before its start');
+  let timeline;
+  if(input.timeline!==undefined&&input.timeline!==null){try{timeline=validateTimeline(input.timeline,players.map(p=>p.id),endedAt,playersMax);}catch{throw invalid('Invalid match timeline');}}
   // Construct only approved fields. Credentials or arbitrary client extras are
   // never carried into a stored result or export.
-  return {version: input.version,...(input.version===2?{teamPolicy}:{}), id: input.id, match: input.match, mode: input.mode, demo: false,
+  return {version: input.version,...(input.version>=2?{teamPolicy}:{}), id: input.id, match: input.match, mode: input.mode, demo: false,
     startedAt, endedAt, outcomeComplete: input.outcomeComplete, statsComplete: input.statsComplete,
-    rules: Object.fromEntries(RULE_FIELDS.map(key => [key, rules[key]])), teams, players, winner};
+    rules: Object.fromEntries(RULE_FIELDS.map(key => [key, rules[key]])), teams, players, winner,
+    ...(timeline?{timeline}:{})};
 }
 
 export class GameHistory {
@@ -118,7 +123,7 @@ export class GameHistory {
         const statsComplete=previous.statsComplete||next.statsComplete;
         // Terminal identity/profile/date and known measurements are immutable.
         // A later report may only fill nulls, then recompute that frozen outcome.
-        const enriched=validateResult({...previous,players,outcomeComplete,statsComplete,
+        const enriched=validateResult({...previous,...(!previous.timeline&&next.timeline?{timeline:next.timeline}:{}),players,outcomeComplete,statsComplete,
           winner:resultWinner(players,previous.mode,outcomeComplete,previous.teamPolicy??'zero-is-solo')});
         if(JSON.stringify(enriched)===JSON.stringify(previous))return {saved:false,game:previous};
         data.games[index] = enriched;

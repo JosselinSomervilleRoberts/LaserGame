@@ -19,13 +19,13 @@ test('actual 4.2 profiles, staged datasets, signed lethal credits, IR and revisi
 using namespace lasergame;
 std::vector<Packet> transfer(SettingsDataset kind,const ArenaSettings& profile){SettingsSender sender;assert(sender.begin(kind,profile,7,0));std::vector<Packet> packets;for(uint32_t now=0;packets.size()<settingsSize41(kind)/4+2;++now){Packet packet;if(sender.next(now,packet))packets.push_back(packet);assert(now<1000);}return packets;}
 int main(){
-  ArenaSettings profile;assert(!strcmp(profile.playerName(1),kEquipmentPlayerNames42[0])&&!strcmp(profile.playerName(9),kEquipmentPlayerNames42[8]));assert(!profile.playerName(0)&&!profile.team(8));
+  ArenaSettings profile;assert(!strcmp(profile.playerName(1),kEquipmentPlayerNames42[0])&&!strcmp(profile.playerName(9),kEquipmentPlayerNames42[8]));assert(!profile.playerName(0)&&!profile.team(16));
   for(const char* bad:{"","TOOLONG8","lower","A\n","é"})assert(!validName41(bad));
   for(const char* good:{"A","ANGELA","A B-0_","1234567"})assert(validName41(good));
   assert(profile.setPlayerName(1,"ALICE")&&profile.namesRevision()==2);assert(profile.setPlayerName(1,"ALICE")&&profile.namesRevision()==2);
   GameRules rules;assert(rules.valid()&&rules.respawnMs==8000&&rules.reloadMs==2000&&rules.fireIntervalMs==120&&rules.ammoMax==40&&rules.lives==255);
   rules.deathFront=-321;rules.killBack=32767;uint8_t ruleBytes[32];encodeRules41(ruleBytes,rules);GameRules decoded;assert(decodeRules41(ruleBytes,32,decoded)&&decoded.deathFront==-321&&decoded.killBack==32767);
-  for(int field=0;field<8;++field){GameRules bad=rules;if(field==0)bad.respawnMs=600001;if(field==1)bad.reloadMs=99;if(field==2)bad.reloadMs=60001;if(field==3)bad.fireIntervalMs=119;if(field==4)bad.ammoMax=0;if(field==5)bad.mode=2;if(field==6)bad.flags=64;if(field==7)bad.reserved[0]=1;assert(!profile.setRules(bad));}
+  for(int field=0;field<8;++field){GameRules bad=rules;if(field==0)bad.respawnMs=600001;if(field==1)bad.reloadMs=99;if(field==2)bad.reloadMs=60001;if(field==3)bad.fireIntervalMs=79;if(field==4)bad.ammoMax=0;if(field==5)bad.mode=2;if(field==6)bad.flags=128;if(field==7)bad.reserved[0]=1;assert(!profile.setRules(bad));}
   rules.flags|=RuleHoldToFire42;encodeRules41(ruleBytes,rules);assert(ruleBytes[13]&8);assert(decodeRules41(ruleBytes,32,decoded)&&decoded.holdToFire());
   uint8_t packed[248];profile.encode(packed);ArenaSettings copy;assert(copy.decode(packed,248)&&!strcmp(copy.playerName(1),"ALICE"));packed[7]=1;assert(!copy.decode(packed,248)&&!strcmp(copy.playerName(1),"ALICE"));
   profile.encode(packed);profileWrite32(packed+232,UINT32_MAX);assert(copy.decode(packed,248));assert(!copy.setPlayerName(1,"NEW")&&copy.namesRevision()==UINT32_MAX);
@@ -55,11 +55,17 @@ int main(){
   victim.encode(ledgerBytes);profileWrite16(ledgerBytes+84,UINT16_MAX);profileWrite32(ledgerBytes+120,profileCrc41(ledgerBytes,120));assert(victim.decode(ledgerBytes,128));assert(!victim.award(1,1,false,false,scoring)&&victim.given(1).revision==UINT16_MAX);
   Shot shot;for(uint8_t sequence=0;sequence<16;++sequence){const uint32_t word=encodeShot(9,1,2,7,0,sequence);assert(decodeShot(word,shot)&&shot.sequence==sequence&&shot.role==2);for(uint8_t bit=0;bit<32;++bit)assert(!decodeShot(word^(1u<<bit),shot));for(uint8_t side=1;side<=2;++side){uint8_t decodedSide;assert(decodeHit(encodeHit(word,side,0),shot,decodedSide)&&decodedSide==side&&shot.sequence==sequence);}}
   assert(!decodeShot(0x11101866,shot));assert(decodeShot(encodeShot(1,0,1,0,13,15),shot)&&shot.channel==13);assert(!decodeShot(encodeShot(1,1,1,0,13,0),shot));
-  ShotDedup dedup;assert(dedup.first(1,0,0)&&!dedup.first(1,0,599)&&dedup.first(1,0,600));dedup.reset();for(uint32_t i=0;i<33;++i)assert(dedup.first(1,i%16,i*80));assert(!dedup.first(0,0,0)&&!dedup.first(1,16,0));dedup.reset();assert(dedup.first(1,3,UINT32_MAX-99)&&!dedup.first(1,3,200)&&dedup.first(1,3,500));
+  static_assert(sizeof(ShotDedup)<=64,"15 wrap-safe timestamps and one bitmap must stay bounded");
+  ShotDedup dedup;assert(dedup.first(1,0,0)&&!dedup.first(1,0,599)&&dedup.first(1,0,600));
+  dedup.reset();for(uint8_t id=1;id<=kPlayers;++id)assert(dedup.first(id,0,0));
+  for(uint8_t id=1;id<=kPlayers;++id){assert(!dedup.first(id,0,599));assert(dedup.first(id,0,600));}
+  dedup.reset();for(uint32_t i=0;i<33;++i)assert(dedup.first(1,0,i*600));
+  assert(!dedup.first(0,0,0)&&!dedup.first(16,0,0));for(unsigned sequence=1;sequence<256;++sequence)assert(!dedup.first(1,sequence,0));
+  dedup.reset();assert(dedup.first(1,0,UINT32_MAX-99)&&!dedup.first(1,0,200)&&dedup.first(1,0,500));
   HitDelivery delivery;Outbox out;delivery.begin(encodeShot(1,1,1,0,0,0),2,0);delivery.tick(gunMac(2),out,0);assert(out.count==1&&out.items[0].packet.term==delivery.sequence);delivery.acknowledge(delivery.value,delivery.sequence+1);assert(delivery.pending);delivery.acknowledge(delivery.value,delivery.sequence);assert(!delivery.pending);
   EpochClock clock;assert(clock.start(5000,0)&&clock.adjust(60000,100)&&clock.epoch==2&&clock.left(100)==64900);Packet old(RoundClock,1);old.term=1;old.inSession(5);assert(!clock.resync(5,old,200));Packet adjust(ClockAdjustment,(3u<<24)|100000);adjust.term=7;adjust.inSession(5);assert(clock.adjustment(gunMac(1),adjust,1,7,5,200)&&clock.epoch==3);assert(!clock.adjustment(gunMac(1),adjust,1,7,5,300));assert(clock.encodePersistent(eeprom,768,5));EpochClock reboot;assert(reboot.decodePersistent(eeprom,768,5)&&!reboot.known&&reboot.epoch==3&&!reboot.resync(5,old,400));clock.epoch=255;assert(!clock.adjust(1,400));EpochClock untimed;assert(untimed.start(0,0)&&!untimed.adjust(1000,1)&&!untimed.expired(9999));
   assert(monitorSize41(40,20,127,127)==4062&&!monitorSize41(41,0,0,0));
-  uint32_t teamWord=0;assert(encodeTeamConfig41(7,224,true,true,teamWord)&&teamWord==0x307e0);uint8_t team,hue;bool friendly,confirmed;assert(decodeTeamConfig41(teamWord,team,hue,friendly,confirmed)&&team==7&&hue==224&&friendly&&confirmed);assert(!decodeTeamConfig41(teamWord|(1u<<20),team,hue,friendly,confirmed));assert(!encodeTeamConfig41(8,0,false,false,teamWord));
+  uint32_t teamWord=0;assert(encodeTeamConfig41(7,224,true,true,teamWord)&&teamWord==0x307e0);uint8_t team,hue;bool friendly,confirmed;assert(decodeTeamConfig41(teamWord,team,hue,friendly,confirmed)&&team==7&&hue==224&&friendly&&confirmed);assert(!decodeTeamConfig41(teamWord|(1u<<20),team,hue,friendly,confirmed));assert(!encodeTeamConfig41(16,0,false,false,teamWord));
   for(uint32_t flags=0;flags<9;++flags)assert(validControl(gunMac(1),gunMac(1),Packet(CheatsConfig,(1u<<8)|128|flags))==(flags<=7));
   assert(isControl(CheatsConfig)&&isControl(DisconnectKit));assert(validControl(gunMac(1),gunMac(1),Packet(DisconnectKit,(1u<<8)|129)));assert(!validControl(gunMac(1),gunMac(1),Packet(DisconnectKit,0)));assert(!validControl(gunMac(2),gunMac(1),Packet(DisconnectKit,(1u<<8)|129)));
 }

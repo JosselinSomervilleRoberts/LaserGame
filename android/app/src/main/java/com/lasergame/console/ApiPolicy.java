@@ -20,6 +20,9 @@ final class ApiPolicy {
       case "/arena.mjs":
       case "/history.mjs":
       case "/equipment-config.mjs":
+      case "/lcd-icons.mjs":
+      case "/lcd-icon-view.mjs":
+      case "/timeline.mjs":
         return "text/javascript";
       default:
         return null;
@@ -47,14 +50,14 @@ final class ApiPolicy {
     return code <= 65535 ? code : 0;
   }
   static boolean controlCapability(Object marker, String firmware) {
-    return marker instanceof Number && ((Number) marker).doubleValue() == 3
-        && firmwareCode(firmware) >= 403;
+    return marker instanceof Number && ((Number) marker).doubleValue() == 4
+        && firmwareCode(firmware) >= 408;
   }
   static boolean hostId(int value) {
-    return value >= 1 && value <= 9;
+    return value >= 1 && value <= 15;
   }
   static boolean device(String kind, int id, String mac) {
-    int maximum = "gun".equals(kind) ? 9 : "target".equals(kind) ? 254 : 0;
+    int maximum = "gun".equals(kind) ? 15 : "target".equals(kind) ? 254 : 0;
     if (id < 1 || id > maximum)
       return false;
     String suffix = Integer.toHexString(id);
@@ -111,9 +114,9 @@ final class ApiPolicy {
   static int serviceGun(String name, String type) {
     if (!"_lasergame._tcp.".equals(type) && !"_lasergame._tcp".equals(type))
       return 0;
-    if (name == null || !name.matches("lasergame-gun-[1-9]"))
+    if (name == null || !name.matches("lasergame-gun-(?:[1-9]|1[0-5])"))
       return 0;
-    return name.charAt(name.length() - 1) - '0';
+    return Integer.parseInt(name.substring("lasergame-gun-".length()));
   }
   static String origin(String address, int port) {
     return port == 80 && privateAddress(address) ? "http://" + address : null;

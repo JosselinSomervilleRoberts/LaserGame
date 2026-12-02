@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "compactMonitor": true,
   "controlVersion": 3,
-  "firmware": "4.3",
+  "firmware": "4.7",
   "demo": false,
   "hostPlayer": 9,
   "mainPlayer": 9,
@@ -2348,6 +2348,8 @@
       }
     ],
     "rules": {
+      "unsafeIr": false,
+      "irCorrection": false,
       "mode": "score",
       "respawnMs": 600000,
       "reloadMs": 60000,
@@ -2367,6 +2369,8 @@
       "deathBack": 32767
     },
     "defaults": {
+      "unsafeIr": false,
+      "irCorrection": true,
       "mode": "score",
       "respawnMs": 8000,
       "reloadMs": 2000,

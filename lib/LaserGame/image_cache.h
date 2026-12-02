@@ -1,6 +1,8 @@
 #pragma once
 #include <LittleFS.h>
 #include <MD5Builder.h>
+#include <memory>
+#include <new>
 #include "local_api.h"
 extern "C" uint32_t _FS_start, _FS_end;
 namespace lasergame {
@@ -12,6 +14,7 @@ class ImageCache {
   uint32_t received=0, expected=0;
   char error[80]={};
   bool busy() const {return receiving||initializing;}
+  uint8_t* chunkWorkspace()const{return scratch.get();}
   bool begin() {
     LittleFSConfig config; config.setAutoFormat(false); LittleFS.setConfig(config);
     mounted=LittleFS.begin(); return mounted;
@@ -45,6 +48,9 @@ class ImageCache {
     uint32_t bytes;
     if (!kindValid(kind) || !size || !requestId(size,bytes) || bytes<4096 || bytes>900000 || !md5 || strlen(md5)!=32) return fail(F("Invalid image manifest"));
     for (uint8_t i=0;i<32;++i) if (hexDigit(md5[i])<0) return fail(F("Invalid image digest"));
+    if(ESP.getFreeHeap()<kMaxBinaryChunk+8000)return fail(F("Image workspace memory unavailable"));
+    scratch.reset(new(std::nothrow) uint8_t[kMaxBinaryChunk]);
+    if(!scratch)return fail(F("Image workspace memory unavailable"));
     strcpy(role,kind);strcpy(digest,md5);expected=bytes;received=0;error[0]=0;cancelled=false;
     if(!mounted) {scanAt=uint32_t(&_FS_start)-0x40200000;initializing=true;return true;}
     return openUpload();
@@ -79,12 +85,14 @@ class ImageCache {
     if(LittleFS.exists(manifest)&&!LittleFS.remove(manifest))return fail(F("Manifest commit failed"));
     if (!LittleFS.rename("/lg-upload.tmp",path(role))) return fail(F("Cache commit failed"));
     if (!LittleFS.rename("/lg-upload.meta.tmp",path(role)+".meta")) return fail(F("Manifest commit failed"));
+    scratch.reset();
     return true;
   }
   File open(const char* kind) { return LittleFS.open(path(kind),"r"); }
   void cancel() {
     if(receiving)file.close();
     receiving=false;initializing=false;cancelled=true;
+    scratch.reset();
     if(mounted)LittleFS.remove("/lg-upload.tmp");
     if(mounted)LittleFS.remove("/lg-upload.meta.tmp");
   }
@@ -99,9 +107,10 @@ class ImageCache {
     hash.begin();receiving=true;return true;
   }
   File file;
+  std::unique_ptr<uint8_t[]> scratch;
   MD5Builder hash;
   char role[8]={},digest[33]={};
   void setError(const __FlashStringHelper* message){strncpy_P(error,reinterpret_cast<PGM_P>(message),sizeof(error)-1);error[sizeof(error)-1]=0;}
-  bool fail(const __FlashStringHelper* message) {setError(message);if (receiving) { file.close(); receiving=false; } return false;}
+  bool fail(const __FlashStringHelper* message) {setError(message);if (receiving) { file.close(); receiving=false; }initializing=false;scratch.reset();return false;}
 };
 }

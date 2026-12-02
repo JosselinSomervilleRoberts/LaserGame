@@ -4,12 +4,43 @@ Host tests and builds do not prove RF range, IR/WS2812 timing, power stability,
 DHCP leases or real fleet OTA. See [deployment record](rollout.md) for checks
 actually completed. Do not mark a box merely because its host test passed.
 
+## Scoped telemetry (4.7)
+
+These checks require explicit operator authorization for updates/restarts/games.
+
+4.8 acceptance additionally uses15 complete kits (45 boards) plus3 diagnostic
+spares, IDs1–15/teams0–15. First upgrade Main1–9 to arena15V1/scopedTelemetryV2.
+Check held firing while hot team/name/rule transfers run: IR14 must retain68 ms
+and22.4-ms gap, RFconfiguration complete inside3 seconds, RX/heap remain bounded.
+Repeat owner/Main loss, lostscope/claim/ACK, firmware restart, factory-End loss
+and re-pairing without manual resets. Verify no stale boot/token/sequence restores
+old state. Observe all45 devices and overlapping48-device reads; staticfit alone
+does not establish RF/IR range, interference handling or runtimeheap acceptance.
+
+- [ ] Select Main to install `scopedTelemetryV1`; verify its full feed before
+      receiver updates. An unselected old 407 Main must block that batch.
+- [ ] Measure a quiet synchronized kit: about 680 ESP-NOW packets/minute in
+      a match, excluding shared Main reports/events/MAC retries/AP/HTTP. Verify
+      unchanged metadata stops after ACKs; heartbeat stays 500 ms / lobby 1 s.
+- [ ] Drop a front target, then rear, then both. Their timestamps must follow
+      real reply ages, never the gun's forwarding time. Health cannot retain
+      green connection lamps. Lost owner makes targets report independently.
+- [ ] Reboot gun and targets separately; return the same kit and deliberately
+      replace it. Revisions/capabilities/factory reports repair, old boot ACKs
+      fail, and metadata never bypasses persisted pairing finalization.
+- [ ] Lose/reorder metadata and ACKs, including factory End before Begin.
+      Repairs stop after eight copies; incomplete data remains unknown. No
+      control, game or flash operation is replayed by report synchronization.
+- [ ] Observe health through a busy 36/40-device full feed. Samples stay valid
+      for twelve seconds only with fresh status; expired/missing data is null.
+      Check live heap/service gaps and IR reception, not just static DRAM fit.
+
 ## One kit
 
 Use one updated gun and its updated, reciprocal front/back kit. Keep games stopped.
 
-- [ ] Verify physical labels, firmware 4.3, unique IDs, sibling IDs and position.
-      Complete the gun/front/back update before testing IR version 2; mixed
+- [ ] Verify physical labels, firmware 4.4, unique IDs, sibling IDs and position.
+      Complete the gun/front/back update before testing IR14; mixed
       legacy equipment must not start a current game.
 - [ ] Shoot the front, then repeat a fresh pairing through the rear. Both direct
       gun links become online; an unrelated target cannot occupy the rear slot.
@@ -39,6 +70,64 @@ Use one updated gun and its updated, reciprocal front/back kit. Keep games stopp
       Select Become Main on a follower; wrong code does not promote it.
 - [ ] Check the [LCD legend](hardware.md#gun-screen). Menus and holds restore
       the status display afterward; reload/respawn and round timers keep working.
+
+## IR44 range comparison
+
+### 4.6 reconnect, icons and unsafe-mode acceptance
+
+- [ ] Confirm code 406 on Main, guns and both targets. First connect Main to
+      home Wi-Fi in the lobby; verify the 32..47 journalled cache and no writes
+      on unchanged connections. Never inspect EEPROM by a second reset/read
+      after flashing; use the normal diagnostic/log procedure.
+- [ ] Start a game, reboot Main deliberately on the same router channel, and
+      verify home reconnect while the arena/game state is retained. Disconnect
+      home temporarily: attempts expire in 15 seconds and retry every 20.
+      A moved router channel must not drag an active arena off its channel.
+- [ ] Check the LCD 2×2: role/link/cross upper-left, home Wi-Fi upper-right,
+      wheel/dot lower-left, hosting lower-right. Pause freezes the wheel;
+      idle cannot show Pause/Resume or a misleading Stop/Start selection.
+- [ ] In Lives only, enable Unsafe IR and test a malformed/truncated burst and
+      an ordinary remote. Each can remove one life without attacker credit.
+      Verify current-owner/match bounds, duplicate/reboot protection, paused/
+      invincible behavior and the 600-ms cap. Normal mode and pairing remain strict.
+- [ ] Install APK 1.15 over the same signer; check home Wi-Fi with mobile data
+      on, Gun Wi-Fi, IP changes, app background/return, NSD callback loss and
+      late callbacks. No default-network binding or command replay is permitted.
+
+### 4.5 correction/timing acceptance
+
+- [ ] Confirm Main, each gun and both targets are 405; stop games before updates.
+- [ ] With IR repair off, compare identical guns/power/aim/ambient light at 5,
+      10, 15 and 20 m. Record attempts versus accepted hits, build hashes and
+      raw pulse widths if instrumented. Software tests do not prove range.
+- [ ] Repeat with Repair one IR bit on. Confirm player/team attribution and no
+      false hits without firing. Three-or-more bit faults can miscorrect; disable
+      repair if attribution/false hits regress. Pairing must stay strict.
+- [ ] Kill a score player more than 20 times: each death must use the configured
+      respawn delay, never OUT. Test finite Lives separately through elimination.
+- [ ] Apply All volume at 0, 10 and 30. Confirm each online gun, reboot persistence,
+      and explicit unavailable/failure reporting; no silent repeat on disconnect.
+- [ ] Start through home Wi-Fi after settings commits. Confirm all selected guns;
+      lose a descriptor ACK, cancel, and retry only after a confirmed Stop.
+- [ ] Retry a safely failed receiver OTA with stable power and a free AP address;
+      verify reboot token, full monitoring recovery and the exact build. No
+      active game or transfer may be interrupted to perform this test.
+
+- [ ] Stop games and update targets first, then guns/Main. Confirm code 404 on
+      the shooter and the victim gun/front/back before starting a test round.
+- [ ] With the same gun, target, alignment, battery charge and ambient light,
+      compare 20 deliberately spaced shots at 5, 10 and 15 metres. Count actual
+      registered hits, not ESP-NOW send acknowledgements. Repeat front and rear,
+      LEDs active and lights off, indoors and outdoors if practical.
+- [ ] Compare against a preserved 4.3 build only by an explicitly authorized,
+      checked flash. Record build hashes; never mix 4.4 guns with 4.3 targets.
+- [ ] Keep a trigger held: no repeats, phantom kills or networking starvation.
+      Try TV remotes, truncated shots and pairing shots during play: no damage.
+- [ ] Revive in under 600 ms and send delayed front/back reports from the same
+      shooter: no duplicate death. After 600 ms a fresh shot must work. A different
+      shooter is not suppressed by the first shooter's duplicate window.
+
+These are required physical checks, not results of synthetic pulse tests.
 
 ## Two kits, then the fleet
 
@@ -197,3 +286,67 @@ Perform only with explicit update authorization, stopped games and stable power.
 
 Record board labels, firmware/build, range, LED state, route and failures.
 Only physical checks completed here justify calling a build field-tested.
+
+### Fleet RAM acceptance
+
+- [ ] After an explicitly authorized Main upgrade, confirm `fleetMemoryV2:true`
+      and `txPeerCount <= 6`. Record exact role-image hashes, not just version 406.
+- [ ] Test 20, then 36 total devices. These counts are registry/RF load, not a
+      claim of 12-player support; the current game still has nine gun slots.
+- [ ] Poll packed monitor from laptop and phone concurrently for ten minutes on
+      home Wi-Fi, then gun Wi-Fi. Busy reads may return 503, but must recover when
+      the previous response closes. Keep all IDs, fresh reports and diagnostics.
+- [ ] Observe free heap/max block via tiny relay before/during/after sequential
+      receiver updates. Minimum accepted reserve stays 6,000 bytes; post-Main
+      verification requires heap >=11,510 and max block >=5,254. Record minima
+      and request errors, not only the final idle heap.
+- [ ] Start a dispatch while another client holds a large response. It must
+      reject before journalling/sending, show the bounded RAM wait, then proceed
+      after the read closes. Lost dispatch replies must never repeat the write.
+- [ ] Interrupt an idle client and lose receiver/network acknowledgements.
+      Busy reads/sends must expire, failed jobs remain retryable, and the next
+      fresh full feed must return without erasing pairing or game configuration.
+- [ ] With relayFailureReport, force image-open/preload failure and an incomplete
+      TCP disconnect. Only the exact job fails (-201), without a three-minute
+      false Uploading 0% state. An unanswered first body expires after 15 seconds.
+      Full-body enqueue must still await the real reboot/build receipt; a stale
+      response must not fail a replacement job or increment its byte count.
+
+### Runtime V3 and power comparison
+
+- [ ] Explicitly select Main first and verify runtimeMemoryV3, exact image,
+      fresh full feed and the unchanged heap/max-block acceptance limits.
+- [ ] With 20 then 36 total devices, run laptop/phone monitoring concurrently.
+      Induce a blocked send window/TCP-output failure. Inactive API requests
+      must close within the native 15-second bound and memory/leases recover,
+      without needing another board reboot. No active flash is power-cycled.
+- [ ] Verify cache workspace is acquired only while copying and released after
+      finish, abort and failure. Memory-short dispatch must refuse before the
+      receiver enters update mode; explicit memory waits expire within 30 s.
+- [ ] Verify team/state changes remain immediate, both targets re-confirm after
+      reboot and the complete pairing token participates in colour freshness.
+      Check lobby handoff, lost prepare/finalization echoes and live-round links.
+- [ ] Compare charged equipment with identical teams, sounds, ambient light and
+      traffic. Measure gun/target current with a suitable meter at strip drive
+      255 versus 180 and record router latency/jitter before/after the firmware.
+      Do not infer battery percentages from the unwired gun A0 input.
+- [ ] Join/discover every gun AP and home route on phone/laptop; verify 250-ms
+      beacons retain reliable association, controls and sequential updates.
+      Keep the 300-ms heartbeat and IR capture/timing checks unchanged.
+
+### Breaking 4.7 rollout
+
+- [ ] Select Main explicitly for efficientReportsV1 bootstrap; confirm exact
+      build, token and fresh monitoring before continuing the original receivers.
+      Verify old boards are discoverable/updateable, but mixed kits cannot Start.
+- [ ] Upgrade every played gun/front/back kit to 407. Confirm only IR14 is
+      accepted and there is no legacy gameplay fallback or dualcast traffic.
+- [ ] After RGB ACK, verify no steady RGB resend. Reboot either device and
+      confirm exact token/boot/sequence re-proof even with a fast reconnect.
+- [ ] Verify credit ACK follows persistent K/D/points, lost ACK retries once
+      idempotently, duplicates never add points/write again, and old ACKs reject.
+- [ ] Lose packets during 500-ms playing / 1,000-ms lobby heartbeat. Fast repair
+      must retain the three-second disconnect bound; state changes are immediate.
+- [ ] Compare grouped stats with local ledgers and after reboot. Delayed bundles
+      cannot undo K/D/points or make unknown accuracy known. Measure fleet airtime
+      and battery draw before claiming physical improvements.

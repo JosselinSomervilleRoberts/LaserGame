@@ -35,11 +35,35 @@ test('running-image response reads only the requested sketch and fails closed on
 #include <algorithm>
 using std::min;
 struct AsyncAbstractResponse {int _code=0;std::string _contentType;size_t _contentLength=0;bool _sendContentLength=false,_chunked=false;virtual bool _sourceValid()const{return false;}virtual size_t _fillBuffer(uint8_t*,size_t){return 0;}};
-struct File{explicit operator bool()const{return false;}size_t read(uint8_t*,size_t){return 0;}};
+struct RetainedResponse:AsyncAbstractResponse{virtual void bodyAccepted(size_t){}virtual void responseFailed(){}};
+struct File{explicit operator bool()const{return false;}size_t read(uint8_t*,size_t){return 0;}void close(){}};
 struct{std::vector<uint8_t> bytes=std::vector<uint8_t>(4096,42);bool broken=false;bool flashRead(uint32_t at,uint8_t* output,size_t size){assert(at+size<=bytes.size());if(broken)return false;memcpy(output,bytes.data()+at,size);return true;}}ESP;
 ${body}
-int main(){uint32_t sent=0;RelayImageResponse r(4096,sent);uint8_t b[1500];assert(r._sourceValid());for(int i=0;i<4;i++)assert(r._fillBuffer(b,1500)==1024&&b[0]==42);assert(sent==4096&&r._fillBuffer(b,1500)==0);
+int main(){uint32_t sent=0;RelayImageResponse r(4096,sent);uint8_t b[1500];assert(r._sourceValid());for(int i=0;i<4;i++){assert(r._fillBuffer(b,1500)==1024&&b[0]==42);assert(sent==uint32_t(i*1024));r.bodyAccepted(1024);}assert(sent==4096&&r._fillBuffer(b,1500)==0);
  uint32_t progress=0;RelayImageResponse bad(4096,progress);ESP.broken=true;assert(!bad._fillBuffer(b,500)&&!bad._sourceValid()&&progress==0);
  RelayImageResponse oversized(900001,progress);assert(!oversized._sourceValid());}
+`);
+});
+test('image failure callbacks are token-bound and stale responses cannot update a replacement job',()=>{
+ const code=readFileSync('lib/LaserGame/console.h','utf8'),start=code.indexOf('class RelayImageResponse'),end=code.indexOf('class Console',start),body=code.slice(start,end);
+ compile('test_response_job',`
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <algorithm>
+using std::min;
+struct RetainedResponse{int _code=0;std::string _contentType;size_t _contentLength=0;bool _sendContentLength=false,_chunked=false;virtual bool _sourceValid()const{return false;}virtual size_t _fillBuffer(uint8_t*,size_t){return 0;}virtual void bodyAccepted(size_t){}virtual void responseFailed(){}};
+struct File{explicit operator bool()const{return true;}size_t read(uint8_t* p,size_t n){memset(p,42,n);return n;}void close(){}};
+struct{bool flashRead(uint32_t,uint8_t* p,size_t n){memset(p,42,n);return true;}}ESP;
+${body}
+struct Job{uint32_t token=7;unsigned failures=0;bool active=true;};
+bool current(void* owner,uint32_t token){const auto& job=*static_cast<Job*>(owner);return job.active&&job.token==token;}
+void fail(void* owner,uint32_t token){auto& job=*static_cast<Job*>(owner);if(current(owner,token)){++job.failures;job.active=false;}}
+int main(){Job job;uint32_t sent=0;RelayImageResponse response(4096,sent);response.bindJob(&job,7,fail,current);
+ assert(response._sourceValid());response.bodyAccepted(512);assert(sent==512);
+ job.token=8;assert(!response._sourceValid());response.bodyAccepted(512);response.responseFailed();assert(sent==512&&!job.failures&&job.active);
+ RelayImageResponse next(4096,sent);next.bindJob(&job,8,fail,current);assert(next._sourceValid());next.responseFailed();assert(job.failures==1&&!next._sourceValid());next.responseFailed();assert(job.failures==1);
+}
 `);
 });

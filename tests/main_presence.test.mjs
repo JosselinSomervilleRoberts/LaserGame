@@ -23,6 +23,9 @@ assert(!r.holds(role,100));r.observeMain(gunMac(9),p,role,100);assert(!r.holds(r
 r.observeMain(gunMac(8),p,role,100);assert(r.holds(role,5099)&&!r.holds(role,5100));
 Packet heartbeat(Telemetry,40u<<16);heartbeat.term=5;r.observeMain(gunMac(9),heartbeat,role,500);assert(r.lastMainSeen==100);
 r.observeMain(gunMac(8),heartbeat,role,500);assert(r.holds(role,5499)&&!r.holds(role,5500)&&r.mainFresh(role,5499));
+Packet kit(kKitReport47,0);kit.term=999;r.observeMain(gunMac(9),kit,role,600);assert(r.lastMainSeen==500);
+r.observeMain(gunMac(8),kit,role,600);assert(r.lastMainSeen==600);
+role.generation=6;r.observeMain(gunMac(8),kit,role,650);assert(r.lastMainSeen==600);role.generation=5;
 role.generation=6;assert(!r.holds(role,200));p.term=6;r.observeMain(gunMac(8),p,role,200);assert(r.holds(role,200));
 r.scanning=true;assert(!r.holds(role,200));r.scanning=false;r.self=8;assert(!r.holds(role,200));
 r.self=9;r.observeMain(gunMac(8),p,role,UINT32_MAX-100);assert(r.holds(role,3900)&&!r.holds(role,4900));

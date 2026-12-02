@@ -2,6 +2,8 @@
 #include <stdio.h>
 
 #include "display_state.h"
+#include "version.h"
+#include "lcd_icons.h"
 
 namespace lasergame {
 enum class LcdBank41 : uint8_t { Icons, Progress };
@@ -9,6 +11,7 @@ struct LcdFrame41 {
   // These are 16 byte cells, not C strings: custom glyph zero is a valid displayed byte.
   char rows[2][17];
   LcdBank41 bank = LcdBank41::Icons;
+  uint8_t spinnerPhase = 0;
   LcdFrame41() {
     memset(rows, ' ', sizeof(rows));
     rows[0][16] = rows[1][16] = 0;
@@ -19,6 +22,9 @@ inline void lcdText41(char* line, const char* text, uint8_t width = 16, bool cen
   const size_t count = length < width ? length : width;
   const size_t offset = center ? (width - count) / 2 : 0;
   if (count) memcpy(line + offset, text, count);
+}
+inline void lcdLiteral41(char* line,const char* source,uint8_t width=16,bool center=false){
+  char text[17];displayLiteralCopy41(text,sizeof(text),source);lcdText41(line,text,width,center);
 }
 inline uint8_t lcdProgress41(uint32_t done, uint32_t total) {
   return !total ? 0 : done >= total ? 80 : uint8_t(uint64_t(done) * 80 / total);
@@ -34,23 +40,25 @@ inline void lcdBar41(LcdFrame41& frame, const char* title, uint8_t units) {
 inline const char* lcdMenuLabel41(MenuAction41 action) {
   switch (action) {
     case MenuAction41::Disconnect:
-      return "Disconnect";
+      return LASERGAME_DISPLAY_LITERAL("Disconnect");
     case MenuAction41::BecomeMain:
-      return "Become Main";
+      return LASERGAME_DISPLAY_LITERAL("Become Main");
     case MenuAction41::Start:
-      return "Start the game";
+      return LASERGAME_DISPLAY_LITERAL("Start the game");
     case MenuAction41::Stop:
-      return "Stop the game";
+      return LASERGAME_DISPLAY_LITERAL("Stop the game");
     case MenuAction41::Rules:
-      return "Rules";
+      return LASERGAME_DISPLAY_LITERAL("Rules");
     case MenuAction41::Cheats:
-      return "Cheats";
+      return LASERGAME_DISPLAY_LITERAL("Cheats");
     case MenuAction41::Pause:
-      return "Pause game";
+      return LASERGAME_DISPLAY_LITERAL("Pause game");
     case MenuAction41::Resume:
-      return "Resume game";
+      return LASERGAME_DISPLAY_LITERAL("Resume game");
+    case MenuAction41::Volume:
+      return LASERGAME_DISPLAY_LITERAL("Volume");
     default:
-      return "Exit";
+      return LASERGAME_DISPLAY_LITERAL("Exit");
   }
 }
 inline void lcdScore41(int32_t score, char* output, size_t size, size_t available) {
@@ -102,7 +110,7 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     return frame;
   }
   if (mode == DisplayMode41::Boot) {
-    snprintf(line, sizeof(line), "PLAYER %u  V4.3", unsigned(view.gun));
+    snprintf(line, sizeof(line), "PLAYER %u  V%s", unsigned(view.gun), kFirmwareVersion);
     lcdText41(frame.rows[0], line, 16, true);
     lcdText41(frame.rows[1], view.gun == view.main ? "Main Gun" : "Follow Gun", 16, true);
     return frame;
@@ -120,9 +128,9 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
       snprintf(back, sizeof(back), "%u", unsigned(view.backId));
     else
       strcpy(back, "--");
-    snprintf(line, sizeof(line), "%s FRONT %s", view.front ? "CONN" : "DECO", front);
+    snprintf(line, sizeof(line), "%s FRONT %s", view.frontOnline ? "CONN" : "DECO", front);
     lcdText41(frame.rows[0], line, 14);
-    snprintf(line, sizeof(line), "%s BACK %s", view.back ? "CONN" : "DECO", back);
+    snprintf(line, sizeof(line), "%s BACK  %s", view.backOnline ? "CONN" : "DECO", back);
     lcdText41(frame.rows[1], line, 14);
   } else if (mode == DisplayMode41::Notice) {
     snprintf(line, sizeof(line), "%s %s",
@@ -140,25 +148,33 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
       for (uint8_t i = 0; i < state.codeLength && i < 14; ++i) frame.rows[1][i] = '*';
       if (state.codeLength > 14) frame.rows[1][13] = '+';
     } else if (state.menu == Menu41::Main) {
-      lcdText41(frame.rows[0],
-                lcdMenuLabel41(DisplayState41::action(state.selection, view.gun == view.main)), 14);
+      lcdLiteral41(frame.rows[0],
+                lcdMenuLabel41(DisplayState41::action(state.selection, view.gun == view.main, view.gameActive, view.gamePaused, view.canPauseGame)), 14);
       lcdText41(frame.rows[1], "<  TRIGGER  >", 14);
     } else if (state.menu == Menu41::Rules || state.menu == Menu41::RuleValue) {
       if (state.selection < DisplayState41::ruleCount) {
         const RuleField41 field = ruleField41(state.selection);
-        lcdText41(frame.rows[0], field.name, 14);
+        displayLiteralCopy41(line,sizeof(line),field.name);
+        lcdText41(frame.rows[0], line, 14);
+        char unit[4];displayLiteralCopy41(unit,sizeof(unit),field.unit);
         snprintf(line, sizeof(line), "%ld %s", static_cast<long>(state.rules[state.selection]),
-                 field.unit);
+                 unit);
         lcdText41(frame.rows[1], line, 14, state.menu == Menu41::RuleValue);
       } else {
         lcdText41(frame.rows[0],
                   state.selection == DisplayState41::ruleCount ? "Save rules" : "Back", 14);
         lcdText41(frame.rows[1], "<  TRIGGER  >", 14);
       }
+    } else if (state.menu == Menu41::Volume) {
+      snprintf(line, sizeof(line), "VOLUME %u/30", unsigned(state.volumeDraft));
+      lcdText41(frame.rows[0], line, 14, true);
+      lcdText41(frame.rows[1], state.volumeDraft ? "< TRIGGER SAVE >" : "MUTED - SAVE", 14, true);
     } else if (state.menu == Menu41::Cheats) {
-      static const char* labels[] = {"Invincible", "Infinite ammo", "Rapid fire", "Apply cheats",
-                                     "Back"};
-      lcdText41(frame.rows[0], labels[state.selection < 5 ? state.selection : 4], 14);
+      const char* label=state.selection==0?LASERGAME_DISPLAY_LITERAL("Invincible"):
+        state.selection==1?LASERGAME_DISPLAY_LITERAL("Infinite ammo"):
+        state.selection==2?LASERGAME_DISPLAY_LITERAL("Rapid fire"):
+        state.selection==3?LASERGAME_DISPLAY_LITERAL("Apply cheats"):LASERGAME_DISPLAY_LITERAL("Back");
+      lcdLiteral41(frame.rows[0],label,14);
       lcdText41(
           frame.rows[1],
           state.selection < 3 ? (state.cheats[state.selection] ? "ON" : "OFF") : "<  TRIGGER  >",
@@ -185,7 +201,7 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     char score[16];
     lcdScore41(view.score, score, sizeof(score), 8);
     if (mode == DisplayMode41::Dead) {
-      if (!view.respawns)
+      if (view.livesMode && !view.respawns)
         snprintf(line, sizeof(line), "OUT %.7s", view.name);
       else
         snprintf(line, sizeof(line), "RESPAWN %lus",
@@ -231,21 +247,25 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
       lcdText41(frame.rows[1], line, 14);
     }
   }
-  frame.rows[0][14] = view.gun == view.main ? 0 : ' ';
+  frame.rows[0][14] = view.gun == view.main ? 0 : view.mainLink ? 3 : 4;
   frame.rows[0][15] = view.home ? 1 : ' ';
-  frame.rows[1][14] = view.ap ? 2 : ' ';
-  frame.rows[1][15] = view.mainLink && view.gun != view.main ? 3 : ' ';
+  frame.rows[1][14] = view.gameActive ? 5 : 6;
+  frame.rows[1][15] = view.ap ? 2 : ' ';
+  frame.spinnerPhase = view.gameActive && !view.gamePaused ? uint8_t((now/250)%4) : 0;
   return frame;
 }
-inline void lcdGlyph41(LcdBank41 bank, uint8_t index, uint8_t (&glyph)[8]) {
+inline void lcdGlyph41(LcdBank41 bank, uint8_t index, uint8_t (&glyph)[8], uint8_t phase=0) {
   // Progress and normal icons share the same eight CGRAM slots; reload the whole bank.
-  static const uint8_t icons[8][8] = {{4, 21, 14, 31, 14, 21, 4, 0}, {4, 14, 21, 4, 10, 17, 4, 0},
-                                      {4, 14, 21, 4, 14, 21, 17, 0}, {0, 27, 27, 4, 27, 27, 0, 0},
-                                      {10, 31, 31, 14, 4, 0, 0, 0},  {14, 17, 21, 23, 17, 14, 0, 0},
-                                      {4, 14, 31, 4, 4, 4, 0, 0},    {4, 4, 4, 31, 14, 4, 0, 0}};
   memset(glyph, 0, 8);
   if (bank == LcdBank41::Icons) {
-    if (index < 8) memcpy(glyph, icons[index], 8);
+    const uint8_t* source=index==5?kLcdWheel46[phase%4]:index<7?kLcdIcons44[index]:nullptr;
+    if(source){
+#ifdef ARDUINO
+      memcpy_P(glyph,source,8);
+#else
+      memcpy(glyph,source,8);
+#endif
+    }
   } else if (index >= 1 && index <= 5)
     for (uint8_t row = 2; row <= 5; ++row) glyph[row] = uint8_t(31 << (5 - index)) & 31;
 }
@@ -253,6 +273,7 @@ class LcdDiff41 {
  public:
   // A bank change alters glyph meaning even when the cell's byte did not change.
   bool bankChanged(const LcdFrame41& frame) const { return !valid || previous.bank != frame.bank; }
+  bool spinnerChanged(const LcdFrame41& frame) const { return frame.bank==LcdBank41::Icons&&(!valid||previous.spinnerPhase!=frame.spinnerPhase); }
   bool changed(const LcdFrame41& frame, uint8_t row, uint8_t column) const {
     return row < 2 && column < 16 &&
            (bankChanged(frame) || previous.rows[row][column] != frame.rows[row][column]);

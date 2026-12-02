@@ -11,12 +11,12 @@ inline bool teamAssignmentScope42(bool playing, uint16_t current, uint16_t incom
   return playing ? current && incoming == current : incoming == 0;
 }
 inline bool validControl(const Mac& from, const Mac& controller, const Packet& packet) {
-  if (from != controller || packet.reserved[0] != kProtocolVersion) return false;
+  if (!isGun(from)||!isGun(controller)||from != controller || packet.reserved[0] != kProtocolVersion) return false;
   switch (packet.idMessage) {
     case Game:
       return (packet.value >> 8) && ((packet.value & 255) == 0x81 || (packet.value & 255) == 0x82);
     case TeamAssign43:
-      return (packet.value >> 8) && (packet.value & 128) && !(packet.value & 120);
+      return (packet.value >> 8) && (packet.value & 128) && !(packet.value & 0x70);
     case LightsRule:
       return (packet.value >> 8) && (packet.value & 128) && !(packet.value & 126);
     case PlayerState42:

@@ -4,13 +4,21 @@
 #include <espnow.h>
 #include <EEPROM.h>
 #include "protocol.h"
+#include "radio_reports.h"
 #include "access_point.h"
 #include "storage_commit.h"
 
 namespace lasergame {
-struct Received { Mac from; Packet packet; };
+struct Received {
+  Mac from;Packet packet;uint8_t extra[kRadioExtraBytes47]={};
+  Received()=default;Received(const Mac& mac,const Packet& value):from(mac),packet(value){}
+};
+static_assert(sizeof(Received)<=32,"RX queue RAM budget changed");
 class Radio {
  public:
+  static constexpr uint8_t kTxPeerCache=6; // Cache, not a limit on the 40-device registry.
+  static constexpr uint8_t kTxPerPeer=4; // Allow handshake bursts, not unbounded SDK queues.
+  static uint8_t registeredPeerCount(){uint8_t n=0;if(active())for(uint8_t i=0;i<kTxPeerCache;++i)if(esp_now_is_peer_exist(active()->peers[i].bytes))++n;return n;}
   volatile uint32_t malformed = 0, overflow = 0;
   volatile uint32_t received = 0, delivered = 0, deliveryErrors = 0;
   uint32_t sendErrors = 0;
@@ -29,6 +37,7 @@ class Radio {
       }
     }
     head=tail=0;
+    memset(inFlight,0,sizeof(inFlight));
     WiFi.persistent(false);
     const bool apiHost = isGun(self) && passwordConfigured();
     if(isGun(self)&&!armStorageGuard())return false;
@@ -49,8 +58,9 @@ class Radio {
       esp_now_deinit(); return false;
     }
     active() = this;
-    esp_now_register_send_cb([](uint8_t*, uint8_t status) {
+    esp_now_register_send_cb([](uint8_t* mac, uint8_t status) {
       if (!active()) return;
+      if(mac)for(uint8_t i=0;i<kTxPeerCache;++i)if(active()->peers[i]==Mac(mac)&&active()->inFlight[i]){--active()->inFlight[i];break;}
       if (status == 0) ++active()->delivered;
       else ++active()->deliveryErrors;
     });
@@ -60,12 +70,16 @@ class Radio {
     return true;
   }
   void receive(uint8_t* mac, uint8_t* data, uint8_t len) {
-    Packet packet;
-    if (!mac || !decodePacket(data, len, packet)) { ++malformed; return; }
+    RadioReport47 report;
+    if (!mac || !decodeReport47(data,len,report)||
+        (extendedReport47(report.packet.idMessage)&&
+         (report.packet.idMessage==kColorAck47?!isTarget(Mac(mac)):
+          report.packet.idMessage==kHealthReport47||ownMetadata47(report.packet.idMessage)?
+            (!isGun(Mac(mac))&&(!isTarget(Mac(mac))||ownMetadata47(report.packet.idMessage)&&targetMetadataSlot47(report.packet.idMessage)<0)):!isGun(Mac(mac))))) { ++malformed; return; }
     ++received;
     const uint8_t next = (head + 1) % 32;
     if (next == tail) { ++overflow; return; }
-    inbox[head] = {Mac(mac), packet};
+    inbox[head] = Received(Mac(mac),report.packet);memcpy(inbox[head].extra,report.extra,sizeof(report.extra));
     head = next;
   }
   bool pop(Received& result) {
@@ -76,28 +90,42 @@ class Radio {
     return true;
   }
   bool send(const Mac& to, const Packet& packet) {
+    return sendBytes(to,reinterpret_cast<const uint8_t*>(&packet),sizeof(packet));
+  }
+  bool sendReport(const Mac& to,const RadioReport47& report){
+    if(!validReport47(report))return false;uint8_t bytes[24];report.bytes(bytes);return sendBytes(to,bytes,report.size());
+  }
+  bool sendBytes(const Mac& to,const uint8_t* data,size_t length){
+    if(!data||(length!=12&&length!=16&&length!=20&&length!=24))return false;
     const bool broadcast = !memcmp(to.bytes,broadcastBytes,6);
     if (!ready || (!to.valid() && !broadcast)) return false;
     auto* address = const_cast<uint8_t*>(to.bytes);
     // Bound registered peers too: repeated re-pairing must not exhaust the SDK.
-    int tracked = -1, oldest = 0;
+    int tracked = -1, oldest = -1;const uint32_t now=millis();
     ++sendClock;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < kTxPeerCache; ++i) {
+      if(inFlight[i]&&elapsed(now,txAt[i],1500))inFlight[i]=0;
       if (peers[i] == to) tracked = i;
-      if (!peers[i].valid() || uint32_t(sendClock - used[i]) > uint32_t(sendClock - used[oldest])) oldest = i;
+      if((!inFlight[i]||elapsed(now,txAt[i],1500))&&(oldest<0||!peers[i].valid()||uint32_t(sendClock-used[i])>uint32_t(sendClock-used[oldest])))oldest=i;
     }
     if (tracked < 0) {
+      if(oldest<0){++sendErrors;return false;} // Never evict an in-flight peer.
       tracked = oldest;
       if (peers[tracked].valid() || !memcmp(peers[tracked].bytes,broadcastBytes,6)) esp_now_del_peer(peers[tracked].bytes);
       peers[tracked] = to;
+      inFlight[tracked]=0;
     }
     used[tracked] = sendClock;
     if (!esp_now_is_peer_exist(address) && esp_now_add_peer(address, ESP_NOW_ROLE_COMBO, channel, nullptr, 0) != 0) {
       ++sendErrors;
       return false;
     }
-    Packet copy = packet;
-    if (esp_now_send(address, reinterpret_cast<uint8_t*>(&copy), sizeof(copy)) != 0) {
+    uint8_t copy[24];memcpy(copy,data,length);
+    if(inFlight[tracked]>=kTxPerPeer){++sendErrors;return false;}
+    if(!inFlight[tracked])txAt[tracked]=now;
+    ++inFlight[tracked];
+    if (esp_now_send(address,copy,length) != 0) {
+      if(inFlight[tracked])--inFlight[tracked];
       ++sendErrors;
       return false;
     }
@@ -111,6 +139,7 @@ class Radio {
   void broadcast(const Packet& packet) {
     const uint8_t b[6] = {255,255,255,255,255,255}; send(Mac(b),packet);
   }
+  void broadcastReport(const RadioReport47& report){const uint8_t b[6]={255,255,255,255,255,255};sendReport(Mac(b),report);}
   void tune(uint8_t next) {
     if (next < 1 || next > 13) return;
     if(next==channel) {
@@ -120,6 +149,7 @@ class Radio {
       return;
     }
     for (auto& peer : peers) { if (peer.valid()) esp_now_del_peer(peer.bytes); peer = Mac(); }
+    memset(inFlight,0,sizeof(inFlight));
     esp_now_del_peer(const_cast<uint8_t*>(broadcastBytes));
     head=tail=0; // Old-channel application echoes cannot establish a fresh link.
     channel = next; wifi_set_channel(next);tunedAt=millis();
@@ -130,7 +160,8 @@ class Radio {
   static Radio*& active() { static Radio* instance = nullptr; return instance; }
   Received inbox[32];
   volatile uint8_t head = 0, tail = 0;
-  Mac peers[16];
-  uint32_t used[16] = {}, sendClock = 0;
+  Mac peers[kTxPeerCache];
+  uint32_t used[kTxPeerCache] = {}, txAt[kTxPeerCache] = {}, sendClock = 0;
+  uint8_t inFlight[kTxPeerCache]={};
 };
 } // namespace lasergame

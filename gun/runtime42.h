@@ -43,20 +43,12 @@ bool persistState42() {
   needRefreshAll = true;
   return true;
 }
-void publishShots42() {
-  Packet packet(lasergame::ShotsReport42, game42.shots);
-  packet.inSession(scores.match);
-  packet.term = game42.shotRevision | (game42.shotsKnown ? 0x1000000 : 0);
-  fieldConsole.observe({lasergame::Mac(addressSelf), packet}, millis());
-  radio.broadcast(packet);
-}
 void publishAdmin42() {
   Packet packet(lasergame::StateReport42, (game42.localRevision << 8) | (game42.disabled ? 1 : 0) |
                                               (game42.adminPaused ? 2 : 0) | 128);
   packet.inSession(scores.match);
   packet.term = (game42.globalRevision << 8) | (game42.globalPaused ? 1 : 0) | 128;
-  fieldConsole.observe({lasergame::Mac(addressSelf), packet}, millis());
-  radio.broadcast(packet);
+  publishMetadata47(packet,8,millis());
 }
 void applyAdminPacket42(const lasergame::Received& event) {
   if (event.packet.session() != scores.match ||
@@ -77,14 +69,15 @@ void applyAdminPacket42(const lasergame::Received& event) {
   }
 }
 bool setPlayerAdmin42(uint8_t id, uint8_t action, uint32_t expected) {
+  if(fieldConsole.startJob44.active())return false;
   const auto* device = fieldConsole.fleet.find(lasergame::gunMac(id));
   if (!admin || !device || !device->statusFresh(millis()) || device->firmware < 403 || action < 4 ||
       action > 11)
     return false;
-  uint32_t revision = id == player ? game42.localRevision : device->adminRevision;
+  uint32_t revision = id == player ? game42.localRevision : device->gun().adminRevision;
   if (!revision) revision = 1;
   if ((expected && expected != revision) || revision >= 0xffffff) return false;
-  uint8_t flags = (device->disabled ? 1 : 0) | (device->adminPaused ? 2 : 0);
+  uint8_t flags = (device->gun().disabled ? 1 : 0) | (device->gun().adminPaused ? 2 : 0);
   if (action == 4)
     flags |= 4;
   else if (action == 7)
@@ -108,15 +101,17 @@ bool setPlayerAdmin42(uint8_t id, uint8_t action, uint32_t expected) {
       millis());
 }
 bool setGlobalAdmin42(bool paused, bool clearCheats) {
+  if(fieldConsole.startJob44.active())return false;
   if (!admin || game42.globalRevision >= 0xffffff) return false;
+  if(!clearCheats&&(!fieldConsole.descriptor42.valid()||fieldConsole.descriptor42.ended))return false;
   const uint16_t activeMatch =
       fieldConsole.descriptor42.valid() ? fieldConsole.descriptor42.match : scores.match;
   uint32_t revision = game42.globalRevision;
   for (const auto& d : fieldConsole.fleet.devices)
-    if (lasergame::isGun(d.mac) && d.match == activeMatch && d.globalRevision > revision)
-      revision = d.globalRevision;
+    if (lasergame::isGun(d.mac) && d.match == activeMatch && d.gun().globalRevision > revision)
+      revision = d.gun().globalRevision;
   if (revision >= 0xffffff) return false;
-  for (uint8_t id = 1; id <= 9; ++id) {
+  for (uint8_t id = 1; id <= lasergame::kPlayers; ++id) {
     const auto* d = fieldConsole.fleet.find(lasergame::gunMac(id));
     if (d && d->statusFresh(millis()) && d->match == activeMatch &&
         fieldConsole.commands.items[id - 1].remaining)
@@ -129,7 +124,7 @@ bool setGlobalAdmin42(bool paused, bool clearCheats) {
   const uint32_t word = (ticket << 8) | (paused ? 1 : 0) | (clearCheats ? 2 : 0) | 128;
   copyLegacyToState42();
   if (!game42.globalState(word, millis()) || !persistState42()) return false;
-  for (uint8_t id = 1; id <= 9; ++id) {
+  for (uint8_t id = 1; id <= lasergame::kPlayers; ++id) {
     const auto* d = fieldConsole.fleet.find(lasergame::gunMac(id));
     if (id != player && d && d->statusFresh(millis()) && d->match == activeMatch)
       fieldConsole.queueCommand(id, Packet(lasergame::GlobalState42, word).inSession(activeMatch),
@@ -168,10 +163,29 @@ bool descriptorAction42(bool start, uint16_t match, uint16_t participants) {
     timedMatchKnown42 = fieldConsole.arena.rules().minutes != 0;
   }
   fieldConsole.descriptor42 = next;
-  if (ending && next.allTeams) fieldConsole.captureResult42(millis());
+  const bool preparationOnly=fieldConsole.startJob44.freshRound&&!fieldConsole.startJob44.dispatched&&
+                             fieldConsole.startJob44.gameId==next.id;
+  if (ending && next.allTeams && !preparationOnly) fieldConsole.captureResult42(millis());
   descriptorPart42 = 0;
-  descriptorAt42 = millis() - 2000;
+  descriptorAt42 = millis() - 30000;
   return true;
+}
+void serviceStartOutcome44(uint32_t now) {
+  auto& job=fieldConsole.startJob44;
+  if(!job.takeFailure())return;
+  const uint16_t missing=job.missing();
+  if(job.freshRound&&!job.dispatched&&job.main==fieldConsole.role.id&&
+     job.generation==fieldConsole.role.generation&&job.gameId==fieldConsole.descriptor42.id)
+    if(!descriptorAction42(false,job.match,fieldConsole.descriptor42.participants))return;
+  char text[17]="GUNS ";uint8_t size=5;
+  for(uint8_t id=1;id<=lasergame::kPlayers;++id)if(missing&(1u<<(id-1))){
+    const int count=snprintf_P(text+size,sizeof(text)-size,PSTR("%s%u"),size==5?"":",",unsigned(id));
+    if(count<0||size_t(count)>=sizeof(text)-size){size=16;break;}size+=count;
+  }
+  if(size==5){memcpy(text+5,"UNKNOWN",7);size=12;}text[size]=0;
+  char title[17];strncpy_P(title,PSTR("Start failed"),sizeof(title));title[16]=0;
+  error41(title,text);
+  (void)now;
 }
 void endMatch42() {
   auto& descriptor = fieldConsole.descriptor42;
@@ -187,7 +201,7 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
   if (packet.idMessage == DescriptorRequest42 && fieldConsole.role.controls(event.from, packet) &&
       fieldConsole.descriptor42.valid()) {
     descriptorPart42 = 0;
-    descriptorAt42 = now - 2000;
+    descriptorAt42 = now - 30000;
     descriptorPullPeer42 = event.from.bytes[5];
     descriptorPullAt42 = now;
     return;
@@ -197,7 +211,7 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
   GameDescriptor42 candidate;
   if (descriptorReceiver42.receive(event.from, packet, fieldConsole.role.id,
                                    fieldConsole.role.generation, now, fieldConsole.descriptor42,
-                                   candidate, peerPull ? descriptorPullPeer42 : 0)) {
+                                   candidate, peerPull ? descriptorPullPeer42 : 0, !started)) {
     const bool changed = !fieldConsole.descriptor42.same(candidate) ||
                          fieldConsole.descriptor42.ended != candidate.ended;
     if (changed && (!candidate.encode(EEPROM.getDataPtr(), EEPROM.length()) || !commitStorage())) {
@@ -212,7 +226,7 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
       timedMatchKnown42 = candidate.mode == 0;
     }
     fieldConsole.descriptor42 = candidate;
-    if (ending && candidate.allTeams) fieldConsole.captureResult42(now);
+    if (ending && candidate.allTeams && (scores.match==candidate.match||fieldConsole.fleet.runningMatch(now)==candidate.match)) fieldConsole.captureResult42(now);
     Packet ack(DescriptorAck42, uint32_t(candidate.id));
     ack.term = fieldConsole.role.generation;
     ack.inSession(candidate.match);
@@ -229,15 +243,15 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
     }
   }
   if (packet.idMessage == ShotsRequest42 && packet.session() == scores.match && packet.value >= 1 &&
-      packet.value <= 9) {
+      packet.value <= lasergame::kPlayers) {
     const uint8_t subject = packet.value;
     const auto* d = fieldConsole.fleet.find(gunMac(subject));
     const bool self = subject == player;
-    if (!self && (!d || d->match != scores.match || !d->shotRevision)) return;
-    Packet reply(ShotsReply42, self ? game42.shots : d->shots);
+    if (!self && (!d || d->match != scores.match || !d->gun().shotRevision)) return;
+    Packet reply(ShotsReply42, self ? game42.shots : d->gun().shots);
     reply.inSession(scores.match);
-    reply.term = (self ? game42.shotRevision : d->shotRevision) | (uint32_t(subject) << 24) |
-                 ((self ? game42.shotsKnown : d->shotsKnown) ? 0x10000000 : 0);
+    reply.term = (self ? game42.shotRevision : d->gun().shotRevision) | (uint32_t(subject) << 24) |
+                 ((self ? game42.shotsKnown : d->gun().shotsKnown) ? 0x10000000 : 0);
     radio.send(event.from, reply);
   }
   if (packet.idMessage == ShotsReply42 && started && !game42.shotsKnown &&
@@ -250,9 +264,13 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
   }
 }
 void serviceDescriptor42(uint32_t now) {
+  // During preparation use only the coordinator's direct, paced descriptor
+  // frames. Once Start is sent, ordinary descriptor recovery remains available.
   if (fieldConsole.cache.busy() || (fieldConsole.relayToken && fieldConsole.relayState < 4)) return;
   const auto& descriptor = fieldConsole.descriptor42;
-  if (descriptor.valid() && lasergame::elapsed(now, descriptorAt42, descriptorPart42 ? 60 : 2000)) {
+  static bool seeded=false;if(!seeded){seeded=true;descriptorAt42=now-30000;}
+  const uint32_t interval=descriptorPart42?60:descriptorPullPeer42?0:descriptor.ended?30000:10000;
+  if (fieldConsole.startJob44.phase!=lasergame::StartPhase44::Preparing && descriptor.valid() && lasergame::elapsed(now,descriptorAt42,interval)) {
     if (admin || descriptorPullPeer42) {
       Packet packet;
       if (lasergame::descriptorPacket42(descriptor, descriptorPart42, fieldConsole.role.generation,
@@ -292,7 +310,7 @@ void serviceDescriptor42(uint32_t now) {
       descriptor.mode == 1) {
     uint16_t surviving = 0;
     bool known = true;
-    for (uint8_t id = 1; id <= 9; ++id)
+    for (uint8_t id = 1; id <= lasergame::kPlayers; ++id)
       if (descriptor.participants & (1u << (id - 1))) {
         const auto* d = fieldConsole.fleet.find(lasergame::gunMac(id));
         if (!d || !d->statusFresh(now) || d->match != descriptor.match) {
@@ -302,13 +320,13 @@ void serviceDescriptor42(uint32_t now) {
         const auto& pending = fieldConsole.commands.items[id - 1];
         if (pending.packet.idMessage == lasergame::TeamAssign43 &&
             pending.packet.session() == descriptor.match &&
-            (d->adminRevision < (pending.packet.value >> 8) ||
-             ((d->status >> 13) & 7) != (pending.packet.value & 7))) {
+            (d->gun().adminRevision < (pending.packet.value >> 8) ||
+             lasergame::gunStatusTeam48(d->status) != (pending.packet.value & 15))) {
           known = false;
           break;
         }
         if ((d->status & (1u << 11)) || (d->status >> 24)) {
-          const uint8_t team = (d->status >> 13) & 7;
+          const uint8_t team = lasergame::gunStatusTeam48(d->status);
           surviving |= 1u << team;
         }
       }
@@ -320,19 +338,19 @@ void serviceDescriptor42(uint32_t now) {
     if (scores.match == descriptor.match && roundClock.epoch > minimumClockEpoch42)
       minimumClockEpoch42 = roundClock.epoch;
     for (const auto& d : fieldConsole.fleet.devices)
-      if (lasergame::isGun(d.mac) && d.match == descriptor.match && d.hasClock &&
-          !lasergame::elapsed(now, d.clockAt, 4000) &&
-          d.clockAdminRevision == game42.globalRevision) {
-        if (d.clockEpoch > minimumClockEpoch42) minimumClockEpoch42 = d.clockEpoch;
-        if (d.remaining) timedMatchKnown42 = true;
+      if (lasergame::isGun(d.mac) && d.match == descriptor.match && d.gun().hasClock &&
+          !lasergame::elapsed(now, d.gun().clockAt, 4000) &&
+          d.gun().clockAdminRevision == game42.globalRevision) {
+        if (d.gun().clockEpoch > minimumClockEpoch42) minimumClockEpoch42 = d.gun().clockEpoch;
+        if (d.gun().remaining) timedMatchKnown42 = true;
       }
     for (const auto& d : fieldConsole.fleet.devices) {
       if (!lasergame::isGun(d.mac) || !(descriptor.participants & (1u << (d.mac.bytes[5] - 1))) ||
-          d.match != descriptor.match || !d.statusFresh(now) || !d.hasClock ||
-          lasergame::elapsed(now, d.clockAt, 4000) || d.globalPaused ||
-          d.clockAdminRevision != game42.globalRevision || d.clockEpoch < minimumClockEpoch42)
+          d.match != descriptor.match || !d.statusFresh(now) || !d.gun().hasClock ||
+          lasergame::elapsed(now, d.gun().clockAt, 4000) || d.gun().globalPaused ||
+          d.gun().clockAdminRevision != game42.globalRevision || d.gun().clockEpoch < minimumClockEpoch42)
         continue;
-      if (timedMatchKnown42 && uint32_t(now - d.clockAt) >= d.remaining) {
+      if (timedMatchKnown42 && uint32_t(now - d.gun().clockAt) >= d.gun().remaining) {
         endMatch42();
         break;
       }

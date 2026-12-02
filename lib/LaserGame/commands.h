@@ -11,7 +11,14 @@ struct Command {
   uint32_t lastSend = 0;
 };
 struct CommandQueue {
-  Command items[32];
+  // Nine fixed gun slots plus the selected probe, claim and update targets.
+  static constexpr uint8_t kCapacity=kPlayers+3;
+  Command items[kCapacity];
+  bool pendingFor(const Mac& mac)const{for(const auto& e:items)if(e.remaining&&e.to==mac)return true;return false;}
+  bool canAddDevice(const Mac& mac)const{if(pendingFor(mac))return false;if(isGun(mac))return true;if(!isTarget(mac))return false;for(uint8_t i=kPlayers;i<kCapacity;++i)if(!items[i].remaining)return true;return false;}
+  void cancel(const Mac& mac,uint8_t message,uint32_t value,uint32_t term){
+    for(auto& e:items)if(e.remaining&&e.to==mac&&e.packet.idMessage==message&&e.packet.value==value&&e.packet.term==term)e.remaining=0;
+  }
   bool add(uint8_t player, const Packet& packet, uint32_t now, uint8_t authority=0) {
     if (player < 1 || player > kPlayers || items[player - 1].remaining) return false;
     auto& entry = items[player - 1];
@@ -23,8 +30,8 @@ struct CommandQueue {
   bool addDevice(const Mac& mac, const Packet& packet, uint32_t now, uint8_t authority=0) {
     if (isGun(mac)) return add(mac.bytes[5], packet, now,authority);
     if (!isTarget(mac)) return false;
-    for (int i = kPlayers; i < 32; ++i) if (items[i].to == mac && items[i].remaining) return false;
-    for (int i = kPlayers; i < 32; ++i) if (!items[i].remaining) {
+    for (int i = kPlayers; i < kCapacity; ++i) if (items[i].to == mac && items[i].remaining) return false;
+    for (int i = kPlayers; i < kCapacity; ++i) if (!items[i].remaining) {
       auto& entry = items[i];
       entry.to = mac; entry.packet = packet; entry.remaining = 3; entry.lastSend = now - 250;
       entry.authority=authority;

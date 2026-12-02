@@ -56,7 +56,9 @@ export class AutoConnection {
   schedule() {
     this.clearTimer(this.timer);
     if (!this.active) return;
-    this.timer = this.setTimer(() => { this.timer = null; this.kick(); }, this.retryMs);
+    const memoryBusy=['HOST_BUSY','HOST_MEMORY_LOW'].includes(this.error?.code);
+    const delay=memoryBusy?Math.max(this.retryMs,20000):this.retryMs;
+    this.timer = this.setTimer(() => { this.timer = null; this.kick(); }, delay);
     this.timer?.unref?.();
   }
   kick() {
@@ -89,8 +91,10 @@ export class AutoConnection {
     const current = () => this.active && generation === this.generation && !this.locked() && valid();
     const check = () => { if (!current()) throw failure('CONNECTION_CANCELLED', 'Connection selection changed'); };
     let lastError = null;
+    const attemptedOrigins=new Set();
     const attempt = async candidate => {
       check();
+      if(candidate.origin){if(attemptedOrigins.has(candidate.origin))return false;attemptedOrigins.add(candidate.origin);}
       try { await this.connect(candidate, current); check(); this.state = 'connected'; this.error = null; return true; }
       catch (error) { check(); lastError = error; return false; }
     };

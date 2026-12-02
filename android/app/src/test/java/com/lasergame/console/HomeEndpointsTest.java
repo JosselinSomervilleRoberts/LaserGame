@@ -39,7 +39,7 @@ public class HomeEndpointsTest {
   public void advertisedAddressChangesAndInvalidServicesAreBounded() {
     HomeEndpoints<String> state = new HomeEndpoints<>();
     long generation = state.follow("home");
-    state.put("home", generation, "lasergame-gun-10", "_lasergame._tcp.", "192.168.1.14", 80);
+    state.put("home", generation, "lasergame-gun-16", "_lasergame._tcp.", "192.168.1.14", 80);
     assertNull(state.first("home"));
     state.put("home", generation, "lasergame-gun-5", "_lasergame._tcp.", "8.8.8.8", 80);
     assertNull(state.first("home"));

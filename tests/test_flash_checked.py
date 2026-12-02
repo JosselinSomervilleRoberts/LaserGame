@@ -3,6 +3,8 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+import struct
+import zlib
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
@@ -25,6 +27,37 @@ def image():
     marker = b"LaserGame target 4.0 protocol5"
     data[64:64 + len(marker)] = marker
     return bytes(data)
+
+
+def gun48():
+    data = bytearray([255] * 4096)
+    data[:1152] = bytes(1152)
+    data[:6] = bytes([50, 50, 50, 50, 50, 15]); data[30] = 15; data[230] = 4; data[249] = 31
+    data[18] = 0xc5; data[23] = uploader.checksum(data[18:23])
+    identity = bytes([76, 71, 1, 1, 15, 50, 0]); check = 0xa7
+    for value in identity: check ^= value
+    data[240:248] = identity + bytes([check])
+    for slot in range(9): data[260 + slot * 8:268 + slot * 8] = f"PLAYER{slot + 1}".encode().ljust(8, b"\0")
+    for slot, name in enumerate(("PINK", "RED", "BLUE", "GREEN", "YELLOW", "PURPLE", "ORANGE", "CYAN")):
+        data[332 + slot * 12:340 + slot * 12] = name.encode().ljust(8, b"\0")
+    rules = bytearray(32); struct.pack_into("<IIH", rules, 0, 8000, 2000, 120)
+    rules[10:15] = bytes([40, 0, 255, 67, 20]); struct.pack_into("<hhhh", rules, 16, 100, 100, -50, -50)
+    data[428:460] = rules; data[704:736] = rules
+    for at in (460, 464, 468, 736): struct.pack_into("<I", data, at, 1)
+    data[256:260] = b"AP43"
+    profile = data[260:460] + data[704:736] + data[460:472] + data[736:740]
+    struct.pack_into("<I", data, 472, zlib.crc32(profile))
+    data[768:772] = b"AP48"
+    for slot in range(6): data[772 + slot * 8:780 + slot * 8] = f"GUN{10 + slot}".encode().ljust(8, b"\0")
+    for slot, name in enumerate(("TEAL", "LIME", "NAVY", "MAROON", "OLIVE", "CORAL", "INDIGO", "WHITE")):
+        data[820 + slot * 12:828 + slot * 12] = name.encode().ljust(8, b"\0")
+    struct.pack_into("<I", data, 916, zlib.crc32(profile)); struct.pack_into("<I", data, 920, zlib.crc32(data[768:920]))
+    data[480:484] = b"SLG1"; data[484] = 1; struct.pack_into("<I", data, 600, zlib.crc32(data[480:600]))
+    for at, size, tag, old in ((924, 64, b"KD48", data[101:179]), (988, 88, b"SL48", data[480:608])):
+        data[at:at + 4] = tag; data[at + 6] = 1
+        struct.pack_into("<I", data, at + size - 8, zlib.crc32(old))
+        struct.pack_into("<I", data, at + size - 4, zlib.crc32(data[at:at + size - 4]))
+    return data
 
 
 class FakeTool:
@@ -68,6 +101,30 @@ class FakeTool:
 
 
 class FlashCheckedTests(unittest.TestCase):
+    def test_current_gun15_profile_and_score_suffixes_are_read_only_and_crc_bound(self):
+        data = gun48(); before = bytes(data)
+        self.assertEqual(uploader.inspect_config(data, "gun")["id"], 15); self.assertEqual(bytes(data), before)
+        for offset in (900, 950, 1020):
+            bad = bytearray(data); bad[offset] ^= 1
+            with self.assertRaises(ValueError): uploader.inspect_config(bad, "gun")
+        bad = bytearray(data); bad[924:928] = b"????"
+        with self.assertRaises(ValueError): uploader.inspect_config(bad, "gun")
+        bad = bytearray(data); bad[772:780] = bytes(8); struct.pack_into("<I", bad, 920, zlib.crc32(bad[768:920]))
+        with self.assertRaisesRegex(ValueError, "name"): uploader.inspect_config(bad, "gun")
+        bad = bytearray(data); bad[831] = 2; struct.pack_into("<I", bad, 920, zlib.crc32(bad[768:920]))
+        with self.assertRaisesRegex(ValueError, "team flags"): uploader.inspect_config(bad, "gun")
+
+    def test_target_pair_schema2_accepts_gun15_and_18bit_state_without_touching_checkpoint(self):
+        data = bytearray(config()); identity = bytes([76, 71, 1, 3, 20, 80, 0]); check = 0xa7
+        for value in identity: check ^= value
+        data[240:248] = identity + bytes([check])
+        pair = bytearray(24); pair[:4] = bytes([80, 2, 1, 15]); struct.pack_into("<I", pair, 6, 55)
+        struct.pack_into("<I", pair, 14, 0x3f000); pair[22] = uploader.checksum(pair[:22]); pair[23] = pair[22] ^ 0xa7
+        data[32:56] = pair; before = bytes(data)
+        self.assertEqual(uploader.inspect_config(data, "target")["sibling"], 19); self.assertEqual(bytes(data), before)
+        data[35] = 16; data[54] = uploader.checksum(data[32:54]); data[55] = data[54] ^ 0xa7
+        with self.assertRaises(ValueError): uploader.inspect_config(data, "target")
+
     def run_session(self, tool, output=None, checkpoint=None):
         def save(data, factory, identity):
             self.assertEqual(data, config())

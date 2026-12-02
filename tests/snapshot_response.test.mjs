@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {decodeMonitor} from '../scripts/monitor-wire.mjs';
 
 const response=readFileSync(new URL('../lib/LaserGame/snapshot_response.h',import.meta.url),'utf8')
-  .replace('#pragma once','').replace('#include <ESPAsyncWebServer.h>','');
+  .replace('#pragma once','').replace('#include <ESPAsyncWebServer.h>','').replace('#include "retained_response.h"','');
 const consoleSource=readFileSync(new URL('../lib/LaserGame/console.h',import.meta.url),'utf8');
 function block(source,marker){
   const start=source.indexOf(marker);assert.ok(start>=0,marker);
@@ -47,6 +47,7 @@ struct String {
   bool reserve(size_t size){++reserveCalls;lastReserve=size;if(failReserve)return false;text.reserve(size);reserved=size;held+=size;return true;}
   bool concat(const char* data,size_t size){++appendCalls;if(failAppend==appendCalls)return false;assert(size<=reserved-text.size());text.append(data,size);return true;}
   String& operator=(const char* data){text=data;return *this;}
+  String& operator=(String&& other){held-=reserved;reserved=other.reserved;other.reserved=0;text=std::move(other.text);return *this;}
   size_t length()const{return text.size();}const char* c_str()const{return text.c_str();}
   char operator[](size_t index)const{return text[index];}
   ~String(){held-=reserved;}
@@ -80,6 +81,7 @@ struct AsyncAbstractResponse:AsyncWebServerResponse {
   size_t _ack(AsyncWebServerRequest*,size_t,uint32_t)override final{return 0;}
   virtual size_t _fillBuffer(uint8_t*,size_t){return 0;}
 };
+struct RetainedResponse:AsyncAbstractResponse{virtual const char* directData()const{return nullptr;}virtual void responseFailed(){}};
 ${response}
 struct AsyncWebServerRequest {
   int status=0;std::string error;AsyncAbstractResponse* response=nullptr;
@@ -122,6 +124,10 @@ int main(){
     assert(readBody(second,{1,2})=="xyz");assert(readBody(first,{2})=="bc");assert(String::held==7);
   }
   assert(String::held==0);
+  {lasergame::SnapshotResponse first(3000);assert(first.valid()&&lasergame::SnapshotResponse::largeBusy());lasergame::SnapshotResponse second(3000);assert(!second.valid()&&String::held==3000);}
+  assert(!lasergame::SnapshotResponse::largeBusy()&&String::held==0);
+  {lasergame::SnapshotResponse failed(3000);assert(failed.valid()&&String::held==3000);failed.responseFailed();assert(!failed.valid()&&!lasergame::SnapshotResponse::largeBusy()&&String::held==0);lasergame::SnapshotResponse next(3000);assert(next.valid());}
+  assert(!lasergame::SnapshotResponse::largeBusy()&&String::held==0);
   String::reset();
   {AsyncWebServerRequest request;auto* response=new lasergame::SnapshotResponse(100);response->write("abandoned");assert(response->complete());request.send(response);assert(String::held==100);}
   assert(String::held==0);
@@ -131,7 +137,7 @@ int main(){
   assert.match(response,/memcpy\(buffer,body\.c_str\(\)\+cursor,count\)/);
 });
 
-test('actual LGM4 writer emits bounded policy/setup, Score/Lives and terminal snapshots',()=>{
+test('actual LGM5 writer emits bounded 48-device policy/setup, Score/Lives and terminal snapshots',()=>{
   const output=compile('test_snapshot_writer',stubs+`
 #include <algorithm>
 #include <iostream>
@@ -161,7 +167,9 @@ const uint8_t UpdateAccepted=1,UpdateBusy=2,UpdateDisabled=3;
 ${block(consoleSource,'struct RadioEvent')};
 struct CollectPrint:Print{std::string text;size_t write(const uint8_t* b,size_t n)override{text.append(reinterpret_cast<const char*>(b),n);return n;}size_t write(uint8_t b)override{return write(&b,1);}using Print::write;};
 struct Context {
- Fleet fleet;ArenaSettings arena;GameDescriptor42 descriptor42;bool globalKnown42=true,globalPaused42=true;uint32_t globalRevision42=0xffffff;
+ Fleet fleet;ReportState47 reporting47;ArenaSettings arena;GameDescriptor42 descriptor42;bool globalKnown42=true,globalPaused42=true;uint32_t globalRevision42=0xffffff;
+ bool pendingHttpWrite=false,httpWriteRunning=false,pendingBlobRequest=false;
+ size_t resultSize42=0;
  SetupState43 setup43;uint8_t setupMain43=9;uint32_t setupGeneration43=UINT32_MAX;
  Mac host=gunMac(9);struct{uint8_t id=9;uint32_t generation=UINT32_MAX;}role;
  struct{bool receiving=false,initializing=false;uint32_t received=UINT32_MAX,expected=UINT32_MAX;const char* error="";bool busy()const{return false;}}cache;
@@ -187,23 +195,32 @@ struct Context {
  ${block(consoleSource,'size_t monitorCapacity(')}
  ${block(consoleSource,'bool writeMonitor(')}
  ${block(consoleSource,'void httpMonitor(')}
+ ${block(consoleSource,'bool largeReadBusy(')}
 };
 int main(){
  int scenario=0;
- for(int count:{32,40})for(bool stale:{false,true})for(bool ended:{false,true})for(bool lives:{false,true}){
-  Context c;c.descriptor42.id=(uint64_t(9)<<56)|(uint64_t(UINT32_MAX)<<24)|0xffffff;c.descriptor42.match=UINT16_MAX;c.descriptor42.participants=511;c.descriptor42.mode=lives?1:0;c.descriptor42.ended=ended;c.descriptor42.allTeams=true;assert(c.descriptor42.valid());
-  c.setup43.known=true;c.setup43.busy=!stale&&!ended;c.setup43.failed=stale;c.setup43.errorCode=stale?5:0;c.setup43.mask=stale?16:ended?0:479;c.setup43.requestId=UINT32_MAX;c.setup43.at=clockNow;assert(c.setup43.valid());
+ for(int count:{32,36,48})for(bool stale:{false,true})for(bool ended:{false,true})for(bool lives:{false,true}){
+  Context c;c.descriptor42.id=(uint64_t(15)<<56)|(uint64_t(UINT32_MAX)<<24)|0xffffff;c.descriptor42.match=UINT16_MAX;c.descriptor42.participants=0x7fff;c.descriptor42.mode=lives?1:0;c.descriptor42.ended=ended;c.descriptor42.allTeams=true;assert(c.descriptor42.valid());
+  c.setup43.known=true;c.setup43.busy=!stale&&!ended;c.setup43.failed=stale;c.setup43.errorCode=stale?5:0;c.setup43.mask=stale?0x4000:ended?0:0x7fdf;c.setup43.requestId=UINT32_MAX;c.setup43.at=clockNow;assert(c.setup43.valid());
   GameRules r;r.mode=lives?1:0;r.respawnMs=600000;r.reloadMs=60000;r.fireIntervalMs=5000;r.ammoMax=99;r.lives=255;r.minutes=lives?0:255;r.flags=63;r.killFront=32767;r.killBack=-32768;r.deathFront=-32768;r.deathBack=32767;assert(r.valid());assert(c.arena.setRules(r));
-  uint8_t profile[248];c.arena.encode(profile);for(uint8_t i=0;i<4;++i)profileWrite32(profile+232+i*4,UINT32_MAX);for(uint8_t i=0;i<8;++i)profile[72+i*12+11]=i%2;assert(c.arena.decode(profile,sizeof(profile)));
+  uint8_t profile[kProfileBytes48];c.arena.encode48(profile);for(uint8_t i=0;i<4;++i)profileWrite32(profile+376+i*4,UINT32_MAX);for(uint8_t i=0;i<16;++i)profile[120+i*12+11]=i%2;assert(c.arena.decode48(profile,sizeof(profile)));
   for(int i=0;i<count;++i){
-   auto& d=c.fleet.devices[i];const bool gun=i<9;const uint8_t id=gun?i+1:i-8;d.mac=gun?gunMac(id):targetMac(id);
-   d.seen=d.hasStatus=d.hasDiagnostics=d.hasResources=d.hasUptime=true;d.hasScore=d.hasStats=d.hasClock=d.hasRules=gun;
-   d.lastSeen=d.statusAt=d.scoreAt=d.statsAt=d.clockAt=d.rulesAt=d.diagnosticsAt=d.resourcesAt=d.uptimeAt=d.capabilitiesAt=stale?0:clockNow;
-   d.onlineSince=clockNow-2000;d.mainPlayer=9;d.mainGeneration=UINT32_MAX;d.match=d.rulesMatch=d.kills=d.deaths=d.heap=d.gap=d.firmware=UINT16_MAX;
-   d.protocol=5;d.capabilities=15;d.score=INT32_MIN;d.rules=d.remaining=d.rx=d.drops=d.uptime=UINT32_MAX;d.cheats=gun?7:0;d.friendlyFire=false;
-   d.hasAction=gun;d.health=0;d.capacity=gun?99:0;d.actionFlags=gun?22:0;d.clockEpoch=255;d.actionAt=stale?0:clockNow;d.actionRemaining=600000;
-   d.namesRevision=d.teamsRevision=d.rulesRevision=d.defaultsRevision=UINT32_MAX;d.adminRevision=gun?0xffffff:0;d.disabled=d.adminPaused=d.globalPaused=gun;d.shots=UINT32_MAX;d.shotsKnown=gun;d.shotsAt=stale?0:clockNow;
-   const uint8_t budget=lives?254:255;d.status=gun?255u|0x1f00u|(7u<<13)|(99u<<16)|(uint32_t(budget)<<24):224u|(1u<<8)|((id%2?0u:1u)<<9)|(1u<<10)|(1u<<11)|(9u<<16);
+   auto& d=c.fleet.devices[i];const bool gun=i<15;const uint8_t id=gun?i+1:i-14;d.mac=gun?gunMac(id):targetMac(id);
+   d.gunData=gun?&c.fleet.guns[id-1]:nullptr;
+   d.seen=d.hasStatus=d.hasDiagnostics=d.hasResources=d.hasUptime=true;
+   d.diagnosticsValid=d.resourcesValid=d.uptimeValid=true;
+   d.lastSeen=d.statusAt=d.capabilitiesAt=stale?0:clockNow;
+   d.diagnosticsAt=d.resourcesAt=d.uptimeAt=uint16_t(stale?0:clockNow);
+   d.onlineSince=clockNow-2000;d.mainPlayer=9;d.mainGeneration=UINT32_MAX;d.match=d.heap=d.gap=d.firmware=UINT16_MAX;
+   d.protocol=5;d.capabilities=15;d.uptime=UINT32_MAX;d.rx=d.drops=UINT16_MAX;
+   if(gun){auto& data=d.gun();data.hasScore=data.hasStats=data.hasClock=data.hasRules=data.hasAction=true;
+    data.scoreAt=data.statsAt=data.clockAt=data.rulesAt=data.actionAt=data.shotsAt=stale?0:clockNow;
+    data.rulesMatch=data.kills=data.deaths=UINT16_MAX;data.score=INT32_MIN;data.rules=data.remaining=data.shots=UINT32_MAX;
+    data.cheats=7;data.friendlyFire=false;data.capacity=99;data.actionFlags=22;data.clockEpoch=255;data.actionRemaining=600000;
+    data.namesRevision=data.teamsRevision=data.rulesRevision=data.defaultsRevision=UINT32_MAX;data.adminRevision=0xffffff;
+    data.disabled=data.adminPaused=data.globalPaused=data.shotsKnown=true;
+   }
+   const uint8_t budget=lives?254:255;d.status=gun?255u|0x1f00u|(15u<<13)|(99u<<17)|(uint32_t(budget)<<24):224u|(1u<<8)|((id%2?0u:1u)<<9)|(1u<<10)|(1u<<11)|(9u<<16);
    const uint8_t factory[]={0xf4,0xcf,gun?uint8_t(0x32):uint8_t(0x50),1,2,id};d.metadata.value.factory=Mac(factory);d.metadata.value.known=true;
    if(!gun){d.metadata.value.sibling=id%2?id+1:id-1;d.metadata.value.position=id%2?1:2;}assert(d.metadata.value.valid(d.mac));
   }
@@ -211,50 +228,56 @@ int main(){
   for(auto& e:c.events){e.from=targetMac(254);e.at=e.value=e.term=UINT32_MAX;e.id=255;e.match=UINT16_MAX;}
   String::reset();
   {
-   CollectPrint expected;assert(c.writeMonitor(expected));const size_t capacity=monitorSize43(count,20,127,127,32,32);assert(expected.text.size()==capacity);
+   CollectPrint expected;assert(c.writeMonitor(expected));const size_t capacity=monitorSize48(count,20,127,127,32,32);assert(expected.text.size()==capacity);
    AsyncWebServerRequest request;c.httpMonitor(&request);assert(request.status==200&&request.response&&String::lastReserve==capacity);
    const auto bytes=readBody(*request.response,{1,536,7,1072,1024,13});assert(bytes==expected.text);
-   std::cout<<"MONITOR4:"<<scenario<<":";for(unsigned char byte:bytes){const char digits[]="0123456789abcdef";std::cout<<digits[byte>>4]<<digits[byte&15];}std::cout<<"\\n";
+   // Even after reading, TCP owns the immutable body until disconnect. A
+   // second laptop/phone must not allocate another fleet-sized buffer.
+   const size_t held=String::held;AsyncWebServerRequest overlapping;
+   c.httpMonitor(&overlapping);assert(overlapping.status==503&&!overlapping.response&&String::held==held);
+   std::cout<<"MONITOR5:"<<scenario<<":";for(unsigned char byte:bytes){const char digits[]="0123456789abcdef";std::cout<<digits[byte>>4]<<digits[byte&15];}std::cout<<"\\n";
   }
   assert(String::held==0);
-  for(uint8_t page=0;page<count/8;++page){
+  for(uint8_t page=0;page<(count+7)/8;++page){
    String::reset();CollectPrint expected;c.writeSnapshot(expected,page);Context::SnapshotCount check(c.snapshotCapacity(page));c.writeSnapshot(check,page);assert(check.valid()&&check.size()==expected.text.size());
    AsyncWebServerRequest request;c.httpSnapshot(&request,page);assert(request.status==200&&request.response&&String::lastReserve==check.size()+64);const auto bytes=readBody(*request.response,{1,7,536,1072});assert(bytes==expected.text);
-   std::cout<<"JSON4:"<<scenario<<":"<<bytes<<"\\n";
+   std::cout<<"JSON5:"<<scenario<<":"<<bytes<<"\\n";
   }
   {
    const ArenaSettings frozen=c.arena;GameDescriptor42 endedDescriptor=c.descriptor42;endedDescriptor.ended=true;
-   uint8_t originalTeams[9];memset(originalTeams,7,sizeof(originalTeams));originalTeams[0]=0;
+   uint8_t originalTeams[15];memset(originalTeams,15,sizeof(originalTeams));originalTeams[0]=0;
    ArenaSettings changed;assert(changed.setPlayerName(1,"CHANGED"));GameRules later=changed.rules();later.killFront=42;assert(changed.setRules(later));c.arena=changed;
-   CollectPrint frozenBody;assert(c.writeMonitor(frozenBody,&frozen,&endedDescriptor,originalTeams,511));
-   const auto* data=reinterpret_cast<const uint8_t*>(frozenBody.text.data());uint8_t originalProfile[248];frozen.encode(originalProfile);
-   assert(!memcmp(data+frozenBody.text.size()-252,originalProfile,sizeof(originalProfile)));assert(data[143]==3);
-   assert(((profileRead32(data+168+16)>>13)&7)==0);assert(profileRead32(data+144)==frozen.rulesRevision());
+   CollectPrint frozenBody;assert(c.writeMonitor(frozenBody,&frozen,&endedDescriptor,originalTeams,0x7fff));
+   const auto* data=reinterpret_cast<const uint8_t*>(frozenBody.text.data());uint8_t originalProfile[kProfileBytes48];frozen.encode48(originalProfile);
+   assert(!memcmp(data+frozenBody.text.size()-kProfileBytes48-4,originalProfile,sizeof(originalProfile)));assert(data[143]==3);
+   assert(((profileRead32(data+168+16)>>13)&15)==0);assert(profileRead32(data+144)==frozen.rulesRevision());
    assert(data[151]==3&&profileRead16(data+162)==0&&profileRead32(data+164)==0);
-   CollectPrint unknownTeam;assert(c.writeMonitor(unknownTeam,&frozen,&endedDescriptor,originalTeams,510));
+   CollectPrint unknownTeam;assert(c.writeMonitor(unknownTeam,&frozen,&endedDescriptor,originalTeams,0x7ffe));
    const auto* unknown=reinterpret_cast<const uint8_t*>(unknownTeam.text.data());const uint16_t knownFlags=profileRead16(unknown+168+4);
    assert(!(knownFlags&(MonitorStatusKnown|MonitorStatusFresh|MonitorScoreFresh)));assert(!(unknown[168+58]&128));
    ArenaSettings legacy=frozen;uint8_t oldProfile[248];legacy.encode(oldProfile);memset(oldProfile+72,0,8);memcpy(oldProfile+72,"SOLO",4);memset(oldProfile+80,255,3);oldProfile[83]=0;assert(legacy.decode(oldProfile,sizeof(oldProfile)));
-   GameDescriptor42 legacyDescriptor=endedDescriptor;--legacyDescriptor.id;legacyDescriptor.allTeams=false;assert(legacyDescriptor.valid());
-   CollectPrint oldBody;assert(c.writeMonitor(oldBody,&legacy,&legacyDescriptor,originalTeams,511));
-   const auto* old=reinterpret_cast<const uint8_t*>(oldBody.text.data());assert(old[151]==0&&old[143]==3);assert(!memcmp(old+oldBody.text.size()-252,oldProfile,sizeof(oldProfile)));
+   GameDescriptor42 legacyDescriptor=endedDescriptor;legacyDescriptor.id=(legacyDescriptor.id&0x00ffffffffffffffULL)|(uint64_t(9)<<56);--legacyDescriptor.id;legacyDescriptor.participants=511;legacyDescriptor.allTeams=false;assert(legacyDescriptor.valid());
+   uint8_t legacyTeams[15];memset(legacyTeams,7,sizeof(legacyTeams));legacyTeams[0]=0;
+   CollectPrint oldBody;assert(c.writeMonitor(oldBody,&legacy,&legacyDescriptor,legacyTeams,511));uint8_t projected[kProfileBytes48];legacy.encode48(projected);
+   const auto* old=reinterpret_cast<const uint8_t*>(oldBody.text.data());assert(old[151]==0&&old[143]==3);assert(!memcmp(old+oldBody.text.size()-kProfileBytes48-4,projected,sizeof(projected)));
    c.arena=frozen;
   }
   {
-   Context unknown=c;auto& gun=unknown.fleet.devices[0];gun.hasStatus=gun.hasScore=gun.hasStats=gun.hasClock=gun.hasAction=false;gun.status=0;gun.shotsKnown=false;
+   Context unknown=c;auto& gun=unknown.fleet.devices[0];gun.hasStatus=false;
+   gun.gun().hasScore=gun.gun().hasStats=gun.gun().hasClock=gun.gun().hasAction=false;gun.status=0;gun.gun().shotsKnown=false;
    CollectPrint binary,json;assert(unknown.writeMonitor(binary));unknown.writeSnapshot(json,0);
    const auto* data=reinterpret_cast<const uint8_t*>(binary.text.data());assert(!(profileRead16(data+168+4)&MonitorStatusKnown));
    for(const char* field:{"team","teamName","color"}){const std::string pattern=std::string(1,char(34))+field+char(34)+":null";assert(json.text.find(pattern)!=std::string::npos);}
   }
   const auto emitExtra=[&](int key,const Context& extra){
-   CollectPrint binary;assert(extra.writeMonitor(binary));std::cout<<"MONITOR4:"<<key<<":";for(unsigned char byte:binary.text){const char digits[]="0123456789abcdef";std::cout<<digits[byte>>4]<<digits[byte&15];}std::cout<<char(10);
-   for(uint8_t page=0;page<count/8;++page){CollectPrint json;extra.writeSnapshot(json,page);std::cout<<"JSON4:"<<key<<":"<<json.text<<char(10);}
+   CollectPrint binary;assert(extra.writeMonitor(binary));std::cout<<"MONITOR5:"<<key<<":";for(unsigned char byte:binary.text){const char digits[]="0123456789abcdef";std::cout<<digits[byte>>4]<<digits[byte&15];}std::cout<<char(10);
+   for(uint8_t page=0;page<(count+7)/8;++page){CollectPrint json;extra.writeSnapshot(json,page);std::cout<<"JSON5:"<<key<<":"<<json.text<<char(10);}
   };
   {Context unknown=c;unknown.descriptor42=GameDescriptor42();emitExtra(1000+scenario*5,unknown);}
   {Context other=c;other.fleet.devices[0].match=UINT16_MAX-1;emitExtra(1001+scenario*5,other);}
   {Context staleSetup=c;staleSetup.selfId=8;staleSetup.host=gunMac(8);staleSetup.setup43.at=clockNow-4000;emitExtra(1002+scenario*5,staleSetup);}
   {Context oldMain=c;oldMain.setupMain43=8;emitExtra(1003+scenario*5,oldMain);}
-  {Context missing=c;missing.fleet.devices[9].hasStatus=false;missing.fleet.devices[9].status=0;emitExtra(1004+scenario*5,missing);}
+  {Context missing=c;missing.fleet.devices[15].hasStatus=false;missing.fleet.devices[15].status=0;emitExtra(1004+scenario*5,missing);}
   for(int failure=0;failure<7;++failure){
    String::reset();Context bad=c;AsyncWebServerRequest request;const std::string oversized(128,'x'),utf8(1,char(0xc0));
    if(failure==0)String::failReserve=true;if(failure==1)String::failAppend=1;if(failure==2)ESP.heap=bad.monitorCapacity()+5999;
@@ -266,24 +289,26 @@ int main(){
 }
 `);
   const lines=output.trim().split('\n'),frames=new Map(),pages=new Map();
-  for(const line of lines){const split=line.indexOf(':',line.indexOf(':')+1),kind=line.slice(0,line.indexOf(':')),scenario=Number(line.slice(line.indexOf(':')+1,split)),body=line.slice(split+1);if(kind==='MONITOR4')frames.set(scenario,Buffer.from(body,'hex'));else if(kind==='JSON4'){const entries=pages.get(scenario)??[];entries.push(JSON.parse(body));pages.set(scenario,entries);}else assert.fail('Unexpected fixture output');}
-  assert.equal(frames.size,96);
-  for(let scenario=0;scenario<16;scenario++){
-    const count=scenario<8?32:40,stale=Math.floor(scenario/4)%2===1,ended=Math.floor(scenario/2)%2===1,lives=scenario%2===1,frame=frames.get(scenario);
-    assert.equal(frame.length,168+count*96+20*21+254+64+248+4);assert.deepEqual([...frame.subarray(0,4)],[76,71,77,4]);assert.equal(frame.readUInt16LE(4),frame.length);assert.equal(frame.readUInt16LE(126),248);assert.equal(frame[143],ended?3:1);assert.equal(frame[148],3);
-    assert.equal(frame[151],stale?183:ended?7:15);assert.equal(frame.readUInt16LE(162),stale?16:ended?0:479);assert.equal(frame.readUInt32LE(164),0xffffffff);
-    assert.equal(frame.readUInt32LE(136),0xffffff);assert.equal(frame.readUInt16LE(140),3);assert.equal(frame.readUInt16LE(160),511);
-    const json=pages.get(scenario);assert.equal(json.length,count/8);assert.equal(json.reduce((n,p)=>n+p.devices.length,0),count);
-    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,count/8);assert.equal(data.firmware,'4.3');assert.equal(data.devices.length,8);}
+  for(const line of lines){const split=line.indexOf(':',line.indexOf(':')+1),kind=line.slice(0,line.indexOf(':')),scenario=Number(line.slice(line.indexOf(':')+1,split)),body=line.slice(split+1);if(kind==='MONITOR5')frames.set(scenario,Buffer.from(body,'hex'));else if(kind==='JSON5'){const entries=pages.get(scenario)??[];entries.push(JSON.parse(body));pages.set(scenario,entries);}else assert.fail('Unexpected fixture output');}
+  assert.equal(frames.size,144);
+  for(let scenario=0;scenario<24;scenario++){
+    const count=[32,36,48][Math.floor(scenario/8)],stale=Math.floor(scenario/4)%2===1,ended=Math.floor(scenario/2)%2===1,lives=scenario%2===1,frame=frames.get(scenario);
+    assert.equal(frame.length,168+count*96+20*21+254+64+392+4);assert.deepEqual([...frame.subarray(0,4)],[76,71,77,5]);assert.equal(frame.readUInt16LE(4),frame.length);assert.equal(frame.readUInt16LE(126),392);assert.equal(frame[143],ended?3:1);assert.equal(frame[148],4);
+    assert.equal(frame[151],stale?183:ended?7:15);assert.equal(frame.readUInt16LE(162),stale?0x4000:ended?0:0x7fdf);assert.equal(frame.readUInt32LE(164),0xffffffff);
+    assert.equal(frame.readUInt32LE(136),0xffffff);assert.equal(frame.readUInt16LE(140),3);assert.equal(frame.readUInt16LE(160),0x7fff);
+    const json=pages.get(scenario);assert.equal(json.length,Math.ceil(count/8));assert.equal(json.reduce((n,p)=>n+p.devices.length,0),count);
+    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.8');assert.equal(data.devices.length,Math.min(8,count-page*8));}
     const decoded=decodeMonitor(frame),readable={...json[0],devices:json.flatMap(page=>page.devices),page:0,pages:1};
     // Byte/JSON sampling differ only in age precision and the reply counter increment after each body.
     readable.httpReplies=decoded.httpReplies;for(let i=0;i<count;i++)readable.devices[i].age=decoded.devices[i].age;
     assert.deepEqual(decoded,readable,'Packed and readable actual C++ fields must agree: '+scenario);
-    const label='monitor-v4-'+count+'-'+(lives?'lives':'score')+'-'+(stale?'stale':'fresh')+(ended?'-ended':'');
+    const label='monitor-v5-'+count+'-'+(lives?'lives':'score')+'-'+(stale?'stale':'fresh')+(ended?'-ended':'');
     writeFileSync(new URL('../.build/'+label+'.hex',import.meta.url),frame.toString('hex')+'\n');
     // Public portable fixtures come from the actual encoder, never the synthetic builder.
-    if(count===40)writeFileSync(new URL('./fixtures/'+label+'.hex',import.meta.url),frame.toString('hex')+'\n');
-    if(count===40)writeFileSync(new URL('./fixtures/'+label+'.json',import.meta.url),JSON.stringify(readable,null,2)+'\n');
+    if(count===48&&!lives&&!stale&&ended){
+      writeFileSync(new URL('./fixtures/'+label+'.hex',import.meta.url),frame.toString('hex')+'\n');
+      writeFileSync(new URL('./fixtures/'+label+'.json',import.meta.url),JSON.stringify(readable,null,2)+'\n');
+    }
   }
   for(const [scenario,frame]of frames){
     if(scenario<1000)continue;const decoded=decodeMonitor(frame),json=pages.get(scenario),readable={...json[0],devices:json.flatMap(page=>page.devices),page:0,pages:1};
@@ -292,7 +317,7 @@ int main(){
     const kind=(scenario-1000)%5;
     if(kind===0){assert.equal(decoded.meta.teamPolicy,null);assert.equal(decoded.meta.descriptorKnown,false);for(const gun of decoded.devices.filter(device=>device.kind==='gun'))for(const field of ['lives','respawns','respawnsUnlimited'])assert.equal(gun[field],null);}
     else if(kind===1)for(const field of ['lives','respawns','respawnsUnlimited'])assert.equal(decoded.devices[0][field],null);
-    else if(kind===4)for(const field of ['gun','paired','finalized'])assert.equal(decoded.devices[9][field],null);
+    else if(kind===4)for(const field of ['gun','paired','finalized'])assert.equal(decoded.devices[15][field],null);
     else assert.deepEqual(decoded.setup,{known:false,busy:null,failed:null,errorCode:null,mask:null,requestId:null});
   }
 });
@@ -325,6 +350,8 @@ using lasergame::SnapshotResponse;
 struct {size_t heap=30000;size_t getFreeHeap()const{return heap;}} ESP;
 struct Context {
   struct {bool receiving=false;bool busy()const{return receiving;}}cache;
+  bool pendingHttpWrite=false,httpWriteRunning=false,pendingBlobRequest=false;
+  size_t resultSize42=0;
   uint32_t relayToken=0;uint8_t relayState=0;bool relaySelf=false,allowed=true;uint32_t httpReplies=0;
   size_t bound=10000;mutable int writes=0;bool grow=false;
   std::string json="{\\"devices\\":[{\\"id\\":8}],\\"events\\":[]}";
@@ -333,6 +360,7 @@ struct Context {
   void writeSnapshot(Print& output,uint8_t page)const{assert(page==0);++writes;output.print(json.c_str());if(grow&&writes==2)output.print(std::string(100,'x').c_str());}
   ${block(consoleSource,'class SnapshotCount')};
   ${block(consoleSource,'void httpSnapshot(')}
+  ${block(consoleSource,'bool largeReadBusy(')}
 };
 int main(){
   String::reset();
@@ -357,13 +385,16 @@ int main(){
     ESP.heap=30000;
   }
   String::reset();
-  {Context context;AsyncWebServerRequest request;ESP.heap=context.json.size()+64+6000;context.httpSnapshot(&request,0);assert(request.status==200);ESP.heap=30000;}
+  {Context context;AsyncWebServerRequest request;ESP.heap=context.json.size()+64+6512;context.httpSnapshot(&request,0);assert(request.status==200);ESP.heap=30000;}
   assert(String::held==0);
-  for(int paused=0;paused<3;++paused){
+  for(int paused=0;paused<6;++paused){
     String::reset();Context context;AsyncWebServerRequest request;
     if(paused==0)context.allowed=false;
     if(paused==1)context.cache.receiving=true;
     if(paused==2){context.relayToken=1;context.relayState=2;}
+    if(paused==3)context.pendingHttpWrite=true;
+    if(paused==4)context.httpWriteRunning=true;
+    if(paused==5)context.pendingBlobRequest=true;
     context.httpSnapshot(&request,0);assert(request.status==(paused==0?403:503)&&context.writes==0&&String::reserveCalls==0);
   }
   {Context::SnapshotCount count(4);const uint8_t data=0;assert(count.write(&data,3)==3&&count.size()==3);assert(count.write(&data,std::numeric_limits<size_t>::max())==0&&!count.valid()&&count.size()==3);assert(count.write(uint8_t(0))==0);}
@@ -372,7 +403,7 @@ int main(){
   const handler=block(consoleSource,'void httpSnapshot(');
   assert.doesNotMatch(handler,/beginResponseStream/);
   assert.match(handler,/count\.size\(\)\s*\+\s*64/);
-  assert.match(handler,/ESP\.getFreeHeap\(\)\s*<\s*capacity\s*\+\s*6000/);
+  assert.match(handler,/ESP\.getFreeHeap\(\)\s*<\s*capacity\s*\+\s*6512/);
   assert.ok(handler.indexOf('response->complete()')<handler.indexOf('request->send(response)'));
   assert.match(consoleSource,/index\+\+\s*\/\s*8\s*==\s*page/);
   assert.match(consoleSource,/events\[20\]/);

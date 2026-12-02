@@ -21,8 +21,12 @@ class ScoreLedger {
   bool credit(uint8_t shooter, Packet& packet) const;
   bool receive(uint8_t victim, uint8_t player, const Packet& packet);
   EarnedCreditValue given(uint8_t shooter) const;
+  int32_t receivedPoints(uint8_t victim)const{return victim>=1&&victim<=kPlayers?received[victim-1]:0;}
+  uint32_t observationRevision()const{
+    uint32_t total=0;for(uint8_t i=0;i<kPlayers;++i)total+=awardedRevision[i]+uint32_t(receivedRevisions[i]);return total;
+  }
   uint16_t receivedRevision(uint8_t victim) const {
-    return victim >= 1 && victim <= 9 ? receivedRevisions[victim - 1] : 0;
+    return victim >= 1 && victim <= kPlayers ? receivedRevisions[victim - 1] : 0;
   }
   bool importLegacy(const Scores& scores);
   void encode(uint8_t (&bytes)[128]) const;
@@ -35,6 +39,7 @@ class ScoreLedger {
   int32_t awarded[kPlayers] = {}, received[kPlayers] = {}, penalty = 0;
   uint16_t awardedRevision[kPlayers] = {}, receivedRevisions[kPlayers] = {}, round = 0;
   bool overflow = false;
+  bool decodeLegacy(const uint8_t* bytes,size_t size,bool checkTotal);
 };
 class ShotDedup {
  public:
@@ -42,10 +47,8 @@ class ShotDedup {
   void reset();
 
  private:
-  struct Window {
-    uint32_t last = 0;
-    uint16_t at[16] = {}, seen = 0;
-  } windows[kPlayers];
+  uint32_t last[kPlayers]={};
+  uint16_t seen=0;
 };
 struct AcceptedNoticeValue {
   uint8_t shooter = 0, victim = 0, position = 0, sequence = 0;
@@ -166,6 +169,9 @@ inline void ScoreLedger::encode(uint8_t (&bytes)[128]) const {
   profileWrite32(bytes + 120, profileCrc41(bytes, 120));
 }
 inline bool ScoreLedger::decode(const uint8_t* bytes, size_t size) {
+  return decodeLegacy(bytes,size,true);
+}
+inline bool ScoreLedger::decodeLegacy(const uint8_t* bytes,size_t size,bool checkTotal){
   if (!bytes || size != 128 || memcmp(bytes, "SLG1", 4) || bytes[4] != 1 || bytes[5] > 1 ||
       profileRead32(bytes + 124) || profileRead32(bytes + 120) != profileCrc41(bytes, 120))
     return false;
@@ -184,23 +190,49 @@ inline bool ScoreLedger::decode(const uint8_t* bytes, size_t size) {
       return false;
   }
   if ((!next.round && (next.penalty || next.overflow)) ||
-      !scoreFits41(ledgerTotal41(next.penalty, next.received)))
+      (checkTotal&&!scoreFits41(ledgerTotal41(next.penalty, next.received))))
     return false;
   *this = next;
   return true;
 }
 inline bool ScoreLedger::encodePersistent(uint8_t* eeprom, size_t size) const {
   if (!eeprom || size < 608) return false;
+  const bool extended=size>=kLedgerExtensionOffset48+kLedgerExtensionBytes48;
+  if(!extended)for(uint8_t i=9;i<kPlayers;++i)if(awarded[i]||received[i]||awardedRevision[i]||receivedRevisions[i])return false;
+  if(extended){const auto* prior=eeprom+kLedgerExtensionOffset48;
+    if(!extensionAbsent48(prior,kLedgerExtensionBytes48)&&
+       (memcmp(prior,"SL48",4)||prior[6]!=1||prior[7]||profileRead32(prior+84)!=profileCrc41(prior,84)||
+        profileRead32(prior+80)!=profileCrc41(eeprom+480,128)))return false;}
   uint8_t bytes[128];
   encode(bytes);
   memcpy(eeprom + 480, bytes, 128);
+  if(extended){auto* extra=eeprom+kLedgerExtensionOffset48;memcpy(extra,"SL48",4);profileWrite16(extra+4,round);extra[6]=1;extra[7]=0;
+    for(uint8_t i=0;i<6;++i){profileWrite32(extra+8+i*4,uint32_t(awarded[9+i]));profileWrite32(extra+32+i*4,uint32_t(received[9+i]));
+      profileWrite16(extra+56+i*2,awardedRevision[9+i]);profileWrite16(extra+68+i*2,receivedRevisions[9+i]);}
+    profileWrite32(extra+80,profileCrc41(eeprom+480,128));profileWrite32(extra+84,profileCrc41(extra,84));}
   return true;
 }
 inline bool ScoreLedger::decodePersistent(const uint8_t* eeprom, size_t size) {
-  return eeprom && size >= 608 && decode(eeprom + 480, 128);
+  if(!eeprom||size<608)return false;
+  const bool extended=size>=kLedgerExtensionOffset48+kLedgerExtensionBytes48;
+  const auto* extra=extended?eeprom+kLedgerExtensionOffset48:nullptr;
+  const bool present=extended&&!extensionAbsent48(extra,kLedgerExtensionBytes48);
+  ScoreLedger next;if(!next.decodeLegacy(eeprom+480,128,!present))return false;
+  if(present){
+    if(memcmp(extra,"SL48",4)||extra[6]!=1||extra[7]||profileRead16(extra+4)!=next.round||
+       profileRead32(extra+80)!=profileCrc41(eeprom+480,128)||profileRead32(extra+84)!=profileCrc41(extra,84))return false;
+    for(uint8_t i=0;i<6;++i){next.awarded[9+i]=int32_t(profileRead32(extra+8+i*4));next.received[9+i]=int32_t(profileRead32(extra+32+i*4));
+      next.awardedRevision[9+i]=profileRead16(extra+56+i*2);next.receivedRevisions[9+i]=profileRead16(extra+68+i*2);
+      if((!next.awardedRevision[9+i]&&next.awarded[9+i])||(!next.receivedRevisions[9+i]&&next.received[9+i])||
+         (!next.round&&(next.awardedRevision[9+i]||next.receivedRevisions[9+i])))return false;}
+    if(!scoreFits41(ledgerTotal41(next.penalty,next.received)))return false;
+  }
+  *this=next;return true;
 }
 inline bool ScoreLedger::persistentAbsent(const uint8_t* eeprom, size_t size) {
   if (!eeprom || size < 608) return false;
+  if(size>=kLedgerExtensionOffset48+kLedgerExtensionBytes48&&
+     !extensionAbsent48(eeprom+kLedgerExtensionOffset48,kLedgerExtensionBytes48))return false;
   bool zero = true, erased = true;
   for (size_t i = 480; i < 608; ++i) {
     zero = zero && !eeprom[i];
@@ -210,27 +242,18 @@ inline bool ScoreLedger::persistentAbsent(const uint8_t* eeprom, size_t size) {
 }
 inline void ShotDedup::reset() { *this = ShotDedup(); }
 inline bool ShotDedup::first(uint8_t shooter, uint8_t sequence, uint32_t now) {
-  // The full-width idle check and per-arrival expiry keep compact 16-bit ages
-  // from aliasing after a long idle interval or repeated sequence wraps.
-  if (shooter < 1 || shooter > kPlayers || sequence >= 16) return false;
-  auto& window = windows[shooter - 1];
-  if (elapsed(now, window.last, 600))
-    window.seen = 0;
-  else
-    for (uint8_t i = 0; i < 16; ++i)
-      if ((window.seen & (uint16_t(1) << i)) && uint16_t(uint16_t(now) - window.at[i]) >= 600)
-        window.seen &= ~(uint16_t(1) << i);
-  const uint16_t bit = uint16_t(1) << sequence;
-  if (window.seen & bit) return false;
-  window.seen |= bit;
-  window.at[sequence] = uint16_t(now);
-  window.last = now;
+  // Current IR14 shots have no sequence; radio delivery has its own separate
+  // counter. One wrap-safe same-shooter timestamp replaces legacy 16-slot windows.
+  if(shooter<1||shooter>kPlayers||sequence)return false;
+  const uint8_t index=shooter-1;const uint16_t bit=uint16_t(1)<<index;
+  if((seen&bit)&&!elapsed(now,last[index],600))return false;
+  seen|=bit;last[index]=now;
   return true;
 }
 inline bool encodeAcceptedNotice(const AcceptedNoticeValue& notice, uint16_t match,
                                  Packet& packet) {
-  if (!match || notice.shooter < 1 || notice.shooter > 9 || notice.victim < 1 ||
-      notice.victim > 9 || (notice.position != 1 && notice.position != 2) || notice.sequence > 15 ||
+  if (!match || notice.shooter < 1 || notice.shooter > kPlayers || notice.victim < 1 ||
+      notice.victim > kPlayers || (notice.position != 1 && notice.position != 2) || notice.sequence > 15 ||
       !notice.revision)
     return false;
   packet = Packet(AcceptedNotice,
@@ -254,7 +277,7 @@ inline bool decodeAcceptedNotice(const Mac& from, const Packet& packet, uint16_t
   next.friendly = packet.value & (1 << 10);
   next.sequence = (packet.value >> 11) & 15;
   next.revision = packet.term;
-  if (next.shooter < 1 || next.shooter > 9 || next.victim < 1 || next.victim > 9 ||
+  if (next.shooter < 1 || next.shooter > kPlayers || next.victim < 1 || next.victim > kPlayers ||
       from != gunMac(next.victim))
     return false;
   notice = next;

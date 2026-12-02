@@ -8,8 +8,8 @@ import {buildResult,mergeResult,resultWinner,resultHighlights} from '../web/hist
 
 test('4.2 rule modes have lethal-only fields and the physical fire floor cannot be bypassed',()=>{
   for(const mode of ['score','lives']){const r=presetRules(mode);assert.equal(validRules(r),true);assert.deepEqual(rulesFromBytes(rulesBytes(r)),r);assert.ok(!('healthMax' in r));assert.ok(!('returns' in r));assert.ok(!('hitFront' in r));}
-  for(const r of [{...DEFAULT_RULES,fireIntervalMs:119},{...DEFAULT_RULES,minutes:0},{...presetRules('lives'),lives:0},{...DEFAULT_RULES,ammoUnlimited:1}])assert.equal(validRules(r),false);
-  for(const [offset,value] of [[11,2],[13,127],[15,1],[24,1]]){const b=rulesBytes(DEFAULT_RULES);b[offset]=value;assert.throws(()=>rulesFromBytes(b));}
+  for(const r of [{...DEFAULT_RULES,fireIntervalMs:79},{...DEFAULT_RULES,minutes:0},{...presetRules('lives'),lives:0},{...DEFAULT_RULES,ammoUnlimited:1}])assert.equal(validRules(r),false);
+  for(const [offset,value] of [[11,2],[13,128],[15,1],[24,1]]){const b=rulesBytes(DEFAULT_RULES);b[offset]=value;assert.throws(()=>rulesFromBytes(b));}
   assert.equal(rulesFromBytes(rulesBytes({...DEFAULT_RULES,holdToFire:true})).holdToFire,true);
   const quiet=rulesBytes({...DEFAULT_RULES,disableShootingSound:true,disableKillConfirmationSound:true});assert.equal(quiet[13]&48,48);assert.equal(rulesFromBytes(quiet).disableShootingSound,true);assert.equal(rulesFromBytes(quiet).disableKillConfirmationSound,true);
 });

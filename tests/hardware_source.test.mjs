@@ -21,8 +21,23 @@ test('AP-host guns use station ESP-NOW identity and pairing keeps shot audio',()
   assert.match(radio,/isGun\(self\) \? ESP_NOW_ROLE_CONTROLLER : ESP_NOW_ROLE_COMBO/);
   const pairing=gun.slice(gun.indexOf('void shoot()'),gun.indexOf('  isReloading = false;',gun.indexOf('void shoot()')));
   assert.match(pairing,/queueSound41\(lasergame::SoundEvent41::Shot\)/);
-  assert.match(pairing,/encodeShot\(player,\s*0,\s*role,\s*teamId,\s*radio.channel,\s*irSequence41\+\+\s*&\s*15\)/);
+  assert.match(pairing,/sendIr14\(irsend, lasergame::encodeIr14\(true, player, radio.channel\)\)/);
+  assert.match(pairing,/sendIr14\(irsend, lasergame::encodeIr14\(false, player, teamId\)\)/);
+  assert.doesNotMatch(gun,/irSequence41/);
   assert.doesNotMatch(pairing,/munitions -=/);
+});
+test('IR14 receiver uses only a fresh capture and preserves servicing before LED writes',()=>{
+  const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
+  assert.match(target,/results = decode_results\{\};\s*const bool decoded = irrecv.decode\(&results\);/);
+  assert.match(target,/decodeIrCapture44\(irrecv, results, shot, value, bool\(connection.state & \(1u << 16\)\)\)/);
+  assert.match(target,/irrecv.resume\(\);\s*if \(!valid\) return;/);
+});
+test('LCD connection labels use each target link independently without weakening kit readiness',()=>{
+  const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
+  assert.match(gun,/view.frontOnline = connection.peers\[0\].online/);
+  assert.match(gun,/view.backOnline = connection.peers\[1\].online/);
+  assert.match(gun,/const bool frontReady = connection.peers\[0\].online && connection.peers\[0\].committed/);
+  assert.match(gun,/const bool backReady = connection.peers\[1\].online && connection.peers\[1\].committed/);
 });
 test('4.2 removes return helpers and leaves retired EEPROM bytes untouched',()=>{
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');

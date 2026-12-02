@@ -55,11 +55,11 @@ export class UsbSource {
     if(path==='/api/result'&&method==='GET'&&result.status===200){
       let data;try{const hex=JSON.parse(result.text).monitor;if(typeof hex!=='string'||hex.length%2||hex.length>MONITOR_V4_MAX_BYTES*2||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid result frame');data=decodeMonitor(Buffer.from(hex,'hex'));}
       catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
-      if(![2,3].includes(data.controlVersion)||!data.meta?.gameEnded||!data.meta?.gameId)throw new ConnectionError('INVALID_RESPONSE','Stored result is not a terminal versioned game');
+      if(![2,3,4].includes(data.controlVersion)||!data.meta?.gameEnded||!data.meta?.gameId)throw new ConnectionError('INVALID_RESPONSE','Stored result is not a terminal versioned game');
       result.text=JSON.stringify(data);return result;
     }
     if((path==='/api/builds'||path.startsWith('/api/builds?'))&&method==='GET'&&result.status===200){
-      let data;try{const hex=JSON.parse(result.text).buildsWire;if(typeof hex!=='string'||hex.length<40||hex.length>328||hex.length%2||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid USB build frame');data=decodeBuilds(Buffer.from(hex,'hex'));}
+      let data;try{const hex=JSON.parse(result.text).buildsWire;if(typeof hex!=='string'||hex.length<40||hex.length>520||hex.length%2||!/^[0-9a-f]+$/i.test(hex))throw new Error('Invalid USB build frame');data=decodeBuilds(Buffer.from(hex,'hex'));}
       catch(error){throw new ConnectionError('INVALID_BUILD_REPORT',error.message);}result.text=JSON.stringify(data);return result;
     }
     if(command){

@@ -22,6 +22,7 @@ struct{bool info(FSInfo&){return true;}bool exists(const String& path){return fi
  bool rename(const String& from,const String& to){if((badImageRename&&from=="/lg-upload.tmp")||(badMetaRename&&from=="/lg-upload.meta.tmp"))return false;files[to]=files[from];files.erase(from);return true;}}LittleFS;
 struct ImageMeta{uint32_t bytes=0;char md5[33]={};};
 struct Cache{bool receiving=false,initializing=false,cancelled=false,mounted=true;uint32_t received=4096,expected=4096;char role[8]="gun",digest[33]="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";const char* error="";File file;
+ struct{void reset(){}}scratch;
  struct{void begin(){}void calculate(){}String toString(){return String("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");}}hash;
  static String path(const char* kind){return String("/lg-")+kind+".bin";}
  bool fail(const char* text){error=text;receiving=false;return false;}

@@ -1,9 +1,26 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "protocol.h"
+#if defined(ESP8266) || defined(ARDUINO_ARCH_ESP8266)
+#include <pgmspace.h>
+#define LASERGAME_DISPLAY_LITERAL(value) PSTR(value)
+#else
+#define LASERGAME_DISPLAY_LITERAL(value) value
+#endif
 
 namespace lasergame {
-enum class Menu41 : uint8_t { Closed, Main, Passcode, Rules, RuleValue, Cheats, Team };
+inline void displayLiteralCopy41(char* output,size_t size,const char* source){
+  if(!size)return;
+  if(!source){output[0]=0;return;}
+#if defined(ESP8266) || defined(ARDUINO_ARCH_ESP8266)
+  strncpy_P(output,source,size-1);
+#else
+  strncpy(output,source,size-1);
+#endif
+  output[size-1]=0;
+}
+enum class Menu41 : uint8_t { Closed, Main, Passcode, Rules, RuleValue, Cheats, Team, Volume };
 enum class DisplayMode41 : uint8_t {
   Error,
   Transfer,
@@ -29,6 +46,7 @@ enum class MenuAction41 : uint8_t {
   Cheats,
   Pause,
   Resume,
+  Volume,
   Exit
 };
 struct RuleField41 {
@@ -39,41 +57,43 @@ struct RuleField41 {
 inline RuleField41 ruleField41(uint8_t field) {
   switch (field) {
     case 0:
-      return {"Respawn", 0, 600000, 1000, "ms"};
+      return {LASERGAME_DISPLAY_LITERAL("Respawn"), 0, 600000, 1000, LASERGAME_DISPLAY_LITERAL("ms")};
     case 1:
-      return {"Reload", 100, 60000, 100, "ms"};
+      return {LASERGAME_DISPLAY_LITERAL("Reload"), 100, 60000, 100, LASERGAME_DISPLAY_LITERAL("ms")};
     case 2:
-      return {"Shot interval", 120, 5000, 20, "ms"};
+      return {LASERGAME_DISPLAY_LITERAL("Shot interval"), 80, 5000, 20, LASERGAME_DISPLAY_LITERAL("ms")};
     case 3:
-      return {"Magazine", 1, 99, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Magazine"), 1, 99, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 4:
-      return {"Mode", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Mode"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 5:
-      return {"Lives / respawns", 0, 255, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Lives / respawns"), 0, 255, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 6:
-      return {"Unlimited ammo", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Unlimited ammo"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 7:
-      return {"Round duration", 0, 255, 1, "min"};
+      return {LASERGAME_DISPLAY_LITERAL("Round duration"), 0, 255, 1, LASERGAME_DISPLAY_LITERAL("min")};
     case 8:
-      return {"Target lights", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Target lights"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 9:
-      return {"Friendly fire", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Friendly fire"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 10:
-      return {"Death front", -32768, 32767, 10, "pts"};
+      return {LASERGAME_DISPLAY_LITERAL("Death front"), -32768, 32767, 10, LASERGAME_DISPLAY_LITERAL("pts")};
     case 11:
-      return {"Death back", -32768, 32767, 10, "pts"};
+      return {LASERGAME_DISPLAY_LITERAL("Death back"), -32768, 32767, 10, LASERGAME_DISPLAY_LITERAL("pts")};
     case 12:
-      return {"Kill front", -32768, 32767, 10, "pts"};
+      return {LASERGAME_DISPLAY_LITERAL("Kill front"), -32768, 32767, 10, LASERGAME_DISPLAY_LITERAL("pts")};
     case 13:
-      return {"Kill back", -32768, 32767, 10, "pts"};
+      return {LASERGAME_DISPLAY_LITERAL("Kill back"), -32768, 32767, 10, LASERGAME_DISPLAY_LITERAL("pts")};
     case 14:
-      return {"Hold to fire", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Hold to fire"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 15:
-      return {"Shot sound off", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Shot sound off"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 16:
-      return {"Confirm off", 0, 1, 1, ""};
+      return {LASERGAME_DISPLAY_LITERAL("Confirm off"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
+    case 17:
+      return {LASERGAME_DISPLAY_LITERAL("Unsafe IR"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     default:
-      return {"", 0, 0, 0, ""};
+      return {LASERGAME_DISPLAY_LITERAL(""), 0, 0, 0, LASERGAME_DISPLAY_LITERAL("")};
   }
 }
 struct DisplayView41 {
@@ -83,8 +103,11 @@ struct DisplayView41 {
   const char* teamName = "PINK";
   const char* otherName = "UNKNOWN";
   bool front = false, back = false;
+  bool frontOnline = false, backOnline = false; // Link display is independent of final kit readiness.
   bool playing = false, alive = true, clockKnown = false, untimed = false, reloading = false,
        livesMode = false;
+  bool gameActive = false, gamePaused = false;
+  bool canPauseGame = true;
   bool home = false, ap = false, mainLink = false, transfer = false, paused = false,
        disabled = false;
   uint32_t remainingMs = 0, actionMs = 0, actionTotalMs = 0, transferDone = 0, transferTotal = 0;
@@ -94,15 +117,16 @@ struct DisplayView41 {
 // Main-loop presentation state. Rule/team drafts never change persisted game settings.
 class DisplayState41 {
  public:
-  static const uint8_t ruleCount = 17;
+  static const uint8_t ruleCount = 18;
   Menu41 menu = Menu41::Closed;
-  uint8_t selection = 0, teamDraft = 0, codeLength = 0;
+  uint8_t selection = 0, teamDraft = 0, codeLength = 0, volumeDraft = 22;
   uint8_t teamSaved = 0;
   uint8_t code[16] = {};
   int32_t rules[ruleCount] = {};
   int32_t ruleBeforeEdit = 0;
   bool cheats[3] = {}, teamRequired = false, teamTimedOut = false;
   bool holdActive = false, holdFired = false, unsafeFault = false;
+  bool menuContextKnown=false,menuActive=false,menuPaused=false,menuCanPause=true;
   bool noticeOutgoing = false, noticeKilled = false, noticeFriendly = false;
   uint8_t noticeSide = 0, noticeOther = 0;
   char errorCode[17] = {}, errorText[17] = {};
@@ -139,7 +163,7 @@ class DisplayState41 {
   }
   void notice(bool outgoing, bool killed, uint8_t side, uint8_t other, bool friendly,
               uint32_t now) {
-    if ((side != 1 && side != 2) || other < 1 || other > 9) return;
+    if ((side != 1 && side != 2) || other > kPlayers || (outgoing && other < 1)) return;
     noticeOutgoing = outgoing;
     noticeKilled = killed;
     noticeSide = side;
@@ -183,7 +207,7 @@ class DisplayState41 {
   void requestTeam(uint8_t saved, uint32_t now) {
     teamRequired = true;
     teamTimedOut = false;
-    teamDraft = teamSaved = saved <= 7 ? saved : 0;
+    teamDraft = teamSaved = saved < kTeams ? saved : 0;
     menu = Menu41::Team;
     selection = teamDraft;
     touch(now);
@@ -224,6 +248,7 @@ class DisplayState41 {
   }
   void closeMenu() {
     menu = Menu41::Closed;
+    menuContextKnown=false;
     selection = 0;
     codeLength = 0;
     memset(code, 0, sizeof(code));
@@ -241,30 +266,44 @@ class DisplayState41 {
     return expected && length == codeLength && length <= sizeof(code) &&
            !memcmp(code, expected, length);
   }
-  static uint8_t menuCount(bool main) { return main ? 8 : 3; }
-  static MenuAction41 action(uint8_t item, bool main) {
-    if (!main)
-      return item == 0   ? MenuAction41::Disconnect
-             : item == 1 ? MenuAction41::BecomeMain
-                         : MenuAction41::Exit;
-    switch (item) {
-      case 0:
-        return MenuAction41::Disconnect;
-      case 1:
-        return MenuAction41::Start;
-      case 2:
-        return MenuAction41::Stop;
-      case 3:
-        return MenuAction41::Rules;
-      case 4:
-        return MenuAction41::Cheats;
-      case 5:
-        return MenuAction41::Pause;
-      case 6:
-        return MenuAction41::Resume;
-      default:
-        return MenuAction41::Exit;
-    }
+  void openVolume(uint8_t value, uint32_t now) {
+    volumeDraft = value <= 30 ? value : 22;
+    menu = Menu41::Volume;
+    touch(now);
+  }
+  void editVolume(int8_t direction, uint32_t now) {
+    if (menu != Menu41::Volume) return;
+    if (direction > 0 && volumeDraft < 30) ++volumeDraft;
+    if (direction < 0 && volumeDraft > 0) --volumeDraft;
+    touch(now);
+  }
+  static uint8_t menuCount(bool main,bool active=false,bool canPause=true) { return main ? (active&&canPause?7:6) : 4; }
+  static MenuAction41 action(uint8_t item,bool main,bool active=false,bool paused=false,bool canPause=true) {
+    if(!main)return item==0?MenuAction41::Disconnect:item==1?MenuAction41::BecomeMain:item==2?MenuAction41::Volume:MenuAction41::Exit;
+    if(item==0)return MenuAction41::Disconnect;
+    if(item==1)return active?MenuAction41::Stop:MenuAction41::Start;
+    if(item==2)return MenuAction41::Rules;
+    if(item==3)return MenuAction41::Cheats;
+    if(active&&canPause&&item==4)return paused?MenuAction41::Resume:MenuAction41::Pause;
+    if(item==(active&&canPause?5:4))return MenuAction41::Volume;
+    return MenuAction41::Exit;
+  }
+  bool syncMainMenu(bool active,bool paused,bool canPause=true){
+    if(menu!=Menu41::Main){menuContextKnown=false;return true;}
+    if(menuContextKnown&&(menuActive!=active||menuPaused!=paused||menuCanPause!=canPause)){closeMenu();return false;}
+    menuContextKnown=true;menuActive=active;menuPaused=paused;menuCanPause=canPause;return true;
+  }
+  bool ruleAvailable(uint8_t field,bool active) const {
+    if(field>=ruleCount)return true;
+    if(field==4)return !active;
+    if(field==5||field==17)return rules[4]==1;
+    if(field==7||(field>=10&&field<=13))return rules[4]==0;
+    if(field==1||field==3)return !rules[6];
+    if(field==9||field==16)return !rules[17]||rules[4]!=1;
+    return true;
+  }
+  void browseRules(int8_t direction,bool active,uint32_t now){
+    do{browse(direction,ruleCount+2,now);}while(!ruleAvailable(selection,active));
   }
   void browse(int8_t direction, uint8_t count, uint32_t now) {
     if (!count) return;

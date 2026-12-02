@@ -12,6 +12,32 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class ControlWireTest {
+  @Test
+  public void selectedStartBindsTheExactParticipantMask() {
+    byte[] bytes=command(8,0,new byte[] {1,0,0,18,0});
+    assertEquals(8,ControlWire.decode(bytes).operation);
+    for(byte[] invalidPayload:new byte[][] {{1,0,0,0,0},{1,0,0,0,2},{2,0,0,18,0},{1,1,0,18,0}})
+      invalid(command(8,0,invalidPayload));
+    invalid(command(8,2,new byte[] {1,0,0,18,0}));
+  }
+  @Test
+  public void volumeUsesOneScopedByteAndRulesAllowTheIr14Floor() throws Exception {
+    ControlWire.Command portable = ControlWire.decode(portable("control44-volume"));
+    assertEquals(14, portable.operation);
+    assertEquals(2, portable.target);
+    assertEquals(0, portable.expectedRevision);
+    assertEquals(42, portable.requestId);
+    for (int level = 0; level <= 30; level++) {
+      byte[] bytes = command(14, 2, new byte[] {(byte) level});
+      u32(bytes, 12, 0); crc(bytes);
+      assertEquals(14, ControlWire.decode(bytes).operation);
+    }
+    byte[] bad = command(14, 2, new byte[] {31}); u32(bad, 12, 0); crc(bad); invalid(bad);
+    invalid(command(14, 0, new byte[] {22}));
+    invalid(command(14, 2, new byte[] {22})); // Expected revision must be zero.
+    byte[] fast = rules(); u16(fast, 8, 80);
+    assertEquals(80, ControlWire.rules(fast, 0).get("fireIntervalMs"));
+  }
   private byte[] portable(String name) throws Exception {
     try (java.io.InputStream input = getClass().getResourceAsStream("/" + name + ".hex")) {
       assertNotNull(input);
@@ -173,7 +199,7 @@ public class ControlWireTest {
     team[11] = 2;
     invalid(command(3, 0, team));
     for (int[] change :
-        new int[][] {{10, 0}, {10, 100}, {11, 2}, {13, 64}, {14, 0}, {15, 4}, {24, 1}, {31, 1}}) {
+        new int[][] {{10, 0}, {10, 100}, {11, 2}, {13, 128}, {14, 0}, {15, 4}, {24, 1}, {31, 1}}) {
       byte[] rules = rules();
       rules[change[0]] = (byte) change[1];
       invalid(command(4, 0, rules));
@@ -185,7 +211,7 @@ public class ControlWireTest {
     u32(rules, 4, 99);
     invalid(command(4, 0, rules));
     rules = rules();
-    u16(rules, 8, 119);
+    u16(rules, 8, 79);
     invalid(command(4, 0, rules));
     rules = rules();
     u16(rules, 16, -32768);
@@ -335,13 +361,13 @@ public class ControlWireTest {
   @Test
   public void liveProofRequiresReadyMainAndAFreshCompatibleMainWhenFollowing() throws Exception {
     JSONObject data = new JSONObject()
-                          .put("controlVersion", 3)
-                          .put("firmware", "4.3")
+                          .put("controlVersion", 4)
+                          .put("firmware", "4.8")
                           .put("mainReady", true)
                           .put("hostPlayer", 9)
                           .put("mainPlayer", 9)
                           .put("mainTerm", 42)
-                          .put("arena", new JSONObject().put("teamPolicy", "all-teams"))
+                          .put("arena", new JSONObject().put("teamPolicy", "all-teams").put("names",new JSONArray(java.util.Collections.nCopies(15,"PLAYER"))).put("teams",new JSONArray(java.util.Collections.nCopies(16,new JSONObject()))))
                           .put("meta", new JSONObject().put("teamPolicy", "zero-is-solo"));
     assertTrue(ControlWire.Proof.report(10, data).matches(10, 9, 42));
     for (Object ready : new Object[] {false, "true", JSONObject.NULL}) {
@@ -356,13 +382,13 @@ public class ControlWireTest {
                           .put("online", true)
                           .put("statusFresh", true)
                           .put("protocol", 5)
-                          .put("firmwareCode", 403);
+                          .put("firmwareCode", 408);
     data.put("devices", new JSONArray().put(main));
     assertTrue(ControlWire.Proof.report(10, data).allows(10));
     for (String key : new String[] {"online", "statusFresh", "firmwareCode", "protocol"}) {
       JSONObject old = new JSONObject(main.toString())
                            .put(key,
-                               key.equals("firmwareCode")   ? 402
+                               key.equals("firmwareCode")   ? 407
                                    : key.equals("protocol") ? 4
                                                             : false);
       data.put("devices", new JSONArray().put(old));
@@ -390,7 +416,8 @@ public class ControlWireTest {
       byte[] reply = ack(200, 0);
       reply[3] = (byte) version;
       crc(reply);
-      assertThrows(IllegalArgumentException.class, () -> ControlWire.ack(reply, 200, 0xffffffffL));
+      assertEquals(version,ControlWire.ack(reply,200,0xffffffffL).get("version"));
+      assertThrows(IllegalArgumentException.class, () -> ControlWire.ack(reply, 200, 0xffffffffL,4));
     }
     byte[] ffa = {(byte) 0xdf, 1, 0, 1, 2, 3, 4, (byte) 255, 5, 6, 7};
     assertEquals(13, ControlWire.decode(command(13, 0, ffa)).operation);

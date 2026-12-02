@@ -172,7 +172,7 @@ bool commitStorage(){
 ${block(config,'inline bool migrateIdentity(')}
 }
 void error41(const char*,const char*,bool){}
-void migrateGun(bool migrating){const bool extensionAbsent=false;uint8_t addressSelf[6];memcpy(addressSelf,EEPROM.data,6);${gun.slice(gunStart,gunEnd)}}
+void migrateGun(bool migrating){const bool extensionAbsent=false,profileMigration48=false;uint8_t addressSelf[6];memcpy(addressSelf,EEPROM.data,6);${gun.slice(gunStart,gunEnd)}}
 void migrateTarget(bool migrating){uint8_t self[6];memcpy(self,EEPROM.data,6);TargetConnection connection;connection.position=1;uint8_t savedPairRecord[24];${target.slice(targetStart,targetEnd)}}
 int main(){
   for(bool gun:{false,true})for(bool migrating:{false,true}){

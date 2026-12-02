@@ -5,6 +5,14 @@ import java.util.TreeMap;
 
 /** Bounded discovery state. Network generations fence late NSD callbacks. */
 final class HomeEndpoints<T> {
+  static java.util.List<java.net.InetAddress> addresses(
+      java.util.List<java.net.InetAddress> modern, java.net.InetAddress legacy) {
+    java.util.List<java.net.InetAddress> result = new java.util.ArrayList<>();
+    if (legacy != null) result.add(legacy);
+    if (modern != null) for (java.net.InetAddress address : modern)
+      if (address != null && !result.contains(address) && result.size() < 16) result.add(address);
+    return result;
+  }
   private T network;
   private long generation;
   private boolean paused;
