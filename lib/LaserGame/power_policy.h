@@ -32,6 +32,11 @@ inline bool updateBlue49(uint32_t now,bool receiving,bool joining=false){
 // Only this tiny GPIO timer runs during updates, with no radio/flash/UI work.
 class UpdateBlueTicker49 {
  public:
+  void idle(int8_t selected,bool on){
+    if(idlePin>=0&&idlePin!=selected&&pin!=idlePin)digitalWrite(idlePin,LOW);
+    idlePin=selected;idleOn=on;
+    if(pin<0&&idlePin>=0)digitalWrite(idlePin,idleOn);
+  }
   void start(int8_t selected,uint16_t interval){
     if(selected<0)return;
     if(pin==selected&&halfPeriod==interval)return;
@@ -39,11 +44,11 @@ class UpdateBlueTicker49 {
     ticker.attach_ms(interval,[this](){level=!level;digitalWrite(pin,level);});
   }
   void stop(){
-    if(pin<0)return;
-    ticker.detach();digitalWrite(pin,LOW);pin=-1;halfPeriod=0;
+    if(pin>=0){ticker.detach();digitalWrite(pin,LOW);pin=-1;halfPeriod=0;}
+    if(idlePin>=0)digitalWrite(idlePin,idleOn);
   }
  private:
-  Ticker ticker;int8_t pin=-1;uint16_t halfPeriod=0;bool level=false;
+  Ticker ticker;int8_t pin=-1,idlePin=-1;uint16_t halfPeriod=0;bool level=false,idleOn=false;
 };
 inline UpdateBlueTicker49& blueUpdate49(){static UpdateBlueTicker49 indicator;return indicator;}
 #endif

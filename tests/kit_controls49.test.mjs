@@ -46,7 +46,7 @@ int main(){
   const target=readFileSync('plastron/plastron.ino','utf8'),gun=readFileSync('gun/runtime41.h','utf8');
   const reset=target.slice(target.indexOf('if(event.packet.idMessage==lasergame::kKitReset49)'),target.indexOf('if(event.packet.idMessage==lasergame::BuildProbe)'));
   assert.doesNotMatch(reset,/EEPROM\.write\(25|connection\.baseHue\s*=/);
-  assert.ok(reset.indexOf('savePairing()') < reset.indexOf('radio.send(event.from,lasergame::kitResetAck49'));
+  assert.doesNotMatch(reset,/savePairing\(\)/);assert.ok(reset.indexOf('commitStorage()')<reset.lastIndexOf('radio.send(event.from,lasergame::kitResetAck49'));
   assert.match(gun,/saveRole\(fieldConsole\.role\);if\(fieldConsole\.role\.dirty\)/);
 });
 test('actual gun reset commits role, receipt, pairing and idle checkpoint together without erasing identity/history',()=>{
@@ -60,6 +60,8 @@ test('actual gun reset commits role, receipt, pairing and idle checkpoint togeth
 #include "connection.h"
 #include "hits.h"
 #include "runtime_state42.h"
+#include "test_mode411.h"
+#include "radio_reports.h"
 #define F(value) value
 #define LOW 0
 using namespace lasergame;
@@ -67,24 +69,30 @@ uint32_t millis(){return 10000;}
 struct {std::array<uint8_t,1152> data;void write(size_t i,uint8_t b){assert(i<data.size());data[i]=b;}uint8_t read(size_t i){return data[i];}uint8_t* getDataPtr(){return data.data();}size_t length(){return data.size();}}EEPROM;
 std::array<uint8_t,1152> persisted;bool okay=true;int commits=0,flushes=0;
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard guard;return guard;}bool commitStorage(){++commits;if(!okay){storageGuard().failed=true;return false;}MainRole role;TargetResetFence49 fence;assert(restoreMain(role,EEPROM.getDataPtr()+232)&&fence.decode(EEPROM.getDataPtr()+kGunResetOffset49));assert(role.id==fence.main&&role.generation==fence.generation);persisted=EEPROM.data;return true;}}
-struct {ArenaSettings arena;MainRole role;}fieldConsole;
+struct {ArenaSettings arena;MainRole role;LowPowerState410 power410;uint32_t powerExpected410=0;TestModeController411 test411;}fieldConsole;
 GunConnection connection;HitReceiver hitReceiver;
 struct {void flush(Outbox& out){assert(commits>0&&okay);++flushes;out.count=0;}}radio;
 uint8_t addressCibleAvant[6]={},addressCibleArriere[6]={};Mac savedTargets[2];uint32_t savedCommitToken=100;
-RuntimeState42 game42;bool started=false,vivant=false,invincible=true,munitions_illim=true,rapidFire=true,isReloading=true,equipeChosen=true,connectedCibleAvant=true,connectedCibleArriere=true,needRefreshAll=false;
-int vie=0,munitions=0,respawnsRestants=0;uint8_t hue=96,weapon=0,munitionsMax[2]={40,40};constexpr uint8_t kAliveValue42=1,laser=14;
+RuntimeState42 game42;bool started=false,vivant=false,invincible=true,munitions_illim=true,rapidFire=true,isReloading=true,equipeChosen=true,connectedCibleAvant=true,connectedCibleArriere=true,needRefreshAll=false,light_on=false;
+int vie=0,munitions=0,respawnsRestants=0;uint8_t hue=96,weapon=0,teamId=0,munitionsMax[2]={40,40};constexpr uint8_t kAliveValue42=1,laser=14;
 struct {void clear(){}}soundQueue41;TriggerGate42 triggerGate42;struct {void closeMenu(){}}display41;
 void digitalWrite(uint8_t pin,uint8_t value){assert(pin==laser&&value==LOW);}void stopperPartie(){assert(false);}void error41(const char*,const char*,bool){assert(storageGuard().failed);}
+int wakes=0;void gunPowerHardware410(){assert(commits&&okay);++wakes;connection.lowPower=fieldConsole.power410.on;}
 ${block(gun,'void deconnecter() {')}
 ${block(runtime,'bool resetGunState49(')}
+uint32_t statusAfterReset(){${gun.slice(gun.indexOf('const uint32_t liveStatus ='),gun.indexOf(';',gun.indexOf('const uint32_t liveStatus ='))+1)}return liveStatus;}
 void reset(){EEPROM.data.fill(0);const auto self=gunMac(4);memcpy(EEPROM.getDataPtr(),self.bytes,6);EEPROM.data[30]=4;
  MainRole old;old.id=8;old.generation=12;encodeMain(old,EEPROM.getDataPtr()+232);persisted=EEPROM.data;
  fieldConsole.role.id=4;fieldConsole.role.generation=13;fieldConsole.role.dirty=true;game42=RuntimeState42();game42.localRevision=10;game42.shots=1337;game42.shotsKnown=false;
  connection=GunConnection();connection.peers[0].mac=kitControlMac49(2,5);connection.peers[1].mac=kitControlMac49(2,6);connection.commitToken=100;
- savedTargets[0]=connection.peers[0].mac;savedTargets[1]=connection.peers[1].mac;storageGuard().failed=false;commits=flushes=0;okay=true;}
+ savedTargets[0]=connection.peers[0].mac;savedTargets[1]=connection.peers[1].mac;storageGuard().failed=false;commits=flushes=wakes=0;okay=true;}
 int main(){
  reset();const auto identity=persisted;assert(resetGunState49(48,100));assert(commits==1&&flushes==1&&!fieldConsole.role.dirty&&savedCommitToken==0&&!savedTargets[0].valid()&&!savedTargets[1].valid()&&!connection.ready());
  assert(hue==48&&vivant&&vie==1&&game42.alive&&!game42.disabled&&!game42.adminPaused&&!game42.globalPaused&&game42.shots==1337&&!game42.shotsKnown&&game42.localRevision==100&&!equipeChosen);
+ assert(wakes==1&&light_on&&!fieldConsole.power410.on&&!fieldConsole.test411.mode.state.on());
+ const auto live=statusAfterReset();assert(uint8_t(live)==teamHue48(teamId)&&hue!=teamHue48(teamId));
+ assert(validReport47(kitReport47(0,live,40u<<8,0,0,0,0,0,123)));
+ assert(!validReport47(kitReport47(0,(live&~255u)|hue,40u<<8,0,0,0,0,0,123)));
  assert(!memcmp(persisted.data(),identity.data(),6)&&persisted[30]==4);for(size_t i=201;i<229;++i)assert(persisted[i]==identity[i]);
  MainRole rebooted;TargetResetFence49 fence;assert(restoreMain(rebooted,persisted.data()+232)&&fence.decode(persisted.data()+kGunResetOffset49)&&rebooted.generation==13&&fence.generation==13);
  Packet duplicate(kKitReset49,(100u<<8)|48);duplicate.term=13;duplicate.inSession(kKitResetScope49);bool replay=false;assert(fence.check(4,duplicate,replay)==AckOk41&&replay);

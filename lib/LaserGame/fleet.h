@@ -30,13 +30,24 @@ struct Device {
   uint16_t diagnosticsAt=0,resourcesAt=0,uptimeAt=0;
   Mac mac;
   uint8_t capabilities=0,protocol=0,mainPlayer=0;
+  uint8_t powerRevision411[3]={};
   bool seen:1,hasStatus:1,hasDiagnostics:1,hasResources:1,hasUptime:1,
        diagnosticsValid:1,resourcesValid:1,uptimeValid:1;
   Device():seen(false),hasStatus(false),hasDiagnostics(false),hasResources(false),hasUptime(false),
     diagnosticsValid(false),resourcesValid(false),uptimeValid(false){}
   bool lowPower()const{return capabilities&64;}
   bool lowPowerKnown()const{return capabilities&128;}
-  void setLowPower(bool on,bool known=true){capabilities=(capabilities&31)|(on?64:0)|(known?128:0);}
+  void setLowPower(bool on,bool known=true){capabilities=(capabilities&63)|(on?64:0)|(known?128:0);}
+  uint32_t powerTicket411()const{return uint32_t(powerRevision411[0])|(uint32_t(powerRevision411[1])<<8)|(uint32_t(powerRevision411[2])<<16);}
+  void setPowerTicket411(uint32_t ticket){for(uint8_t i=0;i<3;++i)powerRevision411[i]=uint8_t(ticket>>(i*8));}
+  bool observePower411(uint32_t value){
+    const uint32_t ticket=value>>8;const bool on=value&1;
+    if(uint8_t(value)>1||(on&&!ticket)||ticket<powerTicket411()||
+       (ticket==powerTicket411()&&ticket&&(on!=lowPower())))return false;
+    setPowerTicket411(ticket);setLowPower(on);return true;
+  }
+  bool testMode()const{return capabilities&32;}
+  void setTestMode(bool on){capabilities=uint8_t((capabilities&~32u)|(on?32:0));}
   GunData& gun(){assert(gunData);return *gunData;}
   const GunData& gun()const{static constexpr GunData empty;return gunData?*gunData:empty;}
   bool readyForMain(uint8_t main,uint32_t generation,uint32_t now)const{
@@ -74,6 +85,7 @@ class Fleet {
   GunBuildIdentity targetBuild;  // One selected target probe, not a 254-entry cache.
   uint8_t buildTargetId = 0;
   uint32_t dropped = 0;
+  uint64_t testKnownMask411=0;
   uint32_t statsRevision47[kPlayers]={};
   Fleet()=default;
   Fleet(const Fleet& other){*this=other;}
@@ -83,7 +95,7 @@ class Fleet {
     if(this==&other)return *this;
     for(uint8_t slot=0;slot<kCapacity;++slot)devices[slot]=other.devices[slot];
     for(uint8_t slot=0;slot<kPlayers;++slot){guns[slot]=other.guns[slot];builds[slot]=other.builds[slot];statsRevision47[slot]=other.statsRevision47[slot];}
-    targetBuild=other.targetBuild;buildTargetId=other.buildTargetId;dropped=other.dropped;
+    targetBuild=other.targetBuild;buildTargetId=other.buildTargetId;dropped=other.dropped;testKnownMask411=other.testKnownMask411;
     for(auto& device:devices)device.gunData=isGun(device.mac)?&guns[device.mac.bytes[5]-1]:nullptr;
     return *this;
   }
@@ -119,7 +131,8 @@ class Fleet {
       state.retiredKitBoot47[index]=state.kitBoot47[index];state.kitBoot47[index]=boot;
       builds[index]=GunBuildIdentity();
       auto* previous=find(from);if(previous){previous->gun().hasScore=previous->gun().hasStats=previous->gun().hasClock=previous->gun().hasRules=false;
-        previous->capabilities=0;previous->mainPlayer=0;previous->mainGeneration=0;previous->firmware=0;
+        previous->capabilities=0;previous->mainPlayer=0;previous->mainGeneration=0;previous->firmware=0;previous->setPowerTicket411(0);
+        testKnownMask411&=~(uint64_t(1)<<uint8_t(previous-devices));
         previous->gun().namesRevision=previous->gun().teamsRevision=previous->gun().rulesRevision=previous->gun().defaultsRevision=0;}
     }
     if(newBoot||!state.kitSequence47[index]||newerReport47(sequence,state.kitSequence47[index]))state.kitSequence47[index]=sequence;
@@ -157,11 +170,13 @@ class Fleet {
       if(!ids[slot]||!(status&(uint32_t(256)<<slot)))continue;
       Mac target=from;target.bytes[4]=0x50;target.bytes[5]=ids[slot];
       const auto* previous=find(target);
+      if(previous&&(previous->testMode()||previous->lowPower()))continue;
       if(previous&&previous->statusFresh(now)&&uint8_t(previous->status>>16)!=player){
         const auto* owner=find(gunMac(uint8_t(previous->status>>16)));
         if(owner&&owner->statusFresh(now)&&(owner->status&(previous->status&512?512:256)))continue;
       }
-      const uint32_t status=((kit>>16)&15)*16|256|(uint32_t(slot)<<9)|1024|2048|(uint32_t(player)<<16);
+      const uint32_t status=((kit>>16)&15)*16|256|(uint32_t(slot)<<9)|1024|2048|(uint32_t(player)<<16)|
+        (previous?(previous->status&0xff008000u):0);
       receive(target,Packet(Telemetry,status).inSession(report.packet.session()),now);
       auto* device=find(target);if(device){const uint32_t age=((kit>>(24+slot*4))&15)*250;
         device->lastSeen=device->statusAt=now-age;}
@@ -195,7 +210,8 @@ class Fleet {
       // The first later health sample must not erase freshly ACKed firmware or
       // a verified build again. Targets/legacy guns still learn boots here.
       if(!isGun(source)||!kitBoot47[source.bytes[5]-1]){
-        entry->capabilities=0;entry->mainPlayer=0;entry->mainGeneration=0;entry->firmware=0;
+        entry->capabilities=0;entry->mainPlayer=0;entry->mainGeneration=0;entry->firmware=0;entry->setPowerTicket411(0);
+        testKnownMask411&=~(uint64_t(1)<<uint8_t(entry-devices));
         if(isGun(source))builds[source.bytes[5]-1]=GunBuildIdentity();else if(source.bytes[5]==buildTargetId)targetBuild=GunBuildIdentity();}}
     boot=incomingBoot;entry->expireMeasurements(now);
     // Measurements are not presence proof and never keep a dead board online.
@@ -266,9 +282,12 @@ class Fleet {
       if (isGun(from)) {
         const auto* known=find(from);currentGunStatus=currentGunStatus||(known&&known->firmware>=408);
         if ((currentGunStatus?((packet.value>>17)&127):((packet.value>>16)&255))>99)return;
-      } else if ((packet.value & 0xff00e000) || (uint8_t(packet.value) % 16) ||
-                 ((packet.value >> 16) & 255) > kPlayers)
-        return;
+      } else {
+        const uint8_t idleHue=uint8_t(packet.value>>24);
+        if((uint8_t(packet.value)%16)||((packet.value>>16)&255)>kPlayers||
+           ((packet.value&(1u<<15))?idleHue%16:idleHue!=0)||
+           ((packet.value&(1u<<14))&&!(packet.value&(1u<<13))))return;
+      }
     } else if (packet.reserved[0] != kProtocolVersion)
       return;
     Device* entry = find(from);
@@ -314,7 +333,7 @@ class Fleet {
           (packet.value&0xff00ffffu)|(((packet.value>>16)&127)<<17):packet.value;
         entry->statusAt = now;
         entry->hasStatus = true;
-        if(isTarget(from)&&(packet.value&(1u<<12)))entry->setLowPower(true,false);
+        if(isTarget(from)&&(packet.value&(1u<<12))&&!entry->lowPowerKnown()&&!entry->powerTicket411())entry->setLowPower(true,false);
         break;
       case Diagnostics:
         entry->rx = packet.value & 65535;
@@ -336,7 +355,7 @@ class Fleet {
         break;
       case Capabilities:
         if (packet.value <= 31) {
-          entry->capabilities = (entry->capabilities&192)|uint8_t(packet.value);
+          entry->capabilities = (entry->capabilities&224)|uint8_t(packet.value);
           entry->capabilitiesAt = now;
         }
         if (packet.session() >= 1 && packet.session() <= kPlayers && packet.term) {

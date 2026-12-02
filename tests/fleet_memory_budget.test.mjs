@@ -14,7 +14,7 @@ static_assert(Fleet::kCapacity==48,"Keep the full equipment registry");
 static_assert(sizeof(Device)<=96,"Common device flag/padding regression increases fleet RAM");
 static_assert(sizeof(GunData)<=92,"Gun-only observation RAM regression");
 static_assert(sizeof(MetadataReceiver42)<=24,"Metadata padding regression");
-static_assert(sizeof(Fleet)<=6448,"Fleet RAM regression");
+static_assert(sizeof(Fleet)<=6456,"Fleet RAM regression: only the eight-byte test knowledge mask may grow");
 Mac target(uint8_t id){Mac m=gunMac(1);m.bytes[4]=0x50;m.bytes[5]=id;return m;}
 int main(){
  Fleet fleet;const uint32_t now=UINT32_MAX-1000;
@@ -49,5 +49,5 @@ int main(){
 }
 `});
   assert.ok(output.length===0);
-  assert.equal(execFileSync('.build/test_fleet_memory_budget',{encoding:'utf8'}),'Device=96 Fleet=6448 Metadata=24');
+  assert.equal(execFileSync('.build/test_fleet_memory_budget',{encoding:'utf8'}),'Device=96 Fleet=6456 Metadata=24');
 });

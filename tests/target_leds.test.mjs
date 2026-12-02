@@ -3,18 +3,20 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+function block(source,marker){const start=source.indexOf(marker);assert.ok(start>=0);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}assert.fail(marker);}
 
 test('actual target renderer has front-only pairing indications and idle linked circles',()=>{
   const source=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
   const start=source.indexOf('void showLeds(uint32_t now) {');
   const end=source.indexOf('\nvoid handleIr(',start);
   assert.ok(start>=0&&end>start);
-  const renderer=source.slice(start,end);
+  const renderer=block(source,'void showLeds(uint32_t now) {');
   const fixture=`
 #include <cstdint>
 #include <cassert>
 #include "protocol.h"
 #include "power_policy.h"
+#include "test_mode411.h"
 #define LOW 0
 #define HIGH 1
 struct CHSV { int hue,saturation,value; CHSV(int h,int s,int v):hue(h),saturation(s),value(v){} };
@@ -35,6 +37,7 @@ namespace lasergame{struct Blue{void stop(){}};Blue& blueUpdate49(){static Blue 
 int pins[17]={}; void digitalWrite(uint8_t pin,bool value) { pins[pin]=value; }
 struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1,transactionPhase=3;uint32_t state=0,preparedToken=123;lasergame::Mac gun=lasergame::gunMac(3); } connection;
 uint8_t resetIdleHue49=160;uint8_t targetIdleHue49(){return resetIdleHue49;}
+bool targetTestMode411(){return false;}bool testHadHit411=false;struct{uint32_t started=0;}testHit411;
 lasergame::Mac colorOwner41;uint32_t colorToken41=0,teamColor41=0;
 CRGB leds[kLedCount]; uint32_t lastLedUpdate=0,deathAnimationStarted=0,lastIrActivity=0;
 bool wasAlive=true,deathAnimation=false;

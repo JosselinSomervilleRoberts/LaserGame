@@ -7,7 +7,7 @@ std::string text(const LcdFrame41& frame,uint8_t row,uint8_t length=14) {return 
 int main() {
   DisplayView41 view;view.gun=5;view.main=5;view.name="TOBY";view.teamName="BLUE";
   DisplayState41 state;state.boot(100);assert(state.mode(100,view)==DisplayMode41::Boot);assert(state.blocksActions(100));
-  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)=="PLAYER 5  V4.10 ");assert(text(frame,1,16)=="    Main Gun    ");
+  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)=="PLAYER 5  V4.11 ");assert(text(frame,1,16)=="    Main Gun    ");
   assert(state.mode(2099,view)==DisplayMode41::Boot);assert(state.mode(2100,view)==DisplayMode41::Missing);
   assert(!state.blocksActions(2100));view.frontId=18;view.backId=19;
   frame=formatLcd41(state,view,2100);assert(text(frame,0)=="DECO FRONT 18 ");assert(text(frame,1)=="DECO BACK  19 ");

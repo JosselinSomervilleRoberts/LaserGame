@@ -22,13 +22,16 @@ test('actual gun audio mutes only requested events; unlimited reload presses cha
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:`
 #include <cassert>
 #include <vector>
+#include <algorithm>
+using std::max;
 #include "runtime_state42.h"
 #include "sound_events.h"
 #include "hits.h"
 #include "ir_sender.h"
+#include "test_mode411.h"
 uint32_t clockNow=1000;uint32_t millis(){return clockNow;}
 lasergame::RuntimeState42 game42;lasergame::SoundEvents41 soundQueue41;lasergame::SoundTracks41 soundTracks41;
-struct {lasergame::ArenaSettings arena;struct{bool on=false;}power410;}fieldConsole;
+struct {lasergame::ArenaSettings arena;lasergame::TestModeController411 test411;struct{bool on=false;}power410;}fieldConsole;
 std::vector<uint8_t> played;
 struct {void play(uint8_t index){played.push_back(index);}void playFromMP3Folder(uint8_t index){played.push_back(index);}}myDFPlayer;
 bool started=true,vivant=true,isReloading=false,munitions_illim=false,invincible=false,rapidFire=false,needRefreshMunitions=false;
@@ -38,6 +41,8 @@ struct {uint8_t channel=1;}radio;
 struct {bool ready()const{return true;}void requestPairing(uint32_t){}}connection;
 struct {void sendGeneric(uint16_t,uint32_t,uint16_t,uint32_t,uint16_t,uint32_t,uint16_t,uint32_t,uint32_t period,uint64_t,uint16_t bits,uint16_t,bool,uint16_t repeats,uint8_t){assert(period==68000&&bits==14&&repeats==0);++irFrames;}}irsend;
 bool uiBlocksActions41(){++menuTouches;return false;}
+bool testModeEnabled411(){return false;}
+struct{void shot(uint32_t){assert(false);}}testConfirm411;
 void queueSound41(lasergame::SoundEvent41 event,uint32_t key=0);
 ${methods}
 void reset(uint8_t flags){

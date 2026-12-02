@@ -95,7 +95,7 @@ int main(){Packet p(kLowPowerCommand410,(123u<<8)|1);p.term=13;p.inSession(kLowP
  assert.match(gun,/if\(fieldConsole\.power410\.on\)/);assert.match(target,/irrecv\.disableIRIn\(\)/);
 });
 
-test('actual gun power indicator stays steady through idle, cache and receiver OTA, with LCD dark and targets unchanged',()=>{
+test('actual low-power gun stays visible, OTA blink overrides standby and failure restores it with LCD dark',()=>{
  const gun=readFileSync('gun/gun.ino','utf8'),runtime=readFileSync('gun/runtime41.h','utf8'),policy=readFileSync('lib/LaserGame/power_policy.h','utf8');
  const start=policy.indexOf('class UpdateBlueTicker49'),timer=policy.slice(start,policy.indexOf('#endif',start));
  compile('test_low_power_blue410',`
@@ -121,15 +121,15 @@ int main(){
  lasergame::blueUpdate49().start(led,100);assert(starts==1);tick();assert(blue);
  fieldConsole.power410.on=true;gunPowerHardware410();assert(blue==HIGH&&!aim&&!lcd.lit&&myDFPlayer.sleeping&&connection.lowPower&&!tick&&stops==1);
  for(int i=0;i<100;i++){gererAttenteDeConnexion();assert(blue==HIGH);assert(!showTransferStatus());assert(blue==HIGH&&!lcd.lit);}
- fieldConsole.cache.active=fieldConsole.cache.receiving=true;for(int i=0;i<100;i++){assert(showTransferStatus());assert(blue==HIGH&&starts==1&&!lcd.lit);}
- // Low-power OTA passes -1: neither update progress nor failure may darken blue.
- lasergame::blueUpdate49().start(-1,800);lasergame::blueUpdate49().start(-1,100);lasergame::blueUpdate49().stop();assert(blue==HIGH&&starts==1);
+ fieldConsole.cache.active=fieldConsole.cache.receiving=true;for(int i=0;i<100;i++){assert(showTransferStatus());assert(starts==2&&!lcd.lit);tick();assert(blue==HIGH);tick();assert(blue==LOW);gererAttenteDeConnexion();assert(blue==LOW);}
+ lasergame::blueUpdate49().start(led,800);assert(starts==3&&!blue);tick();assert(blue);lasergame::blueUpdate49().start(led,100);assert(starts==4&&!blue);
+ lasergame::blueUpdate49().stop();assert(blue==HIGH&&!tick&&!lcd.lit);
  fieldConsole.cache.active=fieldConsole.cache.receiving=false;fieldConsole.power410.on=false;gunPowerHardware410();assert(blue==LOW&&lcd.lit&&!myDFPlayer.sleeping&&!connection.lowPower&&needRefreshAll);
- gererAttenteDeConnexion();assert(blue==LOW);fieldConsole.cache.active=fieldConsole.cache.receiving=true;assert(showTransferStatus()&&starts==2);tick();assert(blue==HIGH);tick();assert(blue==LOW);
+ gererAttenteDeConnexion();assert(blue==LOW);fieldConsole.cache.active=fieldConsole.cache.receiving=true;assert(showTransferStatus()&&starts==5);tick();assert(blue==HIGH);tick();assert(blue==LOW);
 }
 `);
- assert.match(gun,/relayReceiver\.begin\([\s\S]*?fieldConsole\.power410\.on\?-1:led/);
- assert.match(gun,/maintenance\.begin\([\s\S]*?fieldConsole\.power410\.on\?-1:led/);
+ assert.match(gun,/relayReceiver\.begin\([^;]*"gun", player, led,/);
+ assert.match(gun,/maintenance\.begin\([^;]*radio\.channel,led\)/);
  const target=readFileSync('plastron/plastron.ino','utf8');
  assert.match(target,/if\(power410\.on\)/);
 });

@@ -15,7 +15,7 @@ test('actual 4.8 start gate rejects either old target or an old participant/Main
 #include "settings_wire.h"
 #include "kit_control49.h"
 using namespace lasergame;
-struct Context { bool profileReady41=true;Fleet fleet;ReportState47 reporting47;MainRole role;ArenaSettings arena;LowPowerState410 power410;uint64_t powerPending410=0;${source.slice(source.indexOf('bool powerStartReady410('),source.indexOf('bool commandHandoff49('))}${method} };
+struct Context { bool profileReady41=true;Fleet fleet;ReportState47 reporting47;MainRole role;ArenaSettings arena;LowPowerState410 power410;uint64_t powerPending410=0;bool testStartReady411(uint8_t,uint32_t)const{return true;}${source.slice(source.indexOf('bool powerStartReady410('),source.indexOf('bool commandHandoff49('))}${method} };
 int main(){Context c;c.role.id=1;uint32_t now=10000;
  c.fleet.receive(gunMac(1),Packet(Telemetry,0x300),now);auto* gun=c.fleet.find(gunMac(1));
  gun->firmware=kFirmwareCode;gun->setLowPower(false);gun->gun().hasRules=gun->gun().hasRuleMode=true;gun->gun().hasAction=true;gun->gun().actionAt=now;gun->gun().actionFlags=ActionTeamConfirmed41;

@@ -24,8 +24,9 @@ test('actual Console commands own binary ACKs, fence admission/authority and exe
 #include "command_forward.h"
 #include "power_policy.h"
 #include "kit_control49.h"
+#include "test_mode411.h"
 #include "game_descriptor42.h"
-using namespace lasergame;using std::min;
+using namespace lasergame;using std::min;using std::max;
 bool failAllocation=false;
 void* operator new(std::size_t size,const std::nothrow_t&) noexcept {return failAllocation?nullptr:std::malloc(size);}
 void operator delete(void* pointer,const std::nothrow_t&) noexcept {std::free(pointer);}
@@ -60,8 +61,8 @@ void AsyncAbstractResponse::_respond(AsyncWebServerRequest* request){started=tru
 struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Sent {Mac to;Packet packet;};
 struct Radio {bool ready=true;std::vector<Sent> sent;bool send(const Mac& to,const Packet& packet){sent.push_back({to,packet});return true;}};
-struct Device {bool live=false,power=false,known=false;Mac mac;uint16_t firmware=408;uint8_t capabilities=0;struct Gun{uint32_t adminRevision=1,actionAt=0,namesRevision=1,teamsRevision=1,rulesRevision=1,defaultsRevision=1;bool hasAction=true;}data;const Gun& gun()const{return data;}bool statusFresh(uint32_t)const{return live;}bool online(uint32_t)const{return live;}bool readyForMain(uint8_t,uint32_t,uint32_t)const{return live;}bool lowPower()const{return power;}bool lowPowerKnown()const{return known;}void setLowPower(bool on){power=on;known=true;}};
-struct Fleet {static constexpr uint8_t kCapacity=48;Device devices[48];Device& target=devices[0];bool present=true;Fleet(){target.live=true;}const Device* find(const Mac& mac)const{if(!present)return nullptr;for(const auto& device:devices)if(device.live&&device.mac.valid()&&device.mac==mac)return &device;return &target;}bool anyPlaying(uint32_t)const{return false;}template<class T>bool capabilitiesFresh47(const T&,const Device&,uint32_t)const{return true;}};
+struct Device {bool live=false,power=false,known=false;Mac mac;uint16_t firmware=408;uint8_t capabilities=0;uint32_t status=0,powerRevision=0;struct Gun{uint32_t adminRevision=1,actionAt=0,namesRevision=1,teamsRevision=1,rulesRevision=1,defaultsRevision=1;bool hasAction=true;}data;const Gun& gun()const{return data;}bool statusFresh(uint32_t)const{return live;}bool online(uint32_t)const{return live;}bool readyForMain(uint8_t,uint32_t,uint32_t)const{return live;}bool lowPower()const{return power;}bool lowPowerKnown()const{return known;}bool testMode()const{return false;}void setLowPower(bool on,bool valid=true){power=on;known=valid;}uint32_t powerTicket411()const{return powerRevision;}void setPowerTicket411(uint32_t n){powerRevision=n;}bool observePower411(uint32_t n){if((n>>8)<powerRevision)return false;powerRevision=n>>8;setLowPower(n&1);return true;}};
+struct Fleet {static constexpr uint8_t kCapacity=48;Device devices[48];Device& target=devices[0];uint64_t testKnownMask411=UINT64_MAX;bool present=true;Fleet(){target.live=true;}const Device* find(const Mac& mac)const{if(!present)return nullptr;for(const auto& device:devices)if(device.live&&device.mac.valid()&&device.mac==mac)return &device;return &target;}Device* find(const Mac& mac){return const_cast<Device*>(static_cast<const Fleet&>(*this).find(mac));}bool anyPlaying(uint32_t)const{return false;}template<class T>bool capabilitiesFresh47(const T&,const Device&,uint32_t)const{return true;}};
 uint32_t clockNow=0;uint32_t millis(){return clockNow;}
 ${block('struct CommandResult41')};
 struct Context {
@@ -71,6 +72,12 @@ struct Context {
   void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;Fleet fleet;
   GameDescriptor42 descriptor42;
   Mac host=gunMac(9);LowPowerState410 power410;uint64_t powerPending410=0;uint32_t powerExpected410=0;
+  TestModeController411 test411;bool testExit411=false;
+  uint8_t powerScopeMain411=0;uint32_t powerScopeGeneration411=0;
+  bool testExitNeeded411(uint32_t)const{return false;}
+  void serviceTestMode411(uint32_t){}
+  CommandResult41 beginTestTransition411(uint8_t,uint32_t){return {409,AckBusy41,0};}
+  ${block('void syncPowerScope411(')}
   bool(*mainChangeBlocked410)()=nullptr;
   ArenaSettings arena;bool profileReady41=true;
   struct{bool active()const{return false;}}startJob44;struct{uint8_t kitTargets47[kPlayers][2]={};}reporting47;
@@ -177,7 +184,7 @@ int main(){
   }
   {
     const uint8_t reset[]={2,5,32};size=encodeControl48(bytes,sizeof(bytes),9010,ResetDevice49,0,0,reset,3,9,57);
-    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=411;main.fleet.target.capabilities=16;
     main.reserveTicket43=[](uint32_t,uint32_t& ticket){ticket=42;return true;};clockNow=0;
     AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);assert(main.commandIssued41&&!request.status);
     main.serviceCommand41(0);assert(radio.sent.size()==1&&radio.sent[0].to==kitControlMac49(2,5));
@@ -190,7 +197,7 @@ int main(){
     AsyncWebServerRequest old;admit(main,old,bytes,size);main.serviceCommand41(5);assert(old.status==409&&controlRead16(ackBody(old).data()+10)==AckUpgrade41&&radio.sent.size()==1);
   }
   for(uint32_t start:{0u,UINT32_MAX-2000}){
-    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=411;main.fleet.target.capabilities=16;
     main.reserveTicket43=[](uint32_t,uint32_t& ticket){ticket=43;return true;};clockNow=start;
     const uint8_t reset[]={2,5,48};size=encodeControl48(bytes,sizeof(bytes),9012,ResetDevice49,0,0,reset,3,9,57);
     AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(start);main.serviceCommand41(start);
@@ -207,7 +214,7 @@ int main(){
     if(!late)assert(controlRead32(ackBody(request).data()+12)==58);
   }
   {
-    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;clockNow=0;
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=411;main.fleet.target.capabilities=16;clockNow=0;
     main.fleet.target.data.hasAction=false;main.reserveTicket43=[](uint32_t,uint32_t&){assert(false);return false;};
     const uint8_t reset[]={1,5,64};size=encodeControl48(bytes,sizeof(bytes),9014,ResetDevice49,0,0,reset,3,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);assert(request.status==409&&radio.sent.empty());
   }
@@ -244,7 +251,7 @@ int main(){
     assert(request.status==(late?504:200));assert(main.powerPending410==(late?4:0));
   }
   {
-    Context follower,main;follower.selfId=1;Radio routes[2];follower.commandRadio41(routes[0]);main.commandRadio41(routes[1]);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;
+    Context follower,main;follower.selfId=1;Radio routes[2];follower.commandRadio41(routes[0]);main.commandRadio41(routes[1]);main.fleet.target.firmware=411;main.fleet.target.capabilities=16;
     main.reserveTicket43=[](uint32_t,uint32_t& ticket){ticket=44;return true;};clockNow=0;
     const uint8_t reset[]={2,5,48};size=encodeControl48(bytes,sizeof(bytes),9017,ResetDevice49,0,0,reset,3,9,57);AsyncWebServerRequest request;admit(follower,request,bytes,size);
     for(clockNow=0;clockNow<3000&&!request.status;clockNow+=20){

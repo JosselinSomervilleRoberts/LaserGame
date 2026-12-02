@@ -93,4 +93,23 @@ public class Arena48WireTest {
     assertTrue(ApiPolicy.hostId(15));assertFalse(ApiPolicy.hostId(0));assertFalse(ApiPolicy.hostId(16));
     assertEquals(15,ApiPolicy.serviceGun("lasergame-gun-15","_lasergame._tcp."));
   }
+  private static byte[] deviceControl(int operation,byte[] payload){
+    byte[] b=new byte[25+payload.length];b[0]='L';b[1]='G';b[2]='C';b[3]=4;b[8]=(byte)operation;u32(b,4,73);u16(b,10,payload.length);b[16]=15;u32(b,17,123);System.arraycopy(payload,0,b,21,payload.length);seal(b);return b;
+  }
+  @Test public void devicePowerColorAndTestControlsKeepExactScopeAndValidateNewPayloads(){
+    for(byte[] p:new byte[][]{{0},{1},{1,15,0},{2,(byte)254,1}}){ControlWire.Command c=ControlWire.decode(deviceControl(17,p));assertEquals(17,c.operation);assertEquals(0,c.target);assertEquals(15,c.expectedMainId);assertEquals(123,c.expectedMainTerm);}
+    for(byte[] p:new byte[][]{{2},{1,0,1},{1,16,1},{2,(byte)255,1},{3,1,1},{2,3,2},{1,2}})assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(17,p)));
+    assertEquals(18,ControlWire.decode(deviceControl(18,new byte[]{(byte)254,(byte)240})).operation);
+    for(byte[] p:new byte[][]{{0,16},{3,17},{3}})assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(18,p)));
+    assertEquals(19,ControlWire.decode(deviceControl(19,new byte[]{1})).operation);assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(19,new byte[]{2})));
+    for(int operation:new int[]{17,18,19}){byte[] b=deviceControl(operation,operation==18?new byte[]{3,16}:new byte[]{1});b[3]=3;seal(b);assertThrows(IllegalArgumentException.class,()->ControlWire.decode(b));}
+  }
+  @Test public void testAndIdleColorReportsRequire411AndFreshKnownFields()throws Exception{
+    byte[] b=monitor5();u16(b,14,411);for(int i=0;i<48;i++){int at=168+i*96;u16(b,at+6,411);b[at+3]=28;}
+    int at=168+15*96;u32(b,at+16,ControlWire.u32(b,at+16)|8192|16384|32768|(112L<<24));seal(b);Map<String,Object> data=MonitorWire.decode(b);
+    assertEquals(true,data.get("testMode"));Map<?,?> target=(Map<?,?>)((List<?>)data.get("devices")).get(15);assertEquals(112L,target.get("idleHue"));assertEquals(16L,target.get("hue"));assertEquals(true,target.get("testDark"));
+    byte[] old=b.clone();u16(old,14,410);seal(old);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(old));
+    byte[] unknown=b.clone();u16(unknown,at+6,410);seal(unknown);target=(Map<?,?>)((List<?>)MonitorWire.decode(unknown).get("devices")).get(15);assertNull(target.get("testMode"));assertNull(target.get("idleHue"));assertNull(target.get("testDark"));
+    for(long status:new long[]{(ControlWire.u32(b,at+16)&~8192L),(ControlWire.u32(b,at+16)&~32768L),(ControlWire.u32(b,at+16)&0xffffffL)|(1L<<24)}){byte[] invalid=b.clone();u32(invalid,at+16,status);seal(invalid);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(invalid));}
+  }
 }

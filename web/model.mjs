@@ -40,6 +40,8 @@ export function deviceState(d,mode=null) {
   if (!d.online) return 'Offline';
   if (d.protocol !== 5) return 'Update firmware';
   if (d.statusFresh === false) return 'Status stale';
+  if (d.lowPower===true) return 'Low power';
+  if (d.testMode===true) return d.kind==='target'?(d.testDark===true?'Test hit · dark':'Testing · ready'):'Testing · unlimited ammo';
   if (d.disabled===true) return 'Paused by admin';
   if (d.paused===true) return 'Player paused';
   if (d.kind === 'target') return targetLinked(d) ? 'Paired' : targetAssociated(d) ? 'Reconnecting' : 'Unpaired';
@@ -138,12 +140,12 @@ export function playerRoster(devices) {
   return [...ids].sort((a,b)=>a-b).map(id=>{const gun=observed.get(id);return gun?{...gun,seen:gun.seen!==false,unconfigured:!configured.has(id)}:{kind:'gun',id,seen:false,online:false,statusFresh:false,protocol:0,score:null,kills:null,deaths:null,age:null,mac:'',hue:0,unconfigured:!configured.has(id)};});
 }
 export function playerSignals(gun,devices) {
-  const result=[{label:'Gun'+(gun.usbConnected?' · USB':''),state:equipmentLamp(gun,ready(gun)),text:gun.receivingFirmware?deviceState(gun):gun.verifyingFirmware?'Verifying':gun.updating?'Updating':gun.monitoringPaused?'Monitoring paused':gun.seen===false?'Not seen':!gun.online?'Offline':ready(gun)?'Paired':'Unpaired',firmware:firmwareLabel(gun)}];
+  const result=[{label:'Gun'+(gun.usbConnected?' · USB':''),state:equipmentLamp(gun,ready(gun)),text:gun.lowPower===true||gun.testMode===true?deviceState(gun):gun.receivingFirmware?deviceState(gun):gun.verifyingFirmware?'Verifying':gun.updating?'Updating':gun.monitoringPaused?'Monitoring paused':gun.seen===false?'Not seen':!gun.online?'Offline':ready(gun)?'Paired':'Unpaired',firmware:firmwareLabel(gun)}];
   const kit=playerKit(gun,devices);
   for(const [index,position,field] of [[0,'Front','front'],[1,'Back','back']]) {
     const target=kit[index];
     let state='off',text=gun.monitoringPaused?'Unknown':'Not paired';
-    if(target){state=equipmentLamp(target,targetLinked(target)&&!!gun.online&&gun.statusFresh!==false&&!!gun[field]);text=target.verifyingFirmware?'Verifying':target.updating?'Updating':target.monitoringPaused?'Unknown':state==='off'?'Offline':state==='on'?'Paired':'Reconnecting';}
+    if(target){state=equipmentLamp(target,targetLinked(target)&&!!gun.online&&gun.statusFresh!==false&&!!gun[field]);text=target.lowPower===true||target.testMode===true?deviceState(target):target.verifyingFirmware?'Verifying':target.updating?'Updating':target.monitoringPaused?'Unknown':state==='off'?'Offline':state==='on'?'Paired':'Reconnecting';}
     result.push({label:position+(target?' '+target.id:'')+(target?.usbConnected?' · USB':''),state,text,targetId:target?.id,firmware:firmwareLabel(target)});
   }
   return result;

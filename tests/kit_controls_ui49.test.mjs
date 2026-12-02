@@ -11,8 +11,8 @@ import {decodeMonitor} from '../scripts/monitor-wire.mjs';
 
 const source=readFileSync('web/app.js','utf8');
 function block(name){const at=source.indexOf('function '+name+'(');assert.ok(at>=0,name);const start=source.lastIndexOf('async ',at)===at-6?at-6:at;let depth=0;const brace=source.indexOf('{',at);for(let end=brace;end<source.length;end++){if(source[end]==='{')depth++;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}assert.fail(name);}
-const gun=(id,extra={})=>({kind:'gun',id,online:true,statusFresh:true,protocol:5,firmwareCode:409,kitControls49:true,playing:0,...extra});
-const target=(id,sibling,extra={})=>({kind:'target',id,sibling,online:true,statusFresh:true,protocol:5,firmwareCode:409,kitControls49:true,...extra});
+const gun=(id,extra={})=>({kind:'gun',id,online:true,statusFresh:true,protocol:5,firmwareCode:411,kitControls49:true,playing:0,...extra});
+const target=(id,sibling,extra={})=>({kind:'target',id,sibling,online:true,statusFresh:true,protocol:5,firmwareCode:411,kitControls49:true,...extra});
 function context(extra={}){
   const elements=new Map(),calls=[];let clock=0;
   const c={devices:[gun(1),gun(2),target(5,6,{position:'Front'}),target(6,5,{position:'Back'})],meta:{mainPlayer:1,mainTerm:12,meta:{gameEnded:true}},generation:0,dataMode:'real',settingsPlayer:2,busy:false,targetKits,gunLabel,
@@ -62,7 +62,7 @@ test('reset stops on missing/ambiguous ACK, elapsed deadline, source change and 
       if(variant==='timeout'&&posts===2)throw new Error('Lost reply');
       if(variant==='scope'&&posts===1)h.c.meta.mainTerm++;
       if(variant==='deadline'&&posts===1)h.setClock(30000);
-      if(variant==='dropout'&&posts===1)h.c.devices.find(d=>d.id===5).online=false;
+      if(variant==='dropout'&&posts===1)h.c.devices.find(d=>d.id===6).online=false;
       if(variant==='game'&&posts===1)h.c.meta.meta.gameId='after';
       return {status:200,revision:10};};
     await h.c.resetAllKits();assert.equal(posts,variant==='timeout'?2:1);assert.match(h.c.byId('resetKitsStatus').textContent,/Remaining were not retried/);assert.equal(h.c.busy,false);
