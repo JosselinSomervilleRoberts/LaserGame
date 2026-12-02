@@ -1,5 +1,67 @@
 # Deployment checks
 
+## Thirteen-board update / dispatch-memory isolation · 2026-12-02
+
+The operator authorized the general upload fix, selected Main4 bootstrap and
+the remaining Targets19/20 and Guns2/3/5/7. The original job1725402142 had
+completed Targets3–8 but exhausted RAM admission before dispatching19. Those
+six targets were not reflashed. No game, pairing/rules control, USB reset,
+initializer or storage format was sent. Main remains Gun4/generation12 and
+descriptor040000000c000009 remains terminal.
+
+`dispatchMemory49` releases producer storage after TCP copies every byte,
+keeps the large-response lease through socket completion, uses compact scoped
+receiver progress and gives busy dispatch a renewable one-second read fence.
+The6000-byte reserve,12422-byte dispatch threshold,512-byte allowance and
+30-second admission bound are unchanged. Target-only batches also require the
+checked gun image's Main tier, without adding an unselected Main or changing
+target firmware. Commitsfd785bb /84d776c are separate restore points.
+
+Main job4197114181 bootstrapped through the normal protected relay, with exact
+image/reboot/full-feed recovery and the advertised capability. Remaining
+job2790123354 completed every selected receiver with reboot and build proof:
+
+| Device | Verified relay token |
+| --- | --- |
+| Main Gun4 | 1652993 |
+| Target19 /20 | 9244697 /6736156 |
+| Gun2 /3 | 13340951 /14247701 |
+| Gun5 /7 | 6552091 /349722 |
+
+Gun image593952 bytes, SHA256
+`0bd04aea0687e88d2b1c34258ce37197c93ea4d204ccf23d0572bbe1a70fc641`,
+fixedDRAM52252 /57344. Target image402304 bytes remains byte-identical:
+`14a4d650733cd249bf6772d186047ce44d1fb441083e1ae4e1feaada9ac62401`,
+fixedDRAM36480 /49152. Main verified full running MD5/size; fresh independent
+nonce probes then matched all five guns2/3/4/5/7 and eight targets3–8/19/20.
+Fingerprints are build diagnostics, not image authentication.
+
+Four fresh samples over30 seconds kept all13 online at409 and stopped. Gun3
+has finalized19/20 links; the other saved/offline/unpaired kits were untouched.
+Known gun names/factory identities and reciprocal target associations persisted.
+Target5's factory/sibling metadata remains unknown in Main's live view after
+restart (Target6 still reports sibling5); its fresh exact build proof passed.
+Unknown diagnostic samples were not counted as zero. The live profile reports
+revision17 after reboot, versus16 in the earlier cached terminal observation;
+no Apply was issued and this log does not substitute that live profile for a
+historical end profile.
+
+Main reported16224 free bytes just after bootstrap; with active monitoring and
+final probes it sampled12512–12552, maximum block7992. During a gun transfer,
+it reported8792 free and8528 maximum block, while large monitoring was refused.
+Compact replies were242–246 bytes. Three two-reader overlaps each admitted one
+monitor, rejected the competing reader as busy and retained compact status.
+A six-reader overload caused read timeouts but recovered without reboot or
+lost relay state; unlimited concurrent clients are not supported. This is
+stopped13-board acceptance, not15-player combat/RF-range/power-failure proof.
+
+504 JavaScript regressions plus native/Python, all5 local PIO environments and
+the pinned IR library passed. Tests cover scope changes after busy rejection,
+100 competing reads/fence expiry across wrap, sustained bounded OOM, delayed
+ACKs and zero/short writes through900000-byte images, cancellation, offline
+owners and ambiguous replies. Linux CI address/undefined native regressions,
+both credential build matrices, Android and macOS checks all passed.
+
 ## Two complete 4.9 kits updated · 2026-12-02
 
 The operator powered Gun1/Gun4 and targets9/16/17/18 and explicitly requested
