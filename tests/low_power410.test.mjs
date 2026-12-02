@@ -94,3 +94,42 @@ int main(){Packet p(kLowPowerCommand410,(123u<<8)|1);p.term=13;p.inSession(kLowP
  assert.match(console,/powerPending410&\(uint64_t\(1\)<<uint8_t\(device-fleet\.devices\)\)/);
  assert.match(gun,/if\(fieldConsole\.power410\.on\)/);assert.match(target,/irrecv\.disableIRIn\(\)/);
 });
+
+test('actual gun power indicator stays steady through idle, cache and receiver OTA, with LCD dark and targets unchanged',()=>{
+ const gun=readFileSync('gun/gun.ino','utf8'),runtime=readFileSync('gun/runtime41.h','utf8'),policy=readFileSync('lib/LaserGame/power_policy.h','utf8');
+ const start=policy.indexOf('class UpdateBlueTicker49'),timer=policy.slice(start,policy.indexOf('#endif',start));
+ compile('test_low_power_blue410',`
+#include <cassert>
+#include <cstdint>
+#include <functional>
+#define LOW 0
+#define HIGH 1
+const int led=15,laser=14;int blue=0,aim=1,starts=0,stops=0;std::function<void()> tick;
+void digitalWrite(int pin,int level){assert(pin==led||pin==laser);(pin==led?blue:aim)=level;}
+struct Ticker{void attach_ms(uint16_t,std::function<void()> callback){tick=callback;++starts;}void detach(){tick=nullptr;++stops;}};
+namespace lasergame{${timer}}
+struct Power{bool on=false;};struct Cache{bool active=false,receiving=false;bool busy()const{return active;}};
+struct{Power power410;Cache cache;uint32_t relayToken=0;uint8_t relayState=0;bool relaySelf=false;}fieldConsole;
+struct{bool lowPower=false;}connection;struct{void clear(){}}soundQueue41;struct{void block(){}}triggerGate42;
+struct{bool lit=true;void noBacklight(){lit=false;}void backlight(){lit=true;}}lcd;
+struct{bool sleeping=false;void sleep(){sleeping=true;}void wakeUp(){sleeping=false;}void volume(int level){assert(level==22);}}myDFPlayer;
+int volume=22;bool needRefreshAll=false;void serviceDisplay41(){}
+${block(runtime,'void gunPowerHardware410(')}
+${block(gun,'void gererAttenteDeConnexion(')}
+${block(gun,'bool showTransferStatus(')}
+int main(){
+ lasergame::blueUpdate49().start(led,100);assert(starts==1);tick();assert(blue);
+ fieldConsole.power410.on=true;gunPowerHardware410();assert(blue==HIGH&&!aim&&!lcd.lit&&myDFPlayer.sleeping&&connection.lowPower&&!tick&&stops==1);
+ for(int i=0;i<100;i++){gererAttenteDeConnexion();assert(blue==HIGH);assert(!showTransferStatus());assert(blue==HIGH&&!lcd.lit);}
+ fieldConsole.cache.active=fieldConsole.cache.receiving=true;for(int i=0;i<100;i++){assert(showTransferStatus());assert(blue==HIGH&&starts==1&&!lcd.lit);}
+ // Low-power OTA passes -1: neither update progress nor failure may darken blue.
+ lasergame::blueUpdate49().start(-1,800);lasergame::blueUpdate49().start(-1,100);lasergame::blueUpdate49().stop();assert(blue==HIGH&&starts==1);
+ fieldConsole.cache.active=fieldConsole.cache.receiving=false;fieldConsole.power410.on=false;gunPowerHardware410();assert(blue==LOW&&lcd.lit&&!myDFPlayer.sleeping&&!connection.lowPower&&needRefreshAll);
+ gererAttenteDeConnexion();assert(blue==LOW);fieldConsole.cache.active=fieldConsole.cache.receiving=true;assert(showTransferStatus()&&starts==2);tick();assert(blue==HIGH);tick();assert(blue==LOW);
+}
+`);
+ assert.match(gun,/relayReceiver\.begin\([\s\S]*?fieldConsole\.power410\.on\?-1:led/);
+ assert.match(gun,/maintenance\.begin\([\s\S]*?fieldConsole\.power410\.on\?-1:led/);
+ const target=readFileSync('plastron/plastron.ino','utf8');
+ assert.match(target,/if\(power410\.on\)/);
+});

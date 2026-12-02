@@ -1169,8 +1169,8 @@ void revivre() {
 }
 
 void gererAttenteDeConnexion() {
-  // The LCD carries pairing state; this gun's single status LED is blue OTA.
-  digitalWrite(led, LOW);
+  // Pairing is on the LCD; steady blue identifies a powered low-power gun.
+  digitalWrite(led,fieldConsole.power410.on?HIGH:LOW);
 }
 
 void affichage() {

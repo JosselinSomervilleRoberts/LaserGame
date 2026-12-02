@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 
-test('green means finalized pairing and blue is only image reception or update-Wi-Fi joining',()=>{
+test('green means finalized pairing and normal-power blue indicates image reception or update-Wi-Fi joining',()=>{
   mkdirSync('.build',{recursive:true});
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_status_led49','-'],{input:`
 #include <cassert>
@@ -20,7 +20,7 @@ int main(){for(uint32_t now=0;now<4000;now++){
 `});execFileSync('.build/test_status_led49');
   const gun=readFileSync('gun/gun.ino','utf8'),target=readFileSync('plastron/plastron.ino','utf8');
   const normal=gun.slice(gun.indexOf('void gererAttenteDeConnexion()'),gun.indexOf('\nvoid affichage()'));
-  assert.match(normal,/digitalWrite\(led, LOW\)/);assert.doesNotMatch(normal,/ledState|digitalWrite\(led, HIGH\)/);
+  assert.match(normal,/digitalWrite\(led,fieldConsole.power410.on\?HIGH:LOW\)/);assert.doesNotMatch(normal,/ledState/);
   const setup=target.slice(target.indexOf('void setup()'),target.indexOf('\nvoid loop()'));
   assert.ok(setup.indexOf('digitalWrite(kPowerLed, HIGH)')<setup.indexOf('initializeInstalledImage()'));
   const transfer=gun.slice(gun.indexOf('bool showTransferStatus()'),gun.indexOf('bool serviceMainFlash()'));
