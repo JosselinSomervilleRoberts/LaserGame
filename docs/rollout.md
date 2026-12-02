@@ -1,5 +1,55 @@
 # Deployment checks
 
+## 4.10 verified online equipment and low power · 2026-12-02
+
+The operator deliberately powered off the other equipment, leaving Guns7/9
+and Front Target3 online. Final job2522276318 explicitly selected those three,
+bootstrapped Main7 first, then verified every receiver's reboot and build.
+Main remained7/generation13/channel11 throughout; terminal descriptor
+`040000000c000009` and its policy were preserved.
+
+| Device | Verified final relay token |
+| --- | --- |
+| Main Gun7 | 8619009 |
+| Front Target3 | 1982229 |
+| Gun9 | 12947734 |
+
+The final gun image is608384 bytes, SHA256
+`74908c87ef8ed2a99cd38166789cf8e4bbfb1abacb5ec3b0ebaa0ff1afeb1743`,
+MD5`c625dabd30ae1cda40072c8bf9bc36dc`, fixedDRAM52512/57344.
+Target is407872 bytes, SHA256
+`968ef335bba2d2b1d0e50bbec37ebbf56eefe9e81fc9a7184c8ad4905456d328`,
+MD5`08f1a6cd9172a8922d1ff9ff233d8750`, fixedDRAM36652/49152.
+558 JavaScript and45 Python tests, native tests, all5 PlatformIO environments
+and the435-frame pinned IR tests passed before this final rollout.
+
+Target3 previously accepted a fresh Main7-bound build challenge while its
+cached capability authority was stale. `metadataReconcile410` now follows
+explicit Main reconciliation with bounded existing read-only metadata resync;
+the live target preflight then succeeded. Its factory MAC
+`F4:CF:A2:EF:E8:51`, physical Back4 sibling and saved owner8 were preserved.
+Earlier whole-fleet requests stopped before receiver dispatch when powered-off
+boards became unavailable. They were not silently removed or claimed updated.
+The local backend was restarted only between terminal jobs, never during a
+flash, and its verified outcomes were retained.
+
+The operator explicitly requested Low power on afterward. One scoped op17
+request713926025 received persisted application ACK200/code0/revision49.
+Fresh reports confirmed Main7, Gun9 and Target3 all at410 with lowPower=true;
+the Main's OTA/relay API and exact running-image manifest remained accessible.
+After this check Main reported14936 free bytes and10736 maximum block. No game,
+kit reset, identity rewrite or Main promotion was performed. Physical LED output,
+battery savings, IR range and active-game election remain separate bench tests.
+
+The local connection was then cleared and freshly rediscovered in Home Wi-Fi
+mode with an empty configured origin and no USB reset consent. Main7 was found
+again and the full three-board low-power feed verified. The displayed DHCP
+address at this check was192.168.1.136, not a saved required address. Future
+online equipment can use the same checked role images and Main-owned Update
+workflow; powered-off boards were not updated or switched to low power here.
+USB Target21 is not included in these radio/firmware proofs; its unrecovered
+inspection is recorded below.
+
 ## 4.10 console release · 2026-12-02
 
 Android 1.21/code 22 passed unit tests (103, no failures), lint and assembly.
