@@ -1,5 +1,49 @@
 # Deployment checks
 
+## Two complete 4.9 kits updated · 2026-12-02
+
+The operator powered Gun1/Gun4 and targets9/16/17/18 and explicitly requested
+their update and the latest Mac app. No game, pairing change, USB reset,
+initializer or storage format was used. Main remains Gun4/generation12.
+
+The first cache copy verified, but old Main's self-radio readiness blocked
+dispatch. The laptop planner now treats only the current fresh API Main as a
+local self-update, without inventing radio proof or relaxing receiver gates.
+Old firmware still had that self guard, so Gun4 bootstrapped once through its
+existing authenticated maintenance route, with exact maintenance identity,
+checked normal image, successful updater completion and fresh full-image/full-feed
+verification. No relay reboot token was claimed for that maintenance upload.
+
+All four targets and Gun1 then passed normal relay receipt and nonce-bound build
+verification. A final check exposed the first-health-after-new-kit-scope race:
+Main cleared already ACKed gun firmware/build metadata a second time, leaving
+Gun1 at unknown firmware. The `healthScope49` observer hotfix preserves metadata
+for that already-proven gun boot, keeping target/legacy boot invalidation.
+Both guns received the checked hotfix; completed targets were not reflashed.
+
+| Final device | Owner / kit | Verified relay token |
+| --- | --- | --- |
+| Gun4, Main | targets9 Front /16 Back | 15277569 |
+| Gun1 | targets17 Front /18 Back | 5462293 |
+| Target9 /16 | Gun4, reciprocal siblings | 15344664 /13598233 |
+| Target17 /18 | Gun1, reciprocal siblings | 4378134 /6724119 |
+
+Final gun image592512 bytes, SHA256
+`875f29a9adb0acc1ec03d48de8766a2e14bd79f384d00fac0ad551e7b8dfc2b3`;
+target402304 bytes, SHA256
+`14a4d650733cd249bf6772d186047ce44d1fb441083e1ae4e1feaada9ac62401`.
+Fixed DRAM remains52240 gun /36480 target; no reserve/budget increase.
+496 host regressions plus native/Python, all5 PIO builds and all CI checks passed.
+
+Four fresh monitoring samples over30 seconds kept all six at409, both kits Ready,
+all target links finalized and zero RX drops, beyond Gun1's first post-boot health
+samples. Main health sampled12096..16968 free bytes; a fresh small relay reported
+15472 free and10200 maximum block. Gun1 had18912; targets42872..42936, with2-ms
+loop gaps. These are stopped two-kit measurements, not15-player/runtime-load or
+IR-range/ghost-rate/audio acceptance. Identity, Main generation, pairings, names,
+descriptor and rule revisions stayed unchanged. Mac Rules is open; saved Lives /
+unsafe-on /Standard /120ms /hold-off was not changed or applied by the assistant.
+
 ## Offline 4.9 preparation · 2026-12-02
 
 The operator left the guns off and authorized offline reliability/IR improvements
