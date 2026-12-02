@@ -1,0 +1,49 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.lasergame.console'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.lasergame.console'
+        minSdk 29
+        targetSdk 35
+        versionCode 22
+        versionName '1.21'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('dashboard')
+    sourceSets.test.resources.srcDir '../../tests/fixtures'
+}
+def repositoryRoot = rootProject.projectDir.parentFile
+tasks.register('equipmentConfig', Exec) {
+    workingDir repositoryRoot
+    commandLine 'node', 'scripts/sync-equipment.mjs'
+    inputs.files(new File(repositoryRoot, 'config/guns.json'),
+                 new File(repositoryRoot, 'scripts/sync-equipment.mjs'))
+    outputs.files(new File(repositoryRoot, 'web/equipment-config.mjs'),
+                  new File(repositoryRoot, 'lib/LaserGame/equipment_defaults.h'))
+}
+tasks.register('lcdConfig', Exec) {
+    workingDir repositoryRoot
+    commandLine 'node', 'scripts/sync-lcd-icons.mjs'
+    inputs.files(new File(repositoryRoot, 'config/lcd-icons.json'),
+                 new File(repositoryRoot, 'scripts/sync-lcd-icons.mjs'))
+    outputs.files(new File(repositoryRoot, 'web/lcd-icons.mjs'),
+                  new File(repositoryRoot, 'lib/LaserGame/lcd_icons.h'))
+}
+tasks.register('dashboardAssets', Sync) {
+    dependsOn 'equipmentConfig', 'lcdConfig'
+    from '../../web'
+    include '*.html', '*.css', '*.js', '*.mjs'
+    into layout.buildDirectory.dir('dashboard')
+}
+tasks.register('verifyDashboardAssets', Exec) {
+    dependsOn 'dashboardAssets'
+    workingDir repositoryRoot
+    commandLine 'node', 'scripts/check-dashboard-assets.mjs', layout.buildDirectory.dir('dashboard').get().asFile.absolutePath
+}
+tasks.named('preBuild').configure { dependsOn 'verifyDashboardAssets' }
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    // Unit tests use the same JSONObject API as Android without mock-platform stubs.
+    testImplementation 'org.json:json:20240303'
+}

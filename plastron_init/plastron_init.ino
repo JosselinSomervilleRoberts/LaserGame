@@ -1,50 +1,32 @@
-// include library to read and write from flash memory
+#include <Arduino.h>
 #include <EEPROM.h>
 #include <ESP8266WiFi.h>
-#define EEPROM_SIZE 256
+#include <protocol.h>
 
-// A CHANGER
-uint8_t newMACAddress[] = {0x32, 0x32, 0x32, 0x32, 0x50, 0x14};
-uint8_t autreCibleMACAddress[] = {0x32, 0x32, 0x32, 0x32, 0x50, 0x13};
-uint8_t hue = 192;
-uint8_t position = 2;
-
-
-
-/* EEPROM STUCTURE
- *  - de 0 à 5:   MAC address
- *  - de 6 à 11:  MAC address de l'autre cible
- *  - de 12 à 17: MAC address du dernier pistolet connecté
- *  - de 18 à 23: MAC address du dernier pistolet secondaire connecté
- *  - 24: Avant ou arriere
- *  - 25: Hue valeur (en solo)
- */
-
+// EDIT before flashing. Both targets must refer to each other and share a hue.
+// Overwrites identity, pairing and saved state. IDs must be unique in 1..254.
+constexpr uint8_t kTargetId = 20;
+constexpr uint8_t kSiblingId = 19;
+constexpr uint8_t kPosition = 2; // 1 = front, 2 = back
+constexpr uint8_t kHue = 192;    // 0,32,64,96,128,160,192,224
 
 void setup() {
-  // Setup
-  EEPROM.begin(EEPROM_SIZE);
-  WiFi.mode(WIFI_STA);
-
-
-  // Mac Adress
-  Serial.print("[OLD] ESP8266 Board MAC Address:  ");
-  Serial.println(WiFi.macAddress());
-  wifi_set_macaddr(STATION_IF, &newMACAddress[0]);
-  Serial.print("[NEW] ESP8266 Board MAC Address:  ");
-  Serial.println(WiFi.macAddress());
-
-  for(int i=0; i<6; i++)
-    EEPROM.write(i, newMACAddress[i]);
-
-
-  // Mac adress de l'autre cible
-  for(int i=0; i<6; i++)
-    EEPROM.write(6+i, autreCibleMACAddress[i]);
-
-   EEPROM.write(24, position);
-    EEPROM.write(25, hue);
-  EEPROM.commit();
+  Serial.begin(115200);
+  static_assert(kTargetId >= 1 && kTargetId <= 254 && kSiblingId >= 1 && kSiblingId <= 254 && kTargetId != kSiblingId, "Invalid target pair IDs");
+  static_assert(kPosition == 1 || kPosition == 2, "Position must be 1 or 2");
+  static_assert(kHue % 16 == 0, "Hue must be a team color");
+  EEPROM.begin(256);
+  for (int i = 0; i < 256; ++i) EEPROM.write(i, 0);
+  const uint8_t self[] = {0x32,0x32,0x32,0x32,0x50,kTargetId};
+  const uint8_t sibling[] = {0x32,0x32,0x32,0x32,0x50,kSiblingId};
+  for (int i = 0; i < 6; ++i) {
+    EEPROM.write(i, self[i]);
+    EEPROM.write(6 + i, sibling[i]);
+  }
+  EEPROM.write(24, kPosition);
+  EEPROM.write(25, kHue);
+  if (!EEPROM.commit()) { Serial.println("EEPROM write failed"); return; }
+  Serial.printf("Provisioned target %u (%s), sibling %u. Upload plastron firmware next.\n",
+                kTargetId, kPosition == 1 ? "front" : "back", kSiblingId);
 }
-
-void loop() {}
+void loop() { delay(100); }

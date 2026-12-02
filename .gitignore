@@ -1,0 +1,12 @@
+.pio/
+.build/
+.local/
+.DS_Store
+__pycache__/
+config/secrets.h
+backups/
+.venv/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

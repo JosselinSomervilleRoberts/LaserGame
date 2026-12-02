@@ -1,0 +1,5 @@
+<network-security-config>
+    <!-- ESP8266 uses HTTP. Native policy permits only private same-Wi-Fi endpoints;
+         the WebView never loads remote pages or sends arbitrary network requests. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
