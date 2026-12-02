@@ -1,5 +1,39 @@
 # Deployment checks
 
+## Offline 4.9 preparation · 2026-12-02
+
+The operator left the guns off and authorized offline reliability/IR improvements
+with individual commits. No equipment was flashed, reset, paired or used to start
+a game during this work. PR1 remains open pending validation/bench feedback.
+
+Changes: match/participant-scoped bounded credit settlement without lobby warning
+spam; mode/revision-proved all-online Start; retained terminal win/lose/draw/unknown
+LCD and existing SD cues; bounded saved IR captures/hash-only decoding/LED deferral;
+selectable Adaptive, Soft-erasure and Confirmed-unsafe profiles. Manual multi-side
+Lives stops stay draws. Lost RAM ACK knowledge after reboot stays unknown.
+IR14/38kHz/33%/68ms/22.4ms gap/fire80/default120 are unchanged, with no added shot
+transmissions. Main/guns/both targets require409; explicitly select Main to
+bootstrap `irTiming49` before receivers. See [protocol](protocol.md#current-49-additions)
+and [bench comparison](bench-tests.md#ir49-comparison), including rollback limits.
+
+Local verification: full native/Python/JS host regressions passed; the pinned IR
+library passed435 legal frames across every profile, all two-bit substitutions,
+two-erasure pairs, timing bounds, noise, repeats and confirmation scope/wrap.
+All five ESP8266 environments passed the unchanged SHA-bound memory/image limits.
+Android1.19 unit tests/lint/assembly and dashboard import closure passed; macOS1.9
+build/signature verification passed. These are software tests, not RF/IR/audio,
+phone-installation, runtime-heap or ghost-rate acceptance.
+
+| Prepared role | Fixed DRAM | Image bytes | SHA256 |
+| --- | --- | --- | --- |
+| Gun4.9 | 52,240 /57,344 | 592,320 | `e2bf69309e183d1aa2a76bbed56a6684731e5c1c1b34a4e95d4564c3fbfb0ff6` |
+| Target4.9 | 36,480 /49,152 | 402,320 | `dda8a08d19ce975e59c4ad2f128d7dcc797496d9160f242cdfb6e7cf5afba002` |
+
+Private APK `output/LaserGame-1.19.apk` is versionCode20, SHA256
+`469e74232e285af07bda0d7caba13074ecbdbdaa8fd519afc5fb731d9ba8f539`.
+It verifies with the same signing certificate as the existing1.18 APK. Firmware
+and APK binaries/configuration backups are not committed or published.
+
 ## Gun 5 updated after first-use Main storage fix · 2026-12-02
 
 The operator explicitly authorized Gun 5's update. Main Gun 4 at

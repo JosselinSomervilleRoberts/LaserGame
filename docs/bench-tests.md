@@ -4,6 +4,56 @@ Host tests and builds do not prove RF range, IR/WS2812 timing, power stability,
 DHCP leases or real fleet OTA. See [deployment record](rollout.md) for checks
 actually completed. Do not mark a box merely because its host test passed.
 
+## IR49 comparison
+
+Requires explicit operator authorization, complete409 kits, charged batteries,
+same alignment/target/lighting, and the exact checked image hashes. Software
+tests cover synthetic timing/errors, not measured optical range or ghost rate.
+
+- [ ] Include Main for `irTiming49` bootstrap; confirm its full feed before the
+      selected receivers. Verify existing identities, pairings, names and volume.
+- [ ] In normal mode, compare Standard, Adaptive and Soft with identical repair
+      setting. At5/10/15/20 m, take20 deliberate shots per gun/front/back/profile;
+      revive between shots with the immunity/dedup window respected. Record
+      registered hits, wrong attribution, LED lag, RX drops and loop gap.
+- [ ] Repeat indoors and under the intended ambient light, LEDs on/off. Swap
+      only the gun first: poor performance following one gun suggests its optics
+      or driver; following one target suggests receiver/supply/environment.
+- [ ] Compare existing120/160/200-ms firing intervals without changing pulses,
+      carrier or adding repeats. Confirmed unsafe needs two identical captures
+      40–200 ms apart: isolated/slow shots are deliberately not registered.
+- [ ] In Lives + Unsafe, compare Standard-shaped unsafe and Confirmed unsafe.
+      Leave triggers untouched for10 minutes in each lighting condition; record
+      every unsolicited death. Then try remotes, isolated pulses, truncated
+      captures and continuous corrupt IR. No phantom shooter/kill award may appear.
+      A correctly shot-shaped interferer or reflected own shot can still hit;
+      a passing short test is not proof of zero future false positives.
+- [ ] Under continuous corruption, LEDs must keep advancing by wall time and
+      network servicing recover without resets. The100-ms starvation cap may
+      sacrifice a frame during the270-µs LED write; do not infer perfect reception.
+- [ ] Lose one descriptor ACK/Start report, then a target before release. All
+      online guns stay selected; no mask shrink or success with missing starts.
+      Partial dispatch failure requires explicit Stop, including prepared guns.
+- [ ] Reproduce the old Score/Lives mismatch, stop, and change lobby mode. No
+      repeated Score-ACK overlay. Final credits settle only for original match
+      participants; reboot/lost ACKs produce unknown results, not invented totals.
+- [ ] Check GAME OVER, then win/lose/draw/unknown retained10 seconds after the
+     14-second Score /2-second Lives settlement. Test both SD cues, muted volume,
+      ties, manual Lives stop with multiple surviving sides and missing reports.
+
+Receiver evidence: [Vishay TSOP382/384 datasheet](https://www.vishay.com/docs/82491/tsop382.pdf)
+documents demodulated output, roughly±5 carrier-cycle pulse-width variation,
+AGC noise/sensitivity tradeoffs and supply-ripple filtering. At38 kHz five
+cycles are about132 µs; the bounded±160-µs estimator is a testable software
+choice, not a guarantee for the unknown stock module. The
+[pinned library troubleshooting guide](https://github.com/crankyoldgit/IRremoteESP8266/wiki/Troubleshooting-Guide)
+also covers alignment, overpowering, ambient light, module-frequency mismatch
+and receiver quality. Identify the actual module and verify its own datasheet
+before hardware changes. Check optical axis/focus and driver current with
+suitable equipment; do not blindly increase current/duty or change pins/supply.
+Receiver filtering is a hardware option, not a claim that this firmware installed
+components. GPIO exposes the envelope, not carrier frequency or optical strength.
+
 ## Scoped telemetry (4.7)
 
 These checks require explicit operator authorization for updates/restarts/games.

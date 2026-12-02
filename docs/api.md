@@ -1,4 +1,17 @@
-# Game API · 4.8
+# Game API · 4.9
+
+4.9 keeps all 4.8 sizes below. Optional normalized `rules.irDecoder` is integer
+0–3 (omitted at zero); wire rules byte15 carries it. Mode3 requires Lives plus
+`unsafeIr:true`. Old presets/history default to Standard, not an implicit opt-in.
+Draft/select/save never controls hardware; Apply remains explicit. Main, guns
+and both targets must be409 before Start. `/api/relay` advertises `irTiming49`;
+only an explicitly selected Main may bootstrap it before a receiver batch.
+
+Default Start includes all online guns, even those not ready; a missing kit or
+applied mode/revision proof rejects the whole mask. Partial post-dispatch failure
+is unknown, never confirmed success, and requires explicit Stop before retrying.
+Final credit-pending reports suppress score freshness until settlement; a missing
+ACK cannot silently declare a winner. Lobby mode changes preserve old credits.
 
 Current control is LGC4/LGA4 (21/20-byte header, maximum148-byte command), IDs
 1–15 with player zero reserved. Teams0–15 are real. LGM5 retains168-byte headers

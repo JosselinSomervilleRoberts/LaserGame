@@ -67,7 +67,18 @@ Main's menu contains Disconnect, Start, Stop, Rules, Cheats, Pause, Resume
 and Exit. A follower has Disconnect, Become Main and Exit. Pause/disable has an
 explicit screen state; transfer screens and five-second errors remain serviced.
 
-## EEPROM · 768-byte gun / 256-byte target
+## EEPROM · 1152-byte gun / 256-byte target
+
+4.8/4.9 preserve the legacy gun0..767 addresses listed below, then append
+AP48 names/teams at768..923, KD48 scores at924..987 and SL48 earned credits
+at988..1075;1076..1151 remain reserved. Gun249 now holds four team bits plus
+friendly-fire bit4. The1152-byte mirror/journals migrate validated older records
+without erasing identities, pairings, custom settings or audio mappings.
+4.9 uses rules byte15 for `irDecoder`0..3 and target-state bits18..19; no new
+EEPROM allocation or per-shot/heartbeat configuration write is introduced.
+Target pairing record v2 keeps24 bytes; finalized records clear proposed/rollback
+state fields. Before4.8 rollback, Apply Standard to current/default rules and
+finish pairing so old validators can read the records.
 
 | Gun bytes | Meaning |
 | --- | --- |
@@ -76,6 +87,7 @@ explicit screen state; transfer screens and five-second errors remain serviced.
 | 18..23 | pairing commit record: marker, 32-bit token, CRC-8 |
 | 24..29 | legacy controller gun MAC (not runtime Main) |
 | 30 / 31 | player / legacy controller ID |
+| 32..47 | 4.6 optional home AP cache: tag/version, channel, BSSID, SSID tag, CRC32 |
 | 99 / 100 | visual hue / game running |
 | 189..192 | admin / invincible / unlimited ammo / rapid fire |
 | 193..197 | legacy rule mirror; byte 194 retired, never reused |
@@ -130,8 +142,9 @@ Shared new metadata on both roles:
 | 232..239 | Main record: marker, schema 1, gun ID, generation, XOR integrity |
 | 240..247 | device kind record: markers, schema 1, gun/front/back, ID, MAC class, integrity |
 | 248 | last confirmed radio channel (1..13) |
-| 249 (gun) | logical team bits 0..2, friendly-fire bit 3 |
+| 249 (gun) | 4.8 logical team bits 0..3, friendly-fire bit 4; older layout migrates once |
 | 250..253 | last successfully flashed relay job token |
+| 254..255 (gun) | volume 0–30 and marker 0x56; absent record defaults to 22 |
 
 Absent kind metadata is inferred from validated legacy MAC/position and creates
 the initial pairing records once. Corrupt or mismatched metadata fails closed;

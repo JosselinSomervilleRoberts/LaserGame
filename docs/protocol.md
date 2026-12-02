@@ -1,4 +1,57 @@
-# Radio contract v5 update envelope / firmware 4.8
+# Radio contract v5 update envelope / firmware 4.9
+
+## Current 4.9 additions
+
+New starts require Main, participant guns and both targets at 409. The 4.8
+player/team/wire/EEPROM limits below remain unchanged. Bootstrap only an
+explicitly selected Main via `irTiming49`, with verified build/reboot/full-feed
+recovery before receivers; a 409 label alone is not that capability.
+
+Rules byte15 is now `irDecoder` (0–3); bytes24–31 remain zero. Default/legacy
+zero is Standard. Target state bits18–19 carry it; the bounded state mask is
+0xfffff. Pair record v2 retains its size and validates these bits; v1 migration
+is unchanged. Mode3 is legal only with Lives + unsafe. Non-default decoder JSON
+is optional; omission means zero. The 14-bit transmitted signal is unchanged.
+
+| Decoder | Reception policy |
+| --- | --- |
+| 0 Standard | Nominal timing; CRC-5 and optional single hard-bit repair |
+| 1 Adaptive | Standard first, then median data/footer mark bias bounded to ±160 µs; adjust marks/spaces, keep CRC |
+| 2 Soft erasures | Standard first, then adaptive timing; at most two ambiguous data spaces, at most four candidates, one unique valid shot CRC |
+| 3 Confirmed unsafe | Lives + unsafe; two identical shot-shaped raw words 40–200 ms apart, bound to owner/full pairing token/match |
+
+Erasure recovery never stacks single hard-bit repair. Pairing remains Standard,
+strict CRC with no repair. Complete envelope means exactly32/33 raw entries,
+valid leader/data marks/footer and optional idle gap; repeat/overflow reject.
+Unsafe bypasses CRC/attribution, not those envelope checks. Mode2 can retain up
+to two uncertain spaces in unsafe reception, but not an uncertain mode bit.
+Neither lost pulses nor carrier frequency can be reconstructed from this GPIO.
+Confirmed mode adds no IR transmissions; isolated/slow shots intentionally miss.
+Matching remote/noise envelopes and reflected own shots remain possible in unsafe.
+
+The pinned library has only hash decoding enabled on targets; the application
+reads one fresh immutable40-entry saved capture. No header search/noise-floor
+mutation or general remote decoder sweep. A nine-pixel (~270-µs) LED write
+normally uses a gap, with100-ms maximum deferral under continuous noise; this
+can sacrifice a corrupt frame rather than freeze animation/network servicing.
+
+Stats24 tag bit25 marks pending earned-credit delivery, without increasing the
+24-byte frame. Bit24 retains shot knowledge. Settlement true→false at the same
+observation revision is monotonic; delayed pending duplicates cannot undo it.
+Credit16 is accepted only for original same-match participants and ACKs after
+persistence. Final transmission settlement is bounded to12 seconds after play;
+lobby mode changes never discard that match's credit. Missing settlement stays
+unknown for results. Warning overlays occur only while playing, once per revision.
+
+Default Start selects every online gun, not just ready guns, with explicit
+applied mode/revision proofs and the existing persisted descriptor barrier.
+Post-dispatch radio loss remains a visible partial/unknown failure requiring
+explicit Stop; it is not an atomic RF guarantee. Terminal results freeze team
+membership, wait14 seconds Score /2 Lives, then hold10 seconds with win/lose SD
+cues. Unknown data cannot manufacture a winner or replay a cue after reboot.
+
+Rollback: Apply Standard to current/default rules and finish pairing before
+4.8 installation; old validators reject nonzero byte15. Preserve journals.
 
 ## Current 4.8 contract
 

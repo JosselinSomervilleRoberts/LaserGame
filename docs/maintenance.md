@@ -113,8 +113,8 @@ and SDK staging checks. Job phase boundaries are journaled, not byte ticks.
 Configuration commits validate factory binding, immutable identity, generation
 and CRCs, write/verify the inactive bank with a final commit marker, then replace
 the mirror. The active copy is never erased. Boot restores an interrupted mirror
-before reading identity. Guns store 768 bytes; targets remain 256, and old
-256-byte gun records migrate without moving legacy audio/identity/score bytes.
+before reading identity. Guns store 1152 bytes; targets remain 256, and old
+256/768-byte gun records migrate without moving legacy audio/identity/score bytes.
 Unknown non-empty banks are not formatted. If the very first ownership write
 is interrupted, the original mirror remains intact but writes are blocked until
 inspection. A valid owned bank permits recovery of an interrupted inactive bank.

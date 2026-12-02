@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.3 and Android/macOS console 1.8. Deployment and
+Current code is firmware 4.9, Android console 1.19 and macOS shell 1.9. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -55,6 +55,14 @@ Ethernet or a second Wi-Fi adapter. Gun Wi-Fi itself has no internet.
 
 ## Pair and play
 
+4.9 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
+teams, IDs 0–15. Existing physical IDs/names are not renumbered. IR remains
+14 bits with the same 68-ms command and 80-ms minimum firing interval.
+Main, every participating gun and both targets must run 409. Use an explicitly
+selected Main in IDs 1–9 for the first upgrade of old assembled equipment;
+old boards cannot accept Main IDs 10–15. Afterwards any of the 15 guns can
+be Main and still play. The registry holds 48 boards (45 kit devices + 3 spares).
+
 - Aim an idle gun at either ready target and pull the trigger. Both targets
   link directly to the gun; their sibling IDs remain fixed.
 - The gun remembers the last complete kit. Reboots and ordinary radio loss do
@@ -88,16 +96,64 @@ starting; team, name, colour and shared-rule edits can change during a round wit
 resetting scores, lives, ammo or timers. Mode changes are lobby-only.
 Score/Lives switches select a draft without a confirmation prompt; Apply sends
 it. Duration or number of lives appears above a divider, shared rules below.
-Score mode is timed with unlimited respawns by default;
+Score mode is timed with unlimited respawns, regardless of any older saved lives count;
 Lives mode starts with five total lives and no timer. Each accepted hit is lethal:
 there is no HP or base-return game mechanic. Defaults: 8 s respawn, 2 s reload,
-120 ms shots, capacity 40, attacker kill points +100 and victim death points −50
+120 ms default shots (80 ms minimum in 4.4), capacity 40, attacker kill points +100 and victim death points −50
 on either side. Friendly kills cost 50. Price edits never rewrite earlier scores.
 Hold to fire repeats at the selected interval; it sits beside Fire interval.
 Unlimited sits beside Ammo capacity and disables that input without losing its
-value. The fire floor follows the pinned NEC command period plus servicing margin.
-Start requires Main, participant guns and both targets on 4.3 with confirmed
+value. IR14 retains NEC's 560-µs pulses and 22.4-ms minimum gap; a 68-ms command
+plus 12 ms of servicing margin sets the 80-ms fire floor. Saved rules are not sped up.
+Volume is per gun: choose Volume in its button menu, or use Set volume in its
+equipment card. Blue/black adjust, trigger saves, red cancels; 0 mutes all sounds
+and 30 is maximum. The saved level survives reboot. UI volume is an explicit
+draft/Apply operation, not a fabricated live report.
+The All volume control in Equipment/Game applies a saved level to every fresh
+online compatible gun, sequentially, and lists unavailable guns. It never
+silently retries a failed command. Each gun's menu/card still has its own control.
+Rules also offers **Repair one IR bit** (on in new factory rules/presets). It can recover a single
+flipped bit, rejects two-bit errors, but can miscorrect three or more; do a
+controlled range test before using it in competitive games. Existing saved choices
+and historical records are preserved, including Off. Pairing remains
+strict. In 4.9, **Unsafe IR mode** remains Lives-only but requires a complete,
+shot-shaped IR14 envelope. Lone pulses, truncated frames, repeats, overflow and
+long household-remote frames no longer remove lives. CRC/attribution are still
+bypassed: interference with a matching envelope and reflected own shots can
+still remove lives. Victim deaths count, but no attacker, kill credit or
+confirmation sound is fabricated. Owner/match checks and the 600-ms cap remain.
+
+**IR decoder** is a separate draft rule: Standard (0), Adaptive timing (1),
+Soft CRC erasures (2), or Confirmed unsafe (3). Adaptive estimates bounded
+sensor timing bias; Soft recovers up to two ambiguous spaces only with a unique
+valid shot CRC, without stacking hard-bit repair. Neither guesses missing pulses.
+Confirmed unsafe needs Lives + Unsafe and two identical shot-shaped captures
+40–200 ms apart; isolated or slower shots may miss. No option repeats shots or
+changes carrier, frame length, fire floor or Wi-Fi traffic. Start with Adaptive,
+then compare Soft; use Confirmed unsafe to test the sensitivity/ghost-hit tradeoff.
+The demodulated receiver cannot measure carrier frequency. See the
+[controlled comparison and hardware checks](docs/bench-tests.md#ir49-comparison).
+
+Start requires Main, participant guns and both targets on 4.9 with confirmed
 settings.
+The laptop/app selects all online guns, including unready ones, and sends that
+exact mask. Main rejects the whole start
+if any selected kit is no longer ready; it never silently substitutes a smaller
+group. Each selected gun must acknowledge its persisted game descriptor before
+any Start is sent. Start then retries idempotently, with a ten-second total
+deadline and fresh playing/revision reports required for success. Cancel start
+closes that same game, including idle prepared guns. Missing IDs are shown on
+timeout; a partial/uncertain start is never automatically rolled back or replayed.
+Radio loss after dispatch can still cause a partial start; it is a failed/unknown
+transaction, never reported as everyone started. Stop it explicitly before retrying.
+
+Credit delivery is scoped to the original participants and match, not current
+lobby mode. Missing ACKs use bounded background bursts with at most one warning
+per revision while playing; lobby retry overlays are gone. After persisted Stop,
+the gun shows GAME OVER, waits for final reports (14 s Score / 2 s Lives), then
+holds YOU WIN, YOU LOSE, DRAW or unknown results for 10 s. Existing PowerUp1 /
+PowerDown1 SD cues identify win/lose; missing or unsettled scores cannot invent
+a winner. Networking stays serviced throughout. Reboot does not replay the cue.
 
 **Teams → Free for all** assigns a different team to each configured gun in the
 lobby. All selected guns must be online, current and synchronized; offline guns
@@ -121,6 +177,21 @@ shares their row. Team cards show Score or Lives above the value, K/D and accura
 and fresh-player coverage at the bottom. The player editor keeps labels and values
 inline on desktop and uses one diagnostic column on phone.
 
+**Game → Stats over time** compares all teams, one team, all players or one player.
+It shows Score (Lives remaining in Lives mode), kills, deaths and accuracy with
+a shared time cursor. Hover/tap a graph or use Inspect time; expand the value
+table for exact measurements. Player lines use team colour and distinct dashes.
+Team accuracy is total kills divided by total known shots, not averaged percentages.
+Offline/unknown reports leave gaps rather than zero scores or fabricated accuracy.
+
+Recording reuses the console's existing reports: no extra gun polling or radio
+traffic. Keep the dashboard open. Time begins at its first report, not an invented
+match start, and includes pauses. Samples start every two seconds; long games
+are downsampled to 120 points while preserving the beginning and latest point.
+Completed recordings are saved with local History on laptop/Mac or Android.
+Reloading during a game starts a new observation window; older results without
+samples show No timeline recorded. Demo graphs are explicitly simulated.
+
 Running rounds do not depend on Main or a laptop. Scores remain local and
 peer-to-peer. A restarted participant recovers its countdown from a live gun in
 the same round, without resetting lives or scores. If no live clock survives,
@@ -128,7 +199,39 @@ the countdown is unknown—not restarted from a full duration.
 Only participants included at Start can reconnect to that round. A new or
 previously unselected gun cannot join an ongoing game yet.
 
+The LCD's right-hand 2×2 area shows Main star / follower link or cross at top
+left, home Wi-Fi at top right, hosting gun Wi-Fi at bottom right, and an ongoing
+game wheel or idle dot at bottom left. The wheel freezes during global pause.
+Menus show Start or Stop, never both, and only a valid Pause or Resume. Game-state
+changes close a pending menu to avoid turning an old selection into another action.
+Only Main joins home Wi-Fi. 4.6 remembers its verified access-point BSSID/channel
+in the configuration journal and reconnects after reboot without scanning or
+retuning an active arena. First connect in the lobby once to populate the cache.
+Scans expire in 8 seconds, association attempts in 15, with 20-second retries.
+A changed router channel still requires stopping the game before retuning.
+
 ## Update equipment
+
+For 4.9, explicitly include Main once to bootstrap `irTiming49`, verify its
+exact image/reboot and fresh full feed, then update the selected receivers.
+Saved rules default to Standard; decoder options require complete 409 kits.
+Before reverting to 4.8, Apply Standard to both current/default rules and finish
+any pairing transaction. 4.8 cannot read a nonzero decoder byte. Never erase
+identity/pairing/configuration to downgrade. Builds are prepared, not field-tested.
+
+4.8 expands gameplay compatibility: every played gun/front/back kit
+must be on 408. Select Main in the batch so its `arena15V1` decoder
+upgrades first; old boards still use the preserved discovery/OTA envelope for
+updating. No old-game transmit fallbacks or 32-bit IR decoder remain. Saved
+identities, profiles, pairings and history are preserved. Stats are bundled;
+RGB/credit stop after scoped ACKs; state rides the slower heartbeat. See the
+[current packet layouts](docs/protocol.md#current-48-contract).
+The scoped-telemetry hotfix reports paired targets through their gun, ACKs
+unchanged metadata instead of refreshing it, and groups slower health samples.
+Heartbeat remains 500 ms in-game / one second in the lobby. Its quiet match
+budget is 680 ESP-NOW packets/minute per kit, excluding events and network
+overhead—not a hardware measurement. Include Main to bootstrap its
+`scopedTelemetryV1` decoder before receivers, including older 407 builds.
 
 For initial installation or validated recovery, use data USB for the gun or
 target. Connect
@@ -155,13 +258,24 @@ reboot and full monitoring feed, then continues the originally selected receiver
 Receiver-only selection cannot bootstrap an older Main; include Main explicitly.
 The first policy migration advances Main's generation once. Success requires
 the same host, matching flash/job token and expected firmware; an unrelated
-Main change is not accepted. IR version 2 deliberately rejects older shots, so
-complete the gun/front/back rollout before playing a 4.3 game.
+Main change is not accepted. For the 4.4 IR change, update targets first, then
+guns (Main last). Updated targets still receive 4.3 IR during this transition;
+4.3 targets cannot receive 4.4's shorter frames. Complete every gun/front/back
+kit before starting a 4.4 game. No identity, radio format or settings migration
+is needed. See [the exact IR format](docs/protocol.md#ir-hits-and-scores).
 No per-device laptop Wi-Fi switching. Failures stop the queue and have
 clickable error details.
 The Android app controls games; firmware-file uploads run on the laptop.
-Guns skip only after a fresh, matching version/build fingerprint; the 4.3 label
-alone cannot distinguish older hotfixes. Main relays its exact running gun image
+For 4.5, include an older Main in the selection. It updates first to install
+the repaired TCP image streamer; then the original receivers update sequentially.
+This does not advance generation or erase identity/pairing. Later batches skip
+exactly matching builds and keep a compatible Main last. No gun/target may be
+left on an older version within a kit used for a new 4.5 game.
+Guns and targets skip only after a fresh, matching version/build fingerprint;
+version labels alone cannot distinguish older hotfixes. Target build verification
+needs the new 4.4 Main capability; include Main once if it needs that upgrade.
+The batch then verifies the original targets without flashing ones already current.
+Main relays its exact running gun image
 directly when it matches, or reuses a verified role cache across batches.
 The console separates cache copying from flashing and reports KB/s and remaining
 time. Older Main builds need one selected Main upgrade to enable these checks.
@@ -177,13 +291,13 @@ and 9; there is no Angela entry. Hardware IDs are not renumbered.
 
 To add a real Gun 6, append `{"id":6,"name":"DARRYL"}` to the existing `guns`
 list, then refresh the dashboard and rebuild the app/firmware when needed.
-IDs must be unique and in **1–9**, the current protocol capacity. Names use
+IDs must be unique and in **1–15**. Names use
 1–7 uppercase letters, digits, spaces, `_` or `-`. Use the documented initial
 provisioning procedure to assign a unique ID to a genuinely new board.
 
 The preview, host tests, PlatformIO and Android build regenerate the shared
 defaults automatically. Do not hand-edit `web/equipment-config.mjs` or
-`lib/LaserGame/equipment_defaults.h`. The packed profile still has nine slots;
+`lib/LaserGame/equipment_defaults.h`. The packed profile has fifteen slots;
 unused slots are reserved, not removed from radio/EEPROM layouts. Existing
 custom names remain authoritative and can be changed in the player editor.
 An observed gun absent from the file is still shown as unregistered equipment;
@@ -264,7 +378,8 @@ independently without disabling IR or game scoring.
 
 `make test` covers validation, lost/reordered packets, pairing/reboots, role
 conflicts, clock recovery, scoring, USB framing and dashboard/update failures.
-Build all five firmware environments. Android:
+Build all five firmware environments, then `make test-ir-library` to exercise
+the pinned IR send/decode implementation. Android:
 `./android/gradlew -p android testDebugUnitTest lintDebug assembleDebug`
 with JDK 17 and SDK 35.
 
@@ -276,6 +391,43 @@ Reports bind measurements to the exact binary and ELF SHA256. Wi-Fi and checked
 USB uploads refuse missing, stale or failed reports. Do not relax a limit to pass
 a regression or lower the 6,000-byte network reserve. Main OTA success also
 requires its fresh full feed, not just a small reboot/status reply.
+
+The 48-device inventory caches existing reports; it does not open 48 sockets or
+add radio polling. Common identity/status/diagnostic data has 48 entries, while
+score/rules/clock/action data has only 15 gun entries. On ESP8266 those tables
+use 5,604 bytes; fleet bookkeeping/build identities bring that to 6,064, plus
+716 bytes of boot/token ordering. Settings datasets allocate only while pending,
+and deferred HTTP field snapshots only while their request is owned. USB line
+storage allocates 512 bytes only for an active request/reply; its 511-byte request
+limit and 1,024-byte UART ring are unchanged. Command buffers hold the largest
+supported frame (57 bytes). Compact diagnostic timestamps retain separate
+freshness validity and full-width offline checks, so clock wrap cannot revive
+old readings. The current gun build uses 52,240 fixed bytes, 5,104 below its
+unchanged 56-KiB cap. This is
+static fit, not a measurement of live free heap, fragmentation or RF range.
+
+Fleet-memory hotfixes bound SDK TX peers to six, with at most four pending
+sends each, and serialize large HTTP bodies. This is a transmit cache, not a
+six-device roster. The 48-entry registry keeps every diagnostic; host tests
+exercise 36/48 devices and overlapping reads. Include Main once in an update
+selection to install the `fleetMemoryV2` tier before receiver updates. Live
+fleet/heap acceptance is still required. The current game protocol has fifteen
+gun slots; the 48-device registry and six-peer SDK cache are separate limits.
+
+The runtime-memory/traffic tier (`runtimeMemoryV3`) frees cache-copy workspace
+outside copying, bounds inactive HTTP sockets and immediately releases failed
+response bodies. It also removes steady pairing-finalization traffic while
+keeping the 500-ms playing / 1,000-ms lobby heartbeat, three-second link deadline
+and immediate state changes. The quiet kit budget is 680 packets/minute playing;
+this is source-derived, not a hardware measurement.
+Gun APs remain available, with 250-ms beacons. Target strip drive defaults to
+180/255; colours/animations are unchanged but brightness is lower. Adjust these
+defaults in [power_policy.h](lib/LaserGame/power_policy.h); 255 restores the old
+strip drive. Battery life and home-Wi-Fi latency still require bench measurements.
+Target fixed DRAM is 36,480 bytes. IR uses an immutable 40-entry saved capture,
+hash-only library decoding and bounded per-capture work. LEDs normally wait for
+an IR gap, but continuous noise can defer a 270-µs frame by no more than 100 ms;
+animation position follows time instead of lagging behind queued steps.
 
 GitHub Actions runs the same host regressions, all five ESP8266 environments
 without credentials and with public dummy configuration, and Android unit
