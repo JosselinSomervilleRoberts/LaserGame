@@ -26,7 +26,7 @@ test('actual Main preflight refuses a missing selected kit before writes; Start 
 #include "settings_wire.h"
 using namespace lasergame;
 #define F(value) value
-struct String:std::string{using std::string::string;String(const std::string& value):std::string(value){}template<class T,typename std::enable_if<std::is_integral<T>::value,int>::type=0>String(T value):std::string(std::to_string(value)){} };
+struct String:std::string{using std::string::string;String(const std::string& value):std::string(value){}template<class T,typename std::enable_if<std::is_integral<T>::value,int>::type=0>String(T value):std::string(std::to_string(value)){}bool startsWith(const char* prefix)const{return find(prefix)==0;} };
 struct ApiResult{uint16_t status;String body;};uint32_t clockNow=10000;uint32_t millis(){return clockNow;}
 struct Context;Context* current;int writes=0,captures=0;
 bool saveDescriptor(bool,uint16_t,uint16_t);bool ticket(uint32_t minimum,uint32_t& value){++writes;clockNow+=20;value=minimum+1;return true;}
@@ -42,16 +42,17 @@ struct Context{Fleet fleet;ReportState47 reporting47;MainRole role;ArenaSettings
  ${block(source,'bool queueCommand(')}
  ${block(source,'bool next(')}
  ${block(source,'ApiResult matchAction(')}
+ ${block(source,'ApiResult controlAction(')}
 };
 bool saveDescriptor(bool start,uint16_t match,uint16_t mask){++writes;clockNow+=50;auto& d=current->descriptor42;if(start){d.id=(uint64_t(current->role.id)<<56)|(8ull<<24)|1;d.match=match;d.participants=mask;d.allTeams=true;d.ended=false;}else d.ended=true;return true;}
 Mac target(uint8_t id){Mac result=gunMac(1);result.bytes[4]=0x50;result.bytes[5]=id;return result;}
-void addGun(Context& c,uint8_t id){c.fleet.receive(gunMac(id),Packet(Telemetry,0x300),clockNow);auto* d=c.fleet.find(gunMac(id));d->firmware=408;d->gun().hasAction=true;d->gun().actionAt=clockNow;d->gun().actionFlags=ActionTeamConfirmed41;d->gun().adminRevision=d->gun().globalRevision=1;d->gun().namesRevision=c.arena.namesRevision();d->gun().teamsRevision=c.arena.teamsRevision();d->gun().rulesRevision=c.arena.rulesRevision();d->gun().defaultsRevision=c.arena.defaultsRevision();d->mainPlayer=c.role.id;d->mainGeneration=c.role.generation;d->onlineSince=clockNow-2000;d->capabilitiesAt=clockNow;}
-void kit(Context& c,uint8_t gun,uint8_t front){for(uint8_t i=0;i<2;i++){c.fleet.receive(target(front+i),Packet(Telemetry,(uint32_t(gun)<<16)|(1u<<8)|(1u<<11)|(uint32_t(i)<<9)),clockNow);c.fleet.find(target(front+i))->firmware=408;}}
+void addGun(Context& c,uint8_t id){c.fleet.receive(gunMac(id),Packet(Telemetry,0x300),clockNow);auto* d=c.fleet.find(gunMac(id));d->firmware=kFirmwareCode;d->gun().hasRules=d->gun().hasRuleMode=true;d->gun().livesMode=c.arena.rules().livesMode();d->gun().hasAction=true;d->gun().actionAt=clockNow;d->gun().actionFlags=ActionTeamConfirmed41;d->gun().adminRevision=d->gun().globalRevision=1;d->gun().namesRevision=c.arena.namesRevision();d->gun().teamsRevision=c.arena.teamsRevision();d->gun().rulesRevision=c.arena.rulesRevision();d->gun().defaultsRevision=c.arena.defaultsRevision();d->mainPlayer=c.role.id;d->mainGeneration=c.role.generation;d->onlineSince=clockNow-2000;d->capabilitiesAt=clockNow;}
+void kit(Context& c,uint8_t gun,uint8_t front){for(uint8_t i=0;i<2;i++){c.fleet.receive(target(front+i),Packet(Telemetry,(uint32_t(gun)<<16)|(1u<<8)|(1u<<11)|(uint32_t(i)<<9)),clockNow);c.fleet.find(target(front+i))->firmware=kFirmwareCode;}}
 int main(){Context c;current=&c;c.role.id=9;c.role.generation=8;addGun(c,9);addGun(c,2);addGun(c,5);kit(c,2,1);kit(c,5,3);
  assert(c.matchAction("start",6).status==409&&c.startRejected44==4&&writes==0&&!c.descriptor42.valid());
  assert(c.matchAction("start",0x4000).status==409&&c.startRejected44==0x4000&&writes==0&&!c.descriptor42.valid());
  assert(c.matchAction("start").status==409&&c.startRejected44==256&&writes==0&&!c.descriptor42.valid()); // Unpaired online Main cannot be silently skipped.
- c.fleet.find(target(4))->firmware=403;assert(c.matchAction("start",18).status==409&&c.startRejected44==16&&writes==0);c.fleet.find(target(4))->firmware=408;
+ c.fleet.find(target(4))->firmware=403;assert(c.matchAction("start",18).status==409&&c.startRejected44==16&&writes==0);c.fleet.find(target(4))->firmware=kFirmwareCode;
  const uint32_t oldLoopTime=clockNow;
  assert(c.matchAction("start",18).status==202&&writes==2&&c.startJob44.participants==18&&c.descriptor42.participants==18);
  for(const auto& entry:c.commands.items)assert(!entry.remaining);
@@ -59,7 +60,7 @@ int main(){Context c;current=&c;c.role.id=9;c.role.generation=8;addGun(c,9);addG
  assert(c.matchAction("start",18).status==409&&writes==2);
  Packet reply(DescriptorAck42,uint32_t(c.descriptor42.id));reply.term=8;reply.inSession(42);
  assert(c.startJob44.acknowledge(gunMac(2),reply,clockNow));assert(c.startJob44.acknowledge(gunMac(5),reply,clockNow));
- c.fleet.find(target(4))->firmware=403;clockNow+=60;assert(!c.next(clockNow,outgoing)&&!c.startJob44.dispatched);c.fleet.find(target(4))->firmware=408;
+ c.fleet.find(target(4))->firmware=403;clockNow+=60;assert(!c.next(clockNow,outgoing)&&!c.startJob44.dispatched);c.fleet.find(target(4))->firmware=kFirmwareCode;
  assert(c.next(clockNow,outgoing)&&outgoing.packet.idMessage==Game&&outgoing.to==gunMac(2));
  auto* started=c.fleet.find(gunMac(2));started->match=42;started->status|=1u<<10;started->gun().globalRevision=c.startJob44.ticket;started->statusAt=clockNow;
  assert(c.matchAction("stop").status==202&&!c.startJob44.active()&&c.descriptor42.ended);
@@ -69,6 +70,16 @@ int main(){Context c;current=&c;c.role.id=9;c.role.generation=8;addGun(c,9);addG
  assert(high.matchAction("start",0x4200).status==409&&high.startRejected44==0x200&&writes==before);
  assert(high.matchAction("start",0x4000).status==202&&high.startJob44.participants==0x4000&&high.descriptor42.participants==0x4000);
  assert(high.next(clockNow,outgoing)&&outgoing.to==gunMac(15)&&outgoing.packet.idMessage==Game);
+ Context controls;current=&controls;controls.selfId=controls.role.id=9;controls.role.generation=8;addGun(controls,9);addGun(controls,2);kit(controls,2,21);
+ assert(controls.controlAction("2","lights-off").status==202);
+ assert(controls.commands.items[1].packet.idMessage==LightsRule&&(controls.commands.items[1].packet.value&255)==128);
+ controls.commands.items[1].remaining=0;assert(controls.controlAction("2","lights-on").status==202);
+ assert((controls.commands.items[1].packet.value&255)==129);controls.commands.items[1].remaining=0;
+ auto* playing=controls.fleet.find(gunMac(2));playing->match=42;playing->status|=1u<<10;
+ assert(controls.controlAction("2","stop").status==202);
+ assert(controls.commands.items[1].packet.idMessage==Game&&(controls.commands.items[1].packet.value&255)==0x82&&controls.commands.items[1].packet.session()==42);
+ controls.commands.items[1].remaining=0;playing->status&=~(1u<<10);
+ assert(controls.controlAction("2","start").status==202&&controls.startJob44.participants==2);
 }`);
 });
 test('actual idle cancellation persists a terminal descriptor without changing scores/identity; Start commit failure cannot report playing',()=>{

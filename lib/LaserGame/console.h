@@ -2166,10 +2166,10 @@ class Console {
       return apiError(409, F("Firmware update in progress"));
     if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     Packet packet;
-    if (start)
+    if (start) {
       packet = Packet(Game, 1).inSession(matchForStart(millis()));
       if(!packet.session())return apiError(409,F("Fresh match ID unavailable"));
-    else if (action == "stop") {
+    } else if (action == "stop") {
       const auto* device = fleet.find(gunMac(player));
       packet = Packet(Game, 2).inSession(device ? device->match : 0);
     } else if (action == "lights-on")
