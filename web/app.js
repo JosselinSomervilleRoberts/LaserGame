@@ -141,7 +141,7 @@ function selectView(view) {
   document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('active',button.dataset.view === view));
   byId('pageTitle').textContent = {scores:'Equipment',game:'Game',history:'History',debug:'Device debug',guide:'Guide'}[view];
   byId('matchButton').hidden = !['scores','game'].includes(view);if(view==='history'&&dataMode==='real')loadHistory();
-  for(const id of ['teamsButton','rulesButton','clearCheats','synchronizeGame'])byId(id).hidden=!['scores','game'].includes(view);
+  for(const id of ['teamsButton','rulesButton','clearCheats','synchronizeGame','resetKits'])byId(id).hidden=!['scores','game'].includes(view);
   renderStats();
 }
 function renderStats(){
@@ -352,16 +352,14 @@ function kitResetPlan(equipment,mainPlayer,minimum=409){
   return plan;
 }
 function updateKitMaintenanceAccess(){
-  byId('kitMaintenance').hidden=!['scores','game'].includes(currentView);
+  byId('resetKits').hidden=!['scores','game'].includes(currentView);
   let reason='';try{kitResetPlan(devices,meta.mainPlayer,dataMode==='demo'?408:409);}catch(error){reason=error.message;}
   if(!reason&&meta.kitControls49!==true)reason='Main needs the kit-controls update';
   byId('resetKits').disabled=!canConfigure42()||meta.kitControls49!==true||!maintenanceStopped()||!!reason;
-  byId('resetKits').title=reason||(!maintenanceStopped()?'Stop the game before resetting kits':'Forget online gun–target pairings; keep physical identities');
-  const status=byId('resetKitsStatus');if(!busy&&(!status.textContent||status.textContent.startsWith('Forgets')||status.textContent===status.dataset?.reason)){
-    status.textContent=reason||'Forgets online kit pairings and restores distinct idle colors. IDs, siblings, names and history are kept.';
-    if(status.dataset)status.dataset.reason=reason;
-  }
+  byId('resetKits').title=!maintenanceStopped()?'Stop the game before resetting kits':meta.kitControls49!==true||devices.some(d=>d.online&&d.kitControls49!==true)?'Update connected firmware to enable kit reset':reason||!feedHealthy?'Waiting for equipment reports':'Forget online gun–target pairings; keep physical identities';
+  const status=byId('resetKitsStatus');status.hidden=!status.textContent||!['scores','game'].includes(currentView);
 }
+function resetKitStatus(text){const status=byId('resetKitsStatus');status.textContent=text;status.hidden=!text||!['scores','game'].includes(currentView);}
 function maintenanceScopeCurrent(scope){return scope.generation===generation&&scope.mode===dataMode&&scope.mainPlayer===meta.mainPlayer&&scope.mainTerm===meta.mainTerm&&(!scope.gameId||scope.gameId===meta.meta?.gameId)&&maintenanceStopped();}
 function mainFollowReport(scope,selectedMain,snapshot){
   const expectedHost=['gun','usb'].includes(scope.routeKind)?scope.hostPlayer:selectedMain;
@@ -372,10 +370,10 @@ async function resetAllKits(){
   if(byId('resetKits').disabled)return;
   const scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,
     ...(meta.meta?.descriptorKnown===true?{gameId:meta.meta.gameId}:{})},done=[];
-  let plan;try{plan=kitResetPlan(devices,scope.mainPlayer,dataMode==='demo'?408:409);}catch(error){byId('resetKitsStatus').textContent=error.message;return;}
+  let plan;try{plan=kitResetPlan(devices,scope.mainPlayer,dataMode==='demo'?408:409);}catch(error){resetKitStatus(error.message);return;}
   const offline=[...new Set([...devices.filter(d=>!d.online&&['gun','target'].includes(d.kind)).map(d=>(d.kind==='gun'?'G':'T')+d.id),...plan.unreachable.map(id=>'T'+id)])];
   if(!confirm('Reset '+plan.length+' online devices and forget their gun–target pairings? IDs, physical siblings, names and history stay unchanged.'+(offline.length?' Offline devices stay unchanged: '+offline.join(', '):'')))return;
-  if(!maintenanceScopeCurrent(scope)){byId('resetKitsStatus').textContent='Source, Main or game changed; nothing was reset';return;}
+  if(!maintenanceScopeCurrent(scope)){resetKitStatus('Source, Main or game changed; nothing was reset');return;}
   const deadline=Date.now()+30000;busy=true;render();
   try{for(const item of plan){
     if(!maintenanceScopeCurrent(scope)||Date.now()>=deadline)throw new Error('Reset scope changed or deadline expired');
@@ -383,9 +381,9 @@ async function resetAllKits(){
     if(!device?.online||device.statusFresh===false)throw new Error('Selected equipment went offline');
     const ack=await requestPacked('resetDevice',{...item,mainPlayer:scope.mainPlayer,mainTerm:scope.mainTerm},Math.max(1,Math.min(5000,deadline-Date.now())));
     if(!maintenanceScopeCurrent(scope)||Date.now()>=deadline||ack.status!==200||!Number.isInteger(ack.revision)||ack.revision<1)throw new Error('Last reset is not confirmed');
-    done.push((item.deviceKind==='gun'?'G':'T')+item.deviceId);byId('resetKitsStatus').textContent='Reset '+done.length+'/'+plan.length+' · '+done.join(', ');
-  }byId('resetKitsStatus').textContent='Online reset confirmed: '+done.join(', ')+(offline.length?' · Unreachable unchanged: '+offline.join(', ')+' (no automatic reset on return)':'');
-  }catch(error){byId('resetKitsStatus').textContent=error.message+' · Confirmed: '+(done.join(', ')||'none')+' · Remaining were not retried'+(offline.length?' · Unreachable unchanged: '+offline.join(', '):'');}
+    done.push((item.deviceKind==='gun'?'G':'T')+item.deviceId);resetKitStatus('Reset '+done.length+'/'+plan.length+' · '+done.join(', '));
+  }resetKitStatus('Online reset confirmed: '+done.join(', ')+(offline.length?' · Unreachable unchanged: '+offline.join(', ')+' (no automatic reset on return)':''));
+  }catch(error){resetKitStatus(error.message+' · Confirmed: '+(done.join(', ')||'none')+' · Remaining were not retried'+(offline.length?' · Unreachable unchanged: '+offline.join(', '):''));}
   finally{busy=false;render();}
 }
 async function makeSelectedMain(){

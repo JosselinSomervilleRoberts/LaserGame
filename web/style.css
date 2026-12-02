@@ -87,6 +87,4 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 @media(max-width:760px){.ffa-players{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #teamChoice{padding-inline:12px;color:var(--text)}
 #teamChoice option{background:var(--raised);color:var(--text)}
-.kit-maintenance{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
-.kit-maintenance .small{flex:1;min-width:180px}
 .main-selection{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
