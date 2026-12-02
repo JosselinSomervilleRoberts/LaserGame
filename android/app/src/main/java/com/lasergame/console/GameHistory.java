@@ -284,6 +284,11 @@ final class GameHistory {
             .put("irCorrection", value.has("irCorrection") && bool(value, "irCorrection"))
             .put("unsafeIr", value.has("unsafeIr") && bool(value, "unsafeIr"));
     require(!result.getBoolean("unsafeIr") || mode.equals("lives"), "Unsafe IR is Lives-only");
+    if(value.has("irDecoder")){
+      long decoder=number(value,"irDecoder",0,3,false);
+      require(decoder!=3||result.getBoolean("unsafeIr"),"Confirmed IR is Unsafe Lives-only");
+      if(decoder!=0)result.put("irDecoder",decoder);
+    }
     for (String key : new String[] {"killFront", "killBack", "deathFront", "deathBack"})
       result.put(key, number(value, key, -32768, 32767, false));
     return result;

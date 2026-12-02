@@ -294,16 +294,16 @@ final class ControlWire {
         "lightsOff", (u8(bytes, at + 11) & 1) != 0);
   }
   static Map<String, Object> rules(byte[] bytes, int at) {
-    int mode = u8(bytes, at + 11), lives = u8(bytes, at + 12), minutes = u8(bytes, at + 14);
+    int mode = u8(bytes, at + 11), lives = u8(bytes, at + 12), minutes = u8(bytes, at + 14), decoder=u8(bytes,at+15);
     if (u32(bytes, at) > 600000 || u32(bytes, at + 4) < 100 || u32(bytes, at + 4) > 60000
         || u16(bytes, at + 8) < 80 || u16(bytes, at + 8) > 5000 || u8(bytes, at + 10) < 1
         || u8(bytes, at + 10) > 99 || mode > 1 || (mode == 0 && (minutes == 0 || (u8(bytes, at + 13) & 128) != 0))
-        || (mode == 1 && lives == 0) || (u8(bytes, at + 13) & ~255) != 0 || u8(bytes, at + 15) != 0)
+        || (mode == 1 && lives == 0) || (u8(bytes, at + 13) & ~255) != 0 || decoder>3||decoder==3&&(mode!=1||(u8(bytes,at+13)&128)==0))
       throw invalid("rules");
     for (int i = 24; i < 32; i++)
       if (u8(bytes, at + i) != 0)
         throw invalid("rules reserved bytes");
-    return values("mode", mode == 0 ? "score" : "lives", "respawnMs", u32(bytes, at), "reloadMs",
+    Map<String,Object> result=values("mode", mode == 0 ? "score" : "lives", "respawnMs", u32(bytes, at), "reloadMs",
         u32(bytes, at + 4), "fireIntervalMs", u16(bytes, at + 8), "ammoMax", u8(bytes, at + 10),
         "lives", lives, "minutes", minutes, "lights", (u8(bytes, at + 13) & 1) != 0, "friendlyFire",
         (u8(bytes, at + 13) & 2) != 0, "ammoUnlimited", (u8(bytes, at + 13) & 4) != 0, "holdToFire",
@@ -312,6 +312,8 @@ final class ControlWire {
         (int) (short) u16(bytes, at + 16), "killBack", (int) (short) u16(bytes, at + 18),
         "deathFront", (int) (short) u16(bytes, at + 20), "deathBack",
         (int) (short) u16(bytes, at + 22));
+    if(decoder!=0)result.put("irDecoder",decoder);
+    return result;
   }
   static long crc(byte[] bytes, int size) {
     CRC32 crc = new CRC32();

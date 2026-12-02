@@ -118,6 +118,7 @@ final class RulePresets {
         mask |= 1 << i;
     wire.put(13, (byte) mask);
     wire.put(14, (byte) rules.getInt("minutes"));
+    wire.put(15, (byte) rules.optInt("irDecoder",0));
     String[] scores = {"killFront", "killBack", "deathFront", "deathBack"};
     for (int i = 0; i < scores.length; i++)
       wire.putShort(16 + 2 * i, (short) rules.getInt(scores[i]));

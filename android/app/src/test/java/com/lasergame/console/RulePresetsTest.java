@@ -9,6 +9,22 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class RulePresetsTest {
+  @Test public void decoderOptionsPersistWithoutChangingOldPresetDefaults() throws Exception {
+    for(int mode=0;mode<=3;mode++){
+      Memory storage=new Memory();RulePresets presets=new RulePresets(storage);JSONObject input=preset("ir");
+      JSONObject rules=input.getJSONObject("rules").put("irDecoder",mode);
+      if(mode==3)rules.put("mode","lives").put("lives",5).put("minutes",0).put("unsafeIr",true);
+      presets.change(save(input));JSONObject restored=new RulePresets(storage).read().getJSONArray("presets").getJSONObject(4).getJSONObject("rules");
+      assertEquals(mode,restored.optInt("irDecoder",0));if(mode==0)assertFalse(restored.has("irDecoder"));
+      assertEquals(mode,GameHistory.rules(rules).optInt("irDecoder",0));
+    }
+    for(Object mode:new Object[]{-1,4,1.5,"1",JSONObject.NULL}){
+      JSONObject input=preset("bad");input.getJSONObject("rules").put("irDecoder",mode);
+      assertThrows(Exception.class,()->RulePresets.validate(input));
+    }
+    JSONObject input=preset("bad");input.getJSONObject("rules").put("irDecoder",3);
+    assertThrows(Exception.class,()->RulePresets.validate(input));
+  }
   static final class Memory implements RulePresets.Storage {
     byte[] bytes;
     boolean fail;

@@ -12,6 +12,17 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class ControlWireTest {
+  @Test public void irDecoderIsBoundedAndConfirmedReceptionRequiresUnsafeLives() {
+    for(int mode=0;mode<=3;mode++){
+      byte[] value=rules();value[15]=(byte)mode;
+      if(mode==3){value[11]=1;value[13]|=(byte)128;value[14]=0;}
+      Map<String,Object> decoded=ControlWire.rules(value,0);
+      if(mode==0)assertFalse(decoded.containsKey("irDecoder"));else assertEquals(mode,decoded.get("irDecoder"));
+    }
+    byte[] value=rules();value[15]=3;invalid(command(4,0,value));
+    value[11]=1;value[14]=0;invalid(command(4,0,value));
+    value[13]|=(byte)128;assertEquals(3,ControlWire.rules(value,0).get("irDecoder"));
+  }
   @Test
   public void selectedStartBindsTheExactParticipantMask() {
     byte[] bytes=command(8,0,new byte[] {1,0,0,18,0});
