@@ -34,7 +34,8 @@ Off proofs remain visible and block selected Start. State reports do not refresh
 presence, and stale Off reports cannot override the expected ticket.
 
 LP disables target IR and all controlled target LEDs, plus gun backlight/audio/
-laser/blue. Wi-Fi remains awake and OTA accessible. LP heartbeat is 2.5 seconds,
+laser. The gun's blue LED stays steadily on as a low-power indicator, including
+during OTA; targets remain dark. Wi-Fi remains awake and OTA accessible. LP heartbeat is 2.5 seconds,
 link deadline 8 seconds, Kit/presence 3 seconds and health 30 seconds. Target state
 bit 20 carries actual LP; ordinary owner pings cannot clear it. Internal registry
 capability bits 6/7 hold On/known without growing 48 records; wire capabilities stay

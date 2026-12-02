@@ -111,7 +111,8 @@ silent network switch is part of either action. Both require `kitControls49`.
 
 The header's **Low power on/off** is a confirmed lobby operation. It turns off
 every controlled target LED and IR reception, and quiets gun lighting, display
-backlight and audio. Heartbeats slow to 2.5 seconds, presence to 3 seconds and
+backlight and audio; the gun's blue LED stays on as its power indicator.
+Target LEDs remain off. Heartbeats slow to 2.5 seconds, presence to 3 seconds and
 health samples to 30 seconds. Wi-Fi stays awake so OTA remains available; this
 is not deep sleep or a measured battery-life guarantee. Start requires Main and
 every selected gun/front/back to report 4.10 and known low-power Off. If an Off

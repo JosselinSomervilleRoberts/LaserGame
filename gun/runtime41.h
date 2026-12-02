@@ -592,7 +592,9 @@ bool setVolume44(uint8_t next) {
 }
 void gunPowerHardware410(){
   connection.lowPower=fieldConsole.power410.on;
-  if(fieldConsole.power410.on){soundQueue41.clear();triggerGate42.block();digitalWrite(laser,LOW);lasergame::blueUpdate49().stop();lcd.noBacklight();myDFPlayer.sleep();}
+  lasergame::blueUpdate49().stop();
+  digitalWrite(led,fieldConsole.power410.on?HIGH:LOW);
+  if(fieldConsole.power410.on){soundQueue41.clear();triggerGate42.block();digitalWrite(laser,LOW);lcd.noBacklight();myDFPlayer.sleep();}
   else{myDFPlayer.wakeUp();myDFPlayer.volume(volume);lcd.backlight();needRefreshAll=true;}
 }
 lasergame::AckCode41 applyGunPower410(const Packet& packet){
