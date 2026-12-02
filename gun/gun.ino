@@ -1502,16 +1502,20 @@ void verifierConnexion() {
     else if(report==2&&started&&roundClock.known)publish(roundClock.report(scores.match,now,game42.globalRevision));
   }
   // Spread cumulative kill-credit reports across loops; a missed packet heals.
-  if (scores.match && lasergame::elapsed(now, lastCreditReport, 50)) {
+  const bool creditWindow=creditDelivery47.maySend(started,scores.match,now);
+  if (creditWindow && lasergame::elapsed(now, lastCreditReport, 50)) {
     const auto* recipient=fieldConsole.fleet.find(lasergame::gunMac(creditPlayer));
-    if(creditPlayer!=player&&recipient&&recipient->online(now)&&recipient->firmware>=lasergame::kFirmwareCode){
+    if(recipient&&recipient->firmware>=lasergame::kFirmwareCode&&
+       fieldConsole.descriptor42.mode==fieldConsole.arena.rules().mode&&
+       lasergame::creditScope49(fieldConsole.descriptor42,player,creditPlayer,scores.match,
+                               recipient->match,recipient->statusFresh(now)&&recipient->online(now))){
       const auto given=scoreLedger41.given(creditPlayer);lasergame::RadioReport47 report;
       if(creditDelivery47.next(scores.match,creditPlayer,scores.credit(creditPlayer),given.points,given.revision,now,report))radio.sendReport(recipient->mac,report);
     }else creditDelivery47.disconnect(creditPlayer);
     creditPlayer = creditPlayer % lasergame::kPlayers + 1;
     lastCreditReport = now;
   }
-  if(creditDelivery47.takeFailures())error41(F("Score ACK timeout"),F("Will retry"));
+  if(creditDelivery47.takeFailures()&&started)error41(F("Score reply pending"),F("Background retry"));
   serviceSetup43(now);
   serviceSettings41(now);
   serviceTargetColor41(now);

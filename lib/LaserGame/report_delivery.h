@@ -1,6 +1,7 @@
 #pragma once
 #include "radio_reports.h"
 #include "score_ledger.h"
+#include "game_descriptor42.h"
 namespace lasergame {
 struct ReportRetry47 {
   uint32_t started=0,last=0;uint8_t attempts=0;bool failed=false;
@@ -63,16 +64,22 @@ class ColorReceipt47 {
 class CreditDelivery47 {
  public:
   uint16_t takeFailures(){const auto value=failures;failures=0;return value;}
-  void reset(){for(auto& e:entries)e=Entry();failures=0;}
-  void disconnect(uint8_t shooter){if(shooter>=1&&shooter<=kPlayers){entries[shooter-1]=Entry();failures&=~(uint16_t(1)<<(shooter-1));}}
+  void reset(){for(auto& e:entries)e=Entry();round=failures=warned=0;activeSeen=false;activeAt=0;}
+  bool maySend(bool playing,uint16_t match,uint32_t now){
+    if(round!=match){reset();round=match;}
+    if(playing&&match){activeSeen=true;activeAt=now;return true;}
+    // Drain final earned credits briefly, not every stale match forever in the lobby.
+    return match&&activeSeen&&!elapsed(now,activeAt,5000);
+  }
+  void disconnect(uint8_t shooter){if(shooter>=1&&shooter<=kPlayers){entries[shooter-1]=Entry();failures&=~(uint16_t(1)<<(shooter-1));warned&=~(uint16_t(1)<<(shooter-1));}}
   bool next(uint16_t match,uint8_t shooter,uint32_t counts,int32_t points,uint16_t revision,
             uint32_t now,RadioReport47& out){
     if(!match||shooter<1||shooter>kPlayers||!revision)return false;
     if(round!=match){reset();round=match;}
-    auto& e=entries[shooter-1];if(e.revision!=revision){e.revision=revision;e.acked=0;e.retry.begin(now);}
+    auto& e=entries[shooter-1];if(e.revision!=revision){e.revision=revision;e.acked=0;e.retry.begin(now);warned&=~(uint16_t(1)<<(shooter-1));}
     if(e.acked==revision)return false;
     const bool failed=e.retry.failed;
-    if(!e.retry.due(now)){if(!failed&&e.retry.failed)failures|=uint16_t(1)<<(shooter-1);return false;}
+    if(!e.retry.due(now)){const uint16_t bit=uint16_t(1)<<(shooter-1);if(!failed&&e.retry.failed&&!(warned&bit)){failures|=bit;warned|=bit;}return false;}
     out=creditReport47(match,shooter,counts,points,revision);return true;
   }
   bool acknowledge(const Mac& from,const Packet& ack,uint8_t self,const RadioReport47& current){
@@ -84,8 +91,15 @@ class CreditDelivery47 {
     auto& e=entries[shooter-1];e.revision=e.acked=revision;failures&=~(uint16_t(1)<<(shooter-1));return true;
   }
  private:
-  struct Entry{uint16_t revision=0,acked=0;ReportRetry47 retry;};Entry entries[kPlayers];uint16_t round=0,failures=0;
+  struct Entry{uint16_t revision=0,acked=0;ReportRetry47 retry;};Entry entries[kPlayers];
+  uint32_t activeAt=0;uint16_t round=0,failures=0,warned=0;bool activeSeen=false;
 };
+inline bool creditScope49(const GameDescriptor42& descriptor,uint8_t sender,uint8_t receiver,
+                          uint16_t match,uint16_t peerMatch,bool fresh){
+  return fresh&&validPlayer48(sender)&&validPlayer48(receiver)&&sender!=receiver&&
+    descriptor.valid()&&descriptor.allTeams&&descriptor.match==match&&peerMatch==match&&
+    (descriptor.participants&(uint16_t(1)<<(sender-1)))&&(descriptor.participants&(uint16_t(1)<<(receiver-1)));
+}
 enum class CreditResult47:uint8_t{Invalid,Duplicate,Changed};
 inline CreditResult47 applyCredit47(const Mac& from,uint8_t self,const RadioReport47& report,
                                     Scores& scores,ScoreLedger& ledger){

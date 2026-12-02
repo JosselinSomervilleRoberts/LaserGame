@@ -65,3 +65,31 @@ int main(){auto report=creditReport47(7,1,1,100,1);Received event;event.from=gun
 }
 `});execFileSync('.build/test_credit_persist47');
 });
+test('credits never chase another match or spam the lobby; final settlement is bounded and warnings occur once per revision',()=>{
+ const gun=readFileSync('gun/gun.ino','utf8');assert.match(gun,/creditDelivery47\.maySend\(started,scores\.match,now\)/);
+ assert.match(gun,/creditScope49\(fieldConsole\.descriptor42/);assert.match(gun,/takeFailures\(\)&&started/);
+ mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_credit_scope49','-'],{input:`
+#include <cassert>
+#include <initializer_list>
+#include "report_delivery.h"
+using namespace lasergame;
+int main(){
+ GameDescriptor42 d;d.id=(1ull<<56)|(3ull<<24)|1;d.match=7;d.participants=0x4001;
+ assert(creditScope49(d,1,15,7,7,true));assert(!creditScope49(d,1,15,7,8,true));
+ assert(!creditScope49(d,1,2,7,7,true)&&!creditScope49(d,0,15,7,7,true));
+ assert(!creditScope49(d,1,16,7,7,true)&&!creditScope49(d,1,15,7,7,false));
+ for(uint8_t mode=0;mode<2;++mode){d.mode=mode;assert(creditScope49(d,1,15,7,7,true));}
+ for(uint32_t at:{100u,UINT32_MAX-1000u}){CreditDelivery47 c;
+   assert(!c.maySend(false,7,at));assert(c.maySend(true,7,at));
+   assert(c.maySend(false,7,at+4999));assert(!c.maySend(false,7,at+5000));
+   assert(!c.maySend(false,8,at+5001));assert(c.maySend(true,8,at+5002));
+   c.reset();assert(!c.maySend(false,8,at+5003));
+ }
+ CreditDelivery47 c;RadioReport47 out;unsigned warnings=0;
+ for(uint32_t now=0;now<24000;now+=150){c.next(7,15,1,100,1,now,out);if(c.takeFailures())warnings++;}
+ assert(warnings==1);assert(c.next(7,15,2,200,2,24000,out));
+ for(uint32_t now=24150;now<28000;now+=150){c.next(7,15,2,200,2,now,out);if(c.takeFailures())warnings++;}
+ assert(warnings==2);
+}
+`});execFileSync('.build/test_credit_scope49');
+});
