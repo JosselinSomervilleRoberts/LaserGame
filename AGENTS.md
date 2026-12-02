@@ -236,6 +236,18 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
 
 ## Initial USB flash on assembled equipment
 
+4.11: played kits require411. Independent testing preserves pairings and never
+changes competitive ledgers; cached On is dormant until fresh current-Main state.
+Start/reset/Main handoff/global power stop testing first; direct callers must
+retry explicitly after that exit, never replay their old mutation. Reset journals
+unpair/wake/test Off/idle color together. TM11 uses gun1116..1135/target96..115;
+CL11 target116..135. Preserve identity/sibling/factory hue; blank provisioning
+treats0..135 as meaningful. New mode/power proofs do not refresh presence.
+OTA fast blue overrides low-power steady blue; restore it after transfer.
+Multi-device updates restore normal power only after the relay settles, with
+exact scope/ACKs and no ambiguous command replay. Bootstrap selected Main via
+deviceTools411; never add Main or weaken memory reserves.
+
 4.9: all played Main/gun/front/back need409. Rules byte15 selects Standard0,
 Adaptive1, Soft erasures2, or Confirmed unsafe3 (Lives + unsafe only); target
 state bits18–19 carry it. KeepIR14/38kHz/33%/68ms/22.4ms gap/80ms floor unchanged.

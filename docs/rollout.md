@@ -1,5 +1,39 @@
 # Deployment checks
 
+## 4.11 prepared / console1.23 · 2026-12-03
+
+Independent test mode, per-device power/color, atomic reset/wake, dismissible
+15-second notices and multi-device OTA standby/restoration are prepared. No board
+was flashed, reset, provisioned, paired or used for a real game in this pass.
+USB Target21 remains unrecovered; its unstable-read inspection below still applies.
+Include an older Main explicitly for deviceTools411 bootstrap; all played kits
+need411. Physical LED/IR/power/reconnect acceptance is still pending.
+
+The interrupted test fixture extracted a forward declaration rather than the
+test-mode function. It and three ordinary-path fixtures now exercise the actual
+cached-mode guards. Power ACKs validate version/request/revision; new regressions
+cover malformed replies and Main/game changes without command replay. Blank
+target provisioning treats the new96..135 receipts as meaningful, preserving
+only unused136..231 padding. Existing identities/journals are not reformatted.
+
+Release verification:586 JavaScript tests,45 Python tests, native suites, all
+five PlatformIO environments and435 pinned-library IR frames passed. Android
+1.23/code24 unit tests/lint/build and14 exact packaged assets passed; signing
+certificate remains2e9d6c2ca3b8ddc2094e030f673b6fe95d282c2cab1ae31caf5163f5214d2bb7.
+The installed macOS1.12 signature verifies; the backend uses this checkout.
+Demo desktop1280x720 and phone390x844 checks cover testing, per-target setup,
+power icons and2x8 swatches, with no browser errors or real device commands.
+
+| Prepared image | Bytes | Fixed DRAM | SHA256 |
+| --- | --- | --- | --- |
+| Gun411 | 619280 | 52848/57344 | `7b2d692543ebbac0af2bc2428d6ff75d79f1f7b536f9a37f182ece365924eaa9` |
+| Target411 | 413040 | 36724/49152 | `a24560901a12608b727b86e9e36c122a00893207160ec5c903d390488f32db92` |
+
+[LaserGame-1.23.apk](https://drive.google.com/file/d/1Rm9IvMEz0itLBn1e9hsJ4GmkGnrHw06B/view?usp=drivesdk)
+is255858 bytes, SHA256`0c2a7b6f50bbf31fe30dda3b2d7600390ac49d6b78ed00bbd6b1100da98f596e`.
+Uploaded/downloaded bytes match exactly. Previous shared APKs remain unchanged.
+This is build/package verification, not phone installation or fleet acceptance.
+
 ## 4.10 verified online equipment and low power · 2026-12-02
 
 The operator deliberately powered off the other equipment, leaving Guns7/9

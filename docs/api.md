@@ -1,4 +1,25 @@
-# Game API · 4.10
+# Game API · 4.11
+
+4.11 preserves LGC4/LGA4/LGM5 sizes and adds Main-owned lobby device tools:
+
+- Operation17 also accepts `[kind,id,on]` (kind1 gun/2 target). A gun includes
+  only its fresh finalized targets; a target works independently of its sibling.
+- Operation18 accepts `[targetId,idleHue]`, hue0–240 in steps16. It preserves
+  factory pairing hue/identity and acknowledges only after persistence.
+- Operation19 accepts `[on]` for independent testing, bounded to six seconds.
+  Main captures the applied IR settings, persists intent and requires exact
+  receipts. Start/reset/Main handoff/global power stop testing before proceeding.
+
+These operations have target0/expected revision0. New Start/reset/test tools need
+411 kits. LGM5 record byte3 adds testing On/known in bits3/4; unknown is null.
+Target status bits13/14 show testing/dark, bit15 marks idle hue in bits24–31.
+`testMode`/`testDark` require fresh known reports, never implied by an old frame.
+`deviceTools411` requires an explicitly selected Main bootstrap, exact build,
+verified reboot and fresh full feed before receiver updates. Multi-device updates
+automatically use supported-board standby and restore normal power only after
+the relay settles; failed restoration remains a failure, not an upload success.
+Power ACKs require version4, exact request ID and a valid persisted revision.
+No lost or malformed command reply is automatically replayed.
 
 4.10 adds LGC4 operation 17: global target 0, expected revision 0, one boolean
 payload byte (On 1/Off 0). It is a Main-owned lobby transaction with a 6-second
