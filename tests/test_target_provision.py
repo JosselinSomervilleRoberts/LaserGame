@@ -43,6 +43,25 @@ class Flash:
         return 0
 
 class ProvisionTests(unittest.TestCase):
+    def test_checkpoint_bound_unused_padding_is_preserved_without_weakening_blank_guards(self):
+        flash = Flash(); flash.blocks[0x3fb000][167] = flash.blocks[0x3fb000][177] = 64
+        before = flash.read_flash(0x3fb000, 4096)
+        with self.assertRaises(ValueError): uploader.provision_blank_target(flash,before,PLAN['factory'],PLAN,lambda *_:None)
+        self.assertEqual(flash.writes, 0)
+        plan = {**PLAN, 'checkpointSha256': hashlib.sha256(before).hexdigest()}
+        after, _ = uploader.provision_blank_target(flash,before,PLAN['factory'],plan,lambda *_:None)
+        self.assertEqual(after[96:232], before[96:232]); self.assertEqual(after[256:], before[256:])
+        self.assertEqual(bytes(flash.blocks[0x3f8000][32+96:32+232]), before[96:232])
+        self.assertEqual(uploader.inspect_config(after,'target')['id'], 21)
+        for offset in (0, 32, 76, 232, 250):
+            rejected = Flash(); rejected.blocks[0x3fb000][offset] = 64
+            data = rejected.read_flash(0x3fb000,4096); exact = {**PLAN,'checkpointSha256':hashlib.sha256(data).hexdigest()}
+            with self.assertRaises(ValueError): uploader.provision_blank_target(rejected,data,PLAN['factory'],exact,lambda *_:None)
+            self.assertEqual(rejected.writes,0)
+        changed = Flash(); data = changed.read_flash(0x3fb000,4096)
+        with self.assertRaises(ValueError): uploader.provision_blank_target(changed,data,PLAN['factory'],plan,lambda *_:None)
+        self.assertEqual(changed.writes,0)
+
     def test_provision_and_normal_image_use_one_handle_and_keep_original_backup(self):
         flash=Flash(); link=SimpleNamespace(baudrate=115200); backups=[]; boot=[]
         flash.ESP8266ROM=lambda actual,baud: flash if actual is link and baud==115200 else None

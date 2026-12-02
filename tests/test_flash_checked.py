@@ -126,6 +126,22 @@ class FakeTool:
 
 
 class FlashCheckedTests(unittest.TestCase):
+    def test_inspection_rejects_unstable_flash_without_programming_or_booting(self):
+        tool = FakeTool(); read = tool.read_flash; reads = 0
+        def unstable(address, size):
+            nonlocal reads
+            result = read(address, size)
+            if address == uploader.EEPROM_ADDRESS:
+                reads += 1
+                if reads > 1:
+                    changed = bytearray(result); changed[177] ^= 64; result = bytes(changed)
+            return result
+        tool.read_flash = unstable
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            uploader.flash_session(tool,tool.link,"target",image(),lambda *_:None,
+                                   lambda *_:self.fail("No boot"),inspect_only=True)
+        self.assertNotIn("program",tool.events);self.assertNotIn("normal_boot",tool.events)
+
     def test_target_pair_state_accepts_low_power_but_rejects_unknown_bits(self):
         plan = {"factory": "e8:db:84:98:6e:40", "id": 21, "sibling": 22,
                 "position": "Front", "hue": 224, "main": 7, "term": 13, "channel": 11}

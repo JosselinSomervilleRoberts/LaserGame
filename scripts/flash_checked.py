@@ -222,8 +222,11 @@ def inspect_board(device, before, role, factory, bank_checkpoint):
 
 def target_provision_config(plan):
     keys = {"factory", "id", "sibling", "position", "hue", "main", "term", "channel"}
-    if not isinstance(plan, dict) or set(plan) != keys:
+    if not isinstance(plan, dict) or set(plan) not in (keys, keys | {"checkpointSha256"}):
         raise ValueError("Explicit target provisioning plan is incomplete")
+    if "checkpointSha256" in plan and (not isinstance(plan["checkpointSha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", plan["checkpointSha256"])):
+        raise ValueError("Invalid explicit provisioning checkpoint hash")
     limits = {"id": (1, 254), "sibling": (1, 254), "hue": (0, 240), "main": (1, 15), "term": (1, 0xffffffff), "channel": (1, 13)}
     if any(type(plan[key]) is not int or not low <= plan[key] <= high for key, (low, high) in limits.items()):
         raise ValueError("Invalid provisioning field range")
@@ -279,7 +282,16 @@ def provision_blank_target(device, before, factory, plan, bank_checkpoint):
         raise ValueError("Incomplete blank-board checkpoint")
     if factory.lower() != plan["factory"].lower():
         raise ValueError("Provisioning factory MAC mismatch; no configuration written")
-    if not (all(value == 0 for value in before[:256]) or all(value == 255 for value in before[:256])):
+    if "checkpointSha256" in plan:
+        if hashlib.sha256(before).hexdigest() != plan["checkpointSha256"]:
+            raise ValueError("Provisioning checkpoint changed; no configuration written")
+        # Current target fields stop at 95 and resume at 232. Preserve opaque
+        # padding only for an explicitly factory/checkpoint-bound blank board.
+        meaningful = before[:96] + before[232:256]
+        if not (all(value == 0 for value in meaningful) or all(value == 255 for value in meaningful)):
+            raise ValueError("Provisioning checkpoint contains nonblank target fields")
+        payload = payload[:96] + before[96:232] + payload[232:]
+    elif not (all(value == 0 for value in before[:256]) or all(value == 255 for value in before[:256])):
         raise ValueError("Provisioning requires a blank identity, not an existing configuration")
     state = inspect_board(device, before, "target", factory, bank_checkpoint)
     if not all(bank["erased"] for bank in state["banks"].values()) or state["legacyCandidates"] or state["identity"]:
@@ -339,6 +351,9 @@ def flash_session(tool, connection, role, image, checkpoint, capture, notify=lam
         provisioned_bank = bytes(device.read_flash(0x3f8000, 4096))
     if inspect_only:
         checkpoint(before, factory, None)
+        for _ in range(2):
+            if bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES)) != before:
+                raise ValueError("Flash configuration reads are inconsistent; no firmware/configuration written. Check board power or flash hardware before recovery")
         report = inspect_board(device, before, role, factory, bank_checkpoint)
         detected = report["identity"]
         if detected is not None and detected["kind"] == role:
