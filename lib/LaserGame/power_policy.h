@@ -9,6 +9,8 @@ namespace lasergame {
 constexpr uint8_t kTargetLedBrightness = 180;
 constexpr uint16_t kArenaBeaconMs = 250;
 constexpr uint16_t kHttpIdleSeconds = 15;
+constexpr uint32_t kLowPowerHeartbeat410=2500,kLowPowerTimeout410=8000,
+                   kLowPowerPresence410=3000,kLowPowerHealth410=30000;
 static_assert(kArenaBeaconMs >= 100&&kArenaBeaconMs<=60000, "ESP8266 beacon interval range");
 static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeout or team indicators");
 struct DispatchReadFence49 {

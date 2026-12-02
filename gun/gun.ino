@@ -24,6 +24,7 @@
 #include <lcd41.h>
 #include <maintenance.h>
 #include <network_routes.h>
+#include <main_lease410.h>
 #include <radio.h>
 #include <relay_receiver.h>
 #include <report_schedule.h>
@@ -41,7 +42,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6
@@ -139,6 +140,8 @@ uint16_t noticeRevision41[lasergame::kPlayers] = {};
 lasergame::Console fieldConsole;
 lasergame::SerialConsole usbConsole;
 lasergame::NetworkRoutes networkRoutes;
+lasergame::MainLease410 mainLease410;
+lasergame::MainArenaFence410 mainArenaFence410;
 lasergame::RuntimeState42 game42;
 lasergame::TriggerGate42 triggerGate42;
 lasergame::SetupJournal43 setupJournal43;
@@ -168,6 +171,9 @@ const char* teamName41(uint8_t id);
 bool confirmTeam41(uint8_t team);
 void getRules41(int32_t* values);
 bool applyRules41(const int32_t* values);
+bool mainFrozen410(uint32_t now);
+Packet mainAnnouncement410(uint32_t now);
+void mainDescriptorSeen410(uint64_t id,uint16_t match,bool ended);
 bool applyCheats41(bool invincibleValue, bool unlimitedValue, bool rapidValue);
 void queueSound41(lasergame::SoundEvent41 event, uint32_t key = 0);
 void combatNotice41(bool outgoing, bool killed, uint8_t side, uint8_t other, bool friendly = false);
@@ -203,6 +209,7 @@ void combatNotice41(bool outgoing, bool killed, uint8_t side, uint8_t other, boo
   needRefreshAll = true;
 }
 void serviceSound41() {
+  if(fieldConsole.power410.on){soundQueue41.clear();return;}
   const auto& rules = fieldConsole.arena.rules();
   if (rules.disableShootingSound()) soundQueue41.cancel(lasergame::SoundEvent41::Shot);
   if (rules.disableKillConfirmationSound()) {
@@ -302,7 +309,7 @@ void enterRequestedMaintenance() {
   radio.ready = false;
   digitalWrite(laser, LOW);
   maintenanceMode = true;
-  maintenance.begin("gun", player, uint8_t(updateMode.token), fieldConsole.role.id, radio.channel,led);
+  maintenance.begin("gun", player, uint8_t(updateMode.token), fieldConsole.role.id, radio.channel,fieldConsole.power410.on?-1:led);
   lcd.clear();
   lcd.print("WiFi maintenance");
 }
@@ -486,11 +493,15 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     esp_now_deinit();
     radio.ready = false;
     digitalWrite(laser, LOW);
-    relayReceiver.begin(fieldConsole.role.id, radio.channel, myData.value, "gun", player, led,
+    relayReceiver.begin(fieldConsole.role.id, radio.channel, myData.value, "gun", player, fieldConsole.power410.on?-1:led,
                         showUploadProgress);
     lcd.clear();
     lcd.print("Updating");
     return;
+  }
+  if(myData.idMessage==lasergame::kLowPowerCommand410){
+    if(!fieldConsole.role.controls(event.from,myData)||!lasergame::lowPowerShape410(myData))return;
+    radio.send(event.from,lasergame::lowPowerAck410(myData,applyGunPower410(myData)));return;
   }
   if (myData.idMessage == lasergame::DisconnectKit) {
     if (!lasergame::teamAssignmentScope42(started, scores.match, myData.session()) ||
@@ -625,7 +636,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
       if(!ended.encode(EEPROM.getDataPtr(),EEPROM.length())||
          !state.encode(EEPROM.getDataPtr(),EEPROM.length(),millis())||!lasergame::commitStorage())
         error41(F("Storage error"),F("Stop blocked"),true);
-      else {fieldConsole.descriptor42=ended;game42=state;}
+      else {fieldConsole.descriptor42=ended;mainDescriptorSeen410(ended.id,ended.match,ended.ended);game42=state;}
       return; // Fence a delayed Start without changing old scores/lives.
     }
     if (!started && (myData.value & 255) == 0x81 && fieldConsole.descriptor42.valid() &&
@@ -661,7 +672,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
 }
 
 void startGame(uint16_t match, uint32_t baseline) {
-  if (!match || maintenanceMode || updateMode.pending || fieldConsole.cache.busy() ||
+  if (fieldConsole.power410.on || !match || maintenanceMode || updateMode.pending || fieldConsole.cache.busy() ||
       (fieldConsole.relayToken && fieldConsole.relayState < 4) || started || !equipeChosen ||
       !connection.ready())
     return;
@@ -702,7 +713,7 @@ void startGame(uint16_t match, uint32_t baseline) {
 
 void recupererParametres() {
   // ADMIN rights
-  admin = player == fieldConsole.role.id;
+  admin = mainLease410.selfReady(player,fieldConsole.role);
 
   // Cheats
   invincible = EEPROM.read(190) == 1;
@@ -918,8 +929,11 @@ void setup() {
     error41(F("Storage error"), F("USB repair needed"), true);
     return;
   }
-  admin = player == fieldConsole.role.id;
-  if (extensionAbsent && admin) {
+  const bool importedOwner410=player==fieldConsole.role.id;
+  mainLease410.begin(fieldConsole.role,millis());
+  fieldConsole.mainOwnershipReady410=false;
+  admin = false; // A saved Main is not proof another live Main is absent.
+  if (extensionAbsent && importedOwner410) {
     // Canonical Main revisions supersede independently imported legacy rules.
     auto next = fieldConsole.arena;
     uint8_t bytes[lasergame::kSettingsBufferBytes41];
@@ -938,6 +952,7 @@ void setup() {
   init_player();
   fieldConsole.beginLocal(lasergame::Mac(addressSelf));
   fieldConsole.commandHandler41 = handleCommand41;
+  fieldConsole.mainChangeBlocked410=[](){return mainFrozen410(millis());};
   fieldConsole.commandError41 = commandError41;
   fieldConsole.descriptorAction42 = descriptorAction42;
   fieldConsole.reserveTicket43 = reserveTicket43;
@@ -952,11 +967,14 @@ void setup() {
   networkRoutes.begin(player);
   initDisplay41();
   reports41.begin(player, millis());
+  {uint8_t bytes[lasergame::kPowerRecordBytes410];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kGunPowerOffset410+i);
+    fieldConsole.power410.decode(bytes);fieldConsole.powerExpected410=fieldConsole.power410.value();if(fieldConsole.power410.on)gunPowerHardware410();}
 }
 
 void sendParametersCibles() {
   connection.match = started ? scores.match : 0;
   connection.state = lasergame::targetState(hue, equipeChosen, vivant, started, light_on, teamId, fieldConsole.arena.rules().irCorrection(), fieldConsole.arena.rules().unsafeIr(),fieldConsole.arena.rules().irDecoder());
+  connection.lowPower=fieldConsole.power410.on;if(connection.lowPower)connection.state|=lasergame::kLowPowerStateBit410;
   for (auto& peer : connection.peers) peer.lastPing = millis() - lasergame::kHeartbeatMs;
 }
 
@@ -1160,7 +1178,8 @@ void affichage() {
   syncDisplay41(now);
   lasergame::DisplayView41 view;
   view.gun = player;
-  view.main = fieldConsole.role.id;
+  view.main = fieldConsole.role.id==player&&!mainLease410.selfReady(player,fieldConsole.role)?
+    mainLease410.incumbent(now):fieldConsole.role.id;
   view.team = teamId;
   view.name = playerName41(player);
   view.teamName = teamName41(display41.teamRequired ? display41.teamDraft : teamId);
@@ -1218,7 +1237,31 @@ void affichage() {
   drawFrame41(lasergame::formatLcd41(display41, view, now));
   needRefreshAll = needRefreshScore = needRefreshWeapon = needRefreshMunitions = false;
 }
-void serviceDisplay41() { affichage(); }
+void serviceDisplay41() { if(!fieldConsole.power410.on)affichage(); }
+
+bool mainFrozen410(uint32_t now){
+  return started||mainArenaFence410.active()||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended)||
+    fieldConsole.fleet.anyPlaying(now)||connection.pairing||fieldConsole.startJob44.active()||
+    fieldConsole.setupBusy43()||fieldConsole.cache.busy()||relayReceiver.active||updateMode.pending||
+    (fieldConsole.relayToken&&fieldConsole.relayState>=1&&fieldConsole.relayState<=3);
+}
+void mainDescriptorSeen410(uint64_t id,uint16_t match,bool ended){mainArenaFence410.descriptor(id,match,ended);}
+Packet mainAnnouncement410(uint32_t now){
+  Packet claim(lasergame::MainClaim,fieldConsole.role.id);claim.term=fieldConsole.role.generation;
+  const auto session=mainLease410.session(player,fieldConsole.role,now,mainFrozen410(now));
+  if(session)claim.inSession(session);
+  else if(mainLease410.held(now))claim.inSession(lasergame::kMainLeaseTag410|lasergame::kMainFrozen410);
+  return claim;
+}
+void commitMainLease410(lasergame::MainLease410::Change change,uint32_t now){
+  if(change==lasergame::MainLease410::None)return;
+  if(fieldConsole.role.dirty)lasergame::saveRole(fieldConsole.role);
+  if(fieldConsole.role.dirty||lasergame::storageGuard().failed)return;
+  if(change==lasergame::MainLease410::Renew)mainLease410.committed(player,fieldConsole.role,now);
+  metadataDelivery47.invalidate(4);needRefreshAll=true;
+  // Retain one paced plain discovery/OTA claim for assembled older boards.
+  if(fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role))radio.broadcast(mainAnnouncement410(now));
+}
 
 void verifierConnexion() {
   if (lasergame::storageGuard().failed) {
@@ -1244,11 +1287,13 @@ void verifierConnexion() {
   if (relayReceiver.nextFailureReport(now, failureReport))
     radio.send(lasergame::gunMac(fieldConsole.role.id), failureReport);
   const uint8_t previousChannel = radio.channel;
+  if(!networkRoutes.scanning&&lasergame::elapsed(now,radio.tunedAt,1500))
+    commitMainLease410(mainLease410.tick(player,fieldConsole.role,now,mainFrozen410(now)),now);
   networkRoutes.service(radio, fieldConsole.role,
                         started || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended) ||
                             fieldConsole.fleet.runningMatch(now) || connection.pairing ||
                             (fieldConsole.relayToken && fieldConsole.relayState < 4) ||
-                            fieldConsole.cache.busy());
+                            fieldConsole.cache.busy(),mainLease410.selfReady(player,fieldConsole.role));
   static bool homeCacheErrorShown=false;
   if(networkRoutes.homeCacheError&&!homeCacheErrorShown){homeCacheErrorShown=true;error41(F("Home cache error"),F("Not saved"),lasergame::storageGuard().failed);}
   if (previousChannel != radio.channel) {
@@ -1265,14 +1310,17 @@ void verifierConnexion() {
       }
   }
   fieldConsole.networkBusy = networkRoutes.scanning;
-  fieldConsole.mainReady = !networkRoutes.scanning && lasergame::elapsed(now, radio.tunedAt, 1500);
+  fieldConsole.mainReady = !networkRoutes.scanning && lasergame::elapsed(now, radio.tunedAt, 1500)&&
+    (fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role));
+  fieldConsole.mainOwnershipReady410=fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role);
   fieldConsole.serviceRelay(now);
-  admin = player == fieldConsole.role.id;
+  admin = mainLease410.selfReady(player,fieldConsole.role);
   if (fieldConsole.role.dirty) {
     lasergame::saveRole(fieldConsole.role);
-    Packet claim(lasergame::MainClaim, fieldConsole.role.id);
-    claim.term = fieldConsole.role.generation;
-    radio.broadcast(claim);
+    if(!fieldConsole.role.dirty){
+      commitMainLease410(mainLease410.tick(player,fieldConsole.role,millis(),mainFrozen410(millis())),millis());
+      if(fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role))radio.broadcast(mainAnnouncement410(millis()));
+    }
   }
   serviceDescriptor42(now);
   if (started && roundClock.expired(now) && admin) endMatch42();
@@ -1299,6 +1347,12 @@ void verifierConnexion() {
     // Local publishers/persistence can advance millis within this pass. Never
     // feed an older loop timestamp back into presence/diagnostic expiry.
     now = millis();
+    if(event.packet.idMessage==lasergame::kMainProbe410){
+      const auto changed=mainLease410.probe(event.from,event.packet,player,fieldConsole.role,now,mainFrozen410(now));
+      commitMainLease410(changed,now);
+      if(lasergame::validMainProbe410(event.from,event.packet)&&mainLease410.selfReady(player,fieldConsole.role))radio.send(event.from,mainAnnouncement410(now));
+      continue;
+    }
     if(event.packet.idMessage==lasergame::kMetadataRequest47){
       // Discovery is read-only. Unknown boot is allowed; stale writes/ACKs are
       // still scoped. Do not invalidate every metadata report for one query.
@@ -1308,7 +1362,7 @@ void verifierConnexion() {
         const auto& state=fieldConsole.reporting47;const uint8_t self=player-1;
         if(state.kitSequence47[self])radio.sendReport(event.from,lasergame::kitScope47(connection.commitToken,reportBoot47,
           state.kitSequence47[self],state.kitTargets47[self][0],state.kitTargets47[self][1]));
-        Packet claim(lasergame::MainClaim,fieldConsole.role.id);claim.term=fieldConsole.role.generation;radio.send(event.from,claim);
+        if(fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role))radio.send(event.from,mainAnnouncement410(now));
       }
       continue;
     }
@@ -1372,14 +1426,20 @@ void verifierConnexion() {
          lasergame::kitToken47(report)!=fieldConsole.reporting47.kitToken47[event.from.bytes[5]-1])
         reportDiscovery47.need(event.from.bytes[5],now);
     }
-    if (!fieldConsole.cache.busy() && !(fieldConsole.relayToken && fieldConsole.relayState < 4) &&
-        event.packet.idMessage == lasergame::MainClaim && lasergame::isGun(event.from) &&
-        event.packet.reserved[0] == lasergame::kProtocolVersion && event.packet.value >= 1 &&
-        event.packet.value <= lasergame::kPlayers) {
-      fieldConsole.role.accept(uint8_t(event.packet.value), event.packet.term);
+    if(event.packet.idMessage==lasergame::MainClaim)
+      commitMainLease410(mainLease410.claim(event.from,event.packet,player,fieldConsole.role,now,mainFrozen410(now)),now);
+    if(event.packet.idMessage==lasergame::kKitReport47&&lasergame::isGun(event.from)){
+      const auto* accepted=fieldConsole.fleet.find(event.from);
+      if(accepted&&accepted->statusFresh(now)&&accepted->statusAt==now){
+        mainLease410.kit(event.from.bytes[5],now);
+        const auto& descriptor=fieldConsole.descriptor42;
+        if((accepted->status&(1u<<10))&&event.packet.session()&&
+           !(descriptor.valid()&&descriptor.ended&&descriptor.match==event.packet.session()))
+          mainArenaFence410.playing(event.packet.session(),descriptor.valid()&&!descriptor.ended&&descriptor.match==event.packet.session()?descriptor.id:0);
+      }
     }
     networkRoutes.observeMain(event.from, event.packet, fieldConsole.role, now);
-    admin = player == fieldConsole.role.id;
+    admin = mainLease410.selfReady(player,fieldConsole.role);
     observeSettings41(event, now);
     observeState42(event, now);
     fieldConsole.observeCommand41(event, millis());
@@ -1444,8 +1504,11 @@ void verifierConnexion() {
       return;
     }
   }
+  {lasergame::Mac destination;Packet probe;
+    if(mainLease410.nextProbe(millis(),reportBoot47,mainFrozen410(millis()),destination,probe))radio.send(destination,probe);}
   connection.match = started ? scores.match : 0;
   connection.state = lasergame::targetState(hue, equipeChosen, vivant, started, light_on, teamId, fieldConsole.arena.rules().irCorrection(), fieldConsole.arena.rules().unsafeIr(),fieldConsole.arena.rules().irDecoder());
+  connection.lowPower=fieldConsole.power410.on;if(connection.lowPower)connection.state|=lasergame::kLowPowerStateBit410;
   connection.tick(now);
   radio.flush(connection.out);
   bool changed = false;
@@ -1500,8 +1563,9 @@ void verifierConnexion() {
   if(changedStatus||changedDetails){
     publishKit47(liveStatus,detailValue,actionLeft,now);reportedStatus47=liveStatus;reports41.mark(0,now);
   }
-  publishStats47(now);
-  static const uint16_t periods[3]={750,10000,1000};
+  if(!fieldConsole.power410.on)publishStats47(now);
+  publishPower410(now);
+  const uint16_t periods[3]={uint16_t(fieldConsole.power410.on?3000:750),uint16_t(fieldConsole.power410.on?30000:10000),1000};
   uint8_t report;
   if(reports41.next(periods,now,report)){
     if(report==0&&!changedStatus&&!changedDetails){
@@ -1563,7 +1627,7 @@ void drawHold(const char* title, uint8_t units, bool first) {
   }
 }
 void showUploadProgress(uint32_t done, uint32_t total) {
-  lasergame::blueUpdate49().start(led,100);
+  if(!fieldConsole.power410.on)lasergame::blueUpdate49().start(led,100);
   const uint8_t percent = total ? uint8_t(min(uint64_t(100), uint64_t(done) * 100 / total)) : 0;
   char title[17];
   snprintf(title, sizeof(title), "Updating %3u%%", unsigned(percent));
@@ -1769,7 +1833,7 @@ bool showTransferStatus() {
                                     fieldConsole.relayState <= 3 && !fieldConsole.relaySelf);
   if (!active) {lasergame::blueUpdate49().stop();return false;}
   digitalWrite(laser, LOW);
-  if(fieldConsole.cache.receiving)lasergame::blueUpdate49().start(led,100);else lasergame::blueUpdate49().stop();
+  if(fieldConsole.cache.receiving&&!fieldConsole.power410.on)lasergame::blueUpdate49().start(led,100);else lasergame::blueUpdate49().stop();
   serviceDisplay41();
   return true;
 }
@@ -1928,7 +1992,7 @@ void loop() {
     delay(4);
     return;
   }
-  const bool blocked = uiBlocksActions41() || (started && game42.blocked()) || updateMode.pending ||
+  const bool blocked = fieldConsole.power410.on || uiBlocksActions41() || (started && game42.blocked()) || updateMode.pending ||
                        fieldConsole.cache.busy() ||
                        (fieldConsole.relayToken && fieldConsole.relayState < 4);
   digitalWrite(laser, !blocked && (!started || vivant) && (!started || connection.ready()) &&
@@ -1964,6 +2028,8 @@ void menuCode() {
   if (checkButtonPress(1)) {
     if (!display41.matches(code, sizeof(code)))
       error41(F("Wrong code"), F("Try again"));
+    else if(mainFrozen410(now))
+      error41(F("Main locked"),F("Stop game/update"));
     else if (!admin && !fieldConsole.role.claim(player))
       error41(F("Main rejected"), F("Check generation"));
     else {
@@ -1971,7 +2037,8 @@ void menuCode() {
       if (fieldConsole.role.dirty)
         error41(F("Storage error"), F("Main not saved"), true);
       else {
-        admin = player == fieldConsole.role.id;
+        commitMainLease410(mainLease410.tick(player,fieldConsole.role,millis(),false),millis());
+        admin = mainLease410.selfReady(player,fieldConsole.role);
         display41.openMenu(now);
         menuMain41 = fieldConsole.role.id;
         menuTerm41 = fieldConsole.role.generation;
@@ -1992,7 +2059,7 @@ void stopperPartie() {
   sendParametersCibles();
 
   // Reset cheats and rights
-  admin = player == fieldConsole.role.id;
+  admin = mainLease410.selfReady(player,fieldConsole.role);
   invincible = false;
   munitions_illim = false;
   rapidFire = false;

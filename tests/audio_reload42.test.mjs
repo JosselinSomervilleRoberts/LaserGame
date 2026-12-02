@@ -28,7 +28,7 @@ test('actual gun audio mutes only requested events; unlimited reload presses cha
 #include "ir_sender.h"
 uint32_t clockNow=1000;uint32_t millis(){return clockNow;}
 lasergame::RuntimeState42 game42;lasergame::SoundEvents41 soundQueue41;lasergame::SoundTracks41 soundTracks41;
-struct {lasergame::ArenaSettings arena;}fieldConsole;
+struct {lasergame::ArenaSettings arena;struct{bool on=false;}power410;}fieldConsole;
 std::vector<uint8_t> played;
 struct {void play(uint8_t index){played.push_back(index);}void playFromMP3Folder(uint8_t index){played.push_back(index);}}myDFPlayer;
 bool started=true,vivant=true,isReloading=false,munitions_illim=false,invincible=false,rapidFire=false,needRefreshMunitions=false;

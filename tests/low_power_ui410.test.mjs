@@ -34,7 +34,7 @@ test('4.10 monitor reports known On/Off and leaves unknown, old, offline and sta
   const main=bytes[9],index=main-1,at=168+index*96;seal(bytes);assert.equal(decodeMonitor(bytes).lowPower,false);bytes[at+3]=6;seal(bytes);assert.equal(decodeMonitor(bytes).lowPower,true);
   for(const mutation of [b=>{b[at+3]=2;},b=>{b.writeUInt16LE(409,at+6);},b=>{b.writeUInt16LE(b.readUInt16LE(at+4)&~1,at+4);},b=>{b.writeUInt16LE(b.readUInt16LE(at+4)&~2,at+4);}]){const changed=Buffer.from(bytes);mutation(changed);seal(changed);assert.equal(decodeMonitor(changed).lowPower,null);}
   const invalid=Buffer.from(bytes);invalid[at+3]=8;seal(invalid);assert.throws(()=>decodeMonitor(invalid));
-  const old=Buffer.from(original);old[at+3]=4;seal(old);assert.throws(()=>decodeMonitor(old));
+  const old=Buffer.from(original);old.writeUInt16LE(409,14);old[at+3]=4;seal(old);assert.throws(()=>decodeMonitor(old));
   const firstTarget=168+15*96,unknown=Buffer.from(bytes);unknown.writeUInt16LE(0,firstTarget+6);unknown.writeUInt32LE(unknown.readUInt32LE(firstTarget+16)|4096,firstTarget+16);seal(unknown);assert.equal(decodeMonitor(unknown).devices[15].lowPower,null);
 });
 test('4.10 readiness requires full kits at410 and known Off on Main, gun and targets',()=>{

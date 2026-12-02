@@ -60,18 +60,20 @@ void AsyncAbstractResponse::_respond(AsyncWebServerRequest* request){started=tru
 struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Sent {Mac to;Packet packet;};
 struct Radio {bool ready=true;std::vector<Sent> sent;bool send(const Mac& to,const Packet& packet){sent.push_back({to,packet});return true;}};
-struct Device {bool live=true;uint16_t firmware=408;uint8_t capabilities=0;struct Gun{uint32_t adminRevision=1,actionAt=0,namesRevision=1,teamsRevision=1,rulesRevision=1,defaultsRevision=1;bool hasAction=true;}data;const Gun& gun()const{return data;}bool statusFresh(uint32_t)const{return live;}bool online(uint32_t)const{return live;}};
-struct Fleet {Device target;bool present=true;const Device* find(const Mac&)const{return present?&target:nullptr;}bool anyPlaying(uint32_t)const{return false;}template<class T>bool capabilitiesFresh47(const T&,const Device&,uint32_t)const{return true;}};
+struct Device {bool live=false,power=false,known=false;Mac mac;uint16_t firmware=408;uint8_t capabilities=0;struct Gun{uint32_t adminRevision=1,actionAt=0,namesRevision=1,teamsRevision=1,rulesRevision=1,defaultsRevision=1;bool hasAction=true;}data;const Gun& gun()const{return data;}bool statusFresh(uint32_t)const{return live;}bool online(uint32_t)const{return live;}bool readyForMain(uint8_t,uint32_t,uint32_t)const{return live;}bool lowPower()const{return power;}bool lowPowerKnown()const{return known;}void setLowPower(bool on){power=on;known=true;}};
+struct Fleet {static constexpr uint8_t kCapacity=48;Device devices[48];Device& target=devices[0];bool present=true;Fleet(){target.live=true;}const Device* find(const Mac& mac)const{if(!present)return nullptr;for(const auto& device:devices)if(device.live&&device.mac.valid()&&device.mac==mac)return &device;return &target;}bool anyPlaying(uint32_t)const{return false;}template<class T>bool capabilitiesFresh47(const T&,const Device&,uint32_t)const{return true;}};
 uint32_t clockNow=0;uint32_t millis(){return clockNow;}
 ${block('struct CommandResult41')};
 struct Context {
   struct {uint8_t id=9;uint32_t generation=57;}role;
   struct {bool active=false;bool busy()const{return active;}}cache;
-  uint8_t selfId=9;bool localEnabled=true,enabled=true,relay=false,httpWriteRunning=false;
+  uint8_t selfId=9;bool localEnabled=true,enabled=true,relay=false,httpWriteRunning=false,mainOwnershipReady410=true;
   void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;Fleet fleet;
   GameDescriptor42 descriptor42;
+  Mac host=gunMac(9);LowPowerState410 power410;uint64_t powerPending410=0;uint32_t powerExpected410=0;
+  bool(*mainChangeBlocked410)()=nullptr;
   ArenaSettings arena;bool profileReady41=true;
-  struct{bool active()const{return false;}}startJob44;int reporting47=0;
+  struct{bool active()const{return false;}}startJob44;struct{uint8_t kitTargets47[kPlayers][2]={};}reporting47;
   bool setupBusy43()const{return false;}bool (*reserveTicket43)(uint32_t,uint32_t&)=nullptr;
   CommandResult41 (*commandHandler41)(const ControlView41&)=nullptr;void (*commandError41)(AckCode41)=nullptr;
   bool relayBusy()const{return relay;}
@@ -209,6 +211,12 @@ int main(){
     main.fleet.target.data.hasAction=false;main.reserveTicket43=[](uint32_t,uint32_t&){assert(false);return false;};
     const uint8_t reset[]={1,5,64};size=encodeControl48(bytes,sizeof(bytes),9014,ResetDevice49,0,0,reset,3,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);assert(request.status==409&&radio.sent.empty());
   }
+  {
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=410;main.fleet.target.capabilities=16;clockNow=0;main.mainChangeBlocked410=[](){return true;};
+    main.reserveTicket43=[](uint32_t,uint32_t&){assert(false);return false;};
+    size=encodeControl48(bytes,sizeof(bytes),9019,SelectMain49,5,0,nullptr,0,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);
+    assert(request.status==409&&radio.sent.empty()&&main.role.id==9&&main.role.generation==57&&!main.handoffDescriptor49);
+  }
   for(bool profileChanged:{false,true}){
     Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;clockNow=0;
     main.descriptor42.id=(uint64_t(9)<<56)|(uint64_t(57)<<24)|5;main.descriptor42.match=7;main.descriptor42.participants=31;main.descriptor42.ended=true;
@@ -221,6 +229,19 @@ int main(){
     Context follower;follower.selfId=1;Radio radio;follower.commandRadio41(radio);clockNow=0;
     size=encodeControl48(bytes,sizeof(bytes),9016,SelectMain49,5,0,nullptr,0,9,57);AsyncWebServerRequest request;admit(follower,request,bytes,size);follower.serviceCommand41(0);assert(follower.commandDestination41==9);
     follower.role.id=5;follower.role.generation=58;Packet claim(MainClaim,5);claim.term=58;follower.observeCommand41({gunMac(5),claim},20);assert(request.status==200&&controlRead32(ackBody(request).data()+12)==58);
+  }
+  for(bool late:{false,true}){
+    Context main;Radio radio;main.commandRadio41(radio);clockNow=0;
+    for(uint8_t index=0;index<3;++index){auto& d=main.fleet.devices[index];d.live=true;d.firmware=410;d.capabilities=16;d.mac=index==0?gunMac(9):index==1?gunMac(1):kitControlMac49(2,1);}
+    main.reserveTicket43=[](uint32_t minimum,uint32_t& ticket){assert(minimum==1);ticket=44;return true;};
+    main.commandHandler41=[](const ControlView41& c){assert(c.operation==LowPower410&&c.expectedRevision==44);return CommandResult41{200,AckOk41,44};};
+    const uint8_t power[]={1};size=encodeControl48(bytes,sizeof(bytes),9018,LowPower410,0,0,power,1,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);
+    assert(main.powerPending410==6&&!request.status);main.serviceCommand41(0);main.serviceCommand41(25);main.serviceCommand41(50);
+    assert(radio.sent.size()==2&&radio.sent[0].packet.idMessage==kLowPowerCommand410&&radio.sent[0].packet.value==((44u<<8)|1));
+    Packet ack(kLowPowerAck410,(44u<<8)|1);ack.term=57;ack.inSession(AckOk41);
+    main.observeCommand41({gunMac(1),ack},100);assert(main.powerPending410==4&&!request.status);
+    main.observeCommand41({kitControlMac49(2,1),ack},late?6000:150);
+    assert(request.status==(late?504:200));assert(main.powerPending410==(late?4:0));
   }
   {
     Context follower,main;follower.selfId=1;Radio routes[2];follower.commandRadio41(routes[0]);main.commandRadio41(routes[1]);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;

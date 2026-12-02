@@ -58,7 +58,7 @@ class SerialConsole {
                 if(high<0||low<0)valid=false;else bytes[i/2]=uint8_t(high*16+low);}
               ControlView41 command;
               if(valid&&decodeControl48(bytes,length/2,command)&&
-                 (((command.operation==TestSound41||command.operation==EditSoundMap41||command.operation==EditVolume44)&&command.target!=api.selfId)||command.operation==ResetDevice49||command.operation==SelectMain49)&&
+                 (((command.operation==TestSound41||command.operation==EditSoundMap41||command.operation==EditVolume44)&&command.target!=api.selfId)||command.operation==ResetDevice49||command.operation==SelectMain49||command.operation==LowPower410)&&
                  api.beginLocalCommand41(bytes,length/2,millis())) {
                 localCommandId41=request.id;used=0;discarding=false;break;
               }

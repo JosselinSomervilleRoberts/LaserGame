@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 test('actual report scheduler staggers startup, respects marks/wrap and bounds ten-second metadata budgets',()=>{
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8'),target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
-  const gunPeriods=gun.match(/static const uint16_t periods\[3\]\s*=\s*\{([^}]+)\}/)?.[1],targetPeriods=target.match(/static const uint16_t periods\[9\]\s*=\s*\{([^}]+)\}/)?.[1];
+  const gunPeriods=gun.match(/const uint16_t periods\[3\]\s*=\s*\{([^}]+)\}/)?.[1],targetPeriods=target.match(/const uint16_t periods\[9\]\s*=\s*\{([^}]+)\}/)?.[1];
   assert.ok(gunPeriods&&targetPeriods);
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_report_schedule',import.meta.url));const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:`
@@ -16,7 +16,13 @@ test('actual report scheduler staggers startup, respects marks/wrap and bounds t
 #include "report_delivery.h"
 using namespace lasergame;
 int main(){
+  struct Power{bool on=false;};Power power410;struct{Power power410;}fieldConsole;
   const uint16_t gunPeriods[3]={${gunPeriods}},targetPeriods[9]={${targetPeriods}};
+  assert(gunPeriods[0]==750&&gunPeriods[1]==10000&&gunPeriods[2]==1000);
+  assert(targetPeriods[0]==750&&targetPeriods[1]==10000);
+  power410.on=fieldConsole.power410.on=true;
+  const uint16_t lowGun[3]={${gunPeriods}},lowTarget[9]={${targetPeriods}};
+  assert(lowGun[0]==3000&&lowGun[1]==30000&&lowTarget[0]==3000&&lowTarget[1]==30000);
   for(uint8_t seed=0;seed<15;++seed){ReportSchedule<3> schedule;schedule.begin(seed,1000);uint8_t slot=255;const uint32_t offset=(seed%17)*17;assert(offset==0?schedule.next(gunPeriods,1000,slot):!schedule.next(gunPeriods,1000+offset-1,slot));if(offset)assert(schedule.next(gunPeriods,1000+offset,slot)&&slot==0);}
   ReportSchedule<1> marked;const uint16_t one[1]={750};marked.begin(8,0);marked.mark(255,0);marked.mark(0,100);uint8_t slot=255;assert(!marked.next(one,849,slot)&&marked.next(one,850,slot)&&slot==0);
   ReportSchedule<2> wrap;const uint16_t two[2]={750,1000};const uint32_t start=UINT32_MAX-100;wrap.begin(1,start);uint32_t first[2]={UINT32_MAX,UINT32_MAX};

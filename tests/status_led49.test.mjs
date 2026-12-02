@@ -24,7 +24,7 @@ int main(){for(uint32_t now=0;now<4000;now++){
   const setup=target.slice(target.indexOf('void setup()'),target.indexOf('\nvoid loop()'));
   assert.ok(setup.indexOf('digitalWrite(kPowerLed, HIGH)')<setup.indexOf('initializeInstalledImage()'));
   const transfer=gun.slice(gun.indexOf('bool showTransferStatus()'),gun.indexOf('bool serviceMainFlash()'));
-  assert.match(transfer,/if\(fieldConsole.cache.receiving\)lasergame::blueUpdate49\(\)\.start\(led,100\)/);
+  assert.match(transfer,/if\(fieldConsole.cache.receiving&&!fieldConsole.power410.on\)lasergame::blueUpdate49\(\)\.start\(led,100\);else lasergame::blueUpdate49\(\)\.stop\(\)/);
 });
 
 test('OTA-only blue timer cannot alias steady-on with slow chunk callbacks and releases on every stop',()=>{

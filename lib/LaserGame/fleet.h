@@ -34,14 +34,17 @@ struct Device {
        diagnosticsValid:1,resourcesValid:1,uptimeValid:1;
   Device():seen(false),hasStatus(false),hasDiagnostics(false),hasResources(false),hasUptime(false),
     diagnosticsValid(false),resourcesValid(false),uptimeValid(false){}
+  bool lowPower()const{return capabilities&64;}
+  bool lowPowerKnown()const{return capabilities&128;}
+  void setLowPower(bool on,bool known=true){capabilities=(capabilities&31)|(on?64:0)|(known?128:0);}
   GunData& gun(){assert(gunData);return *gunData;}
   const GunData& gun()const{static constexpr GunData empty;return gunData?*gunData:empty;}
   bool readyForMain(uint8_t main,uint32_t generation,uint32_t now)const{
     return online(now)&&elapsed(now,onlineSince,2000)&&
       (!mainGeneration||(mainPlayer==main&&mainGeneration==generation));
   }
-  bool online(uint32_t now)const{return seen&&!elapsed(now,lastSeen,4000);}
-  bool statusFresh(uint32_t now)const{return hasStatus&&!elapsed(now,statusAt,4000);}
+  bool online(uint32_t now)const{return seen&&!elapsed(now,lastSeen,lowPower()?10000:4000);}
+  bool statusFresh(uint32_t now)const{return hasStatus&&!elapsed(now,statusAt,lowPower()?10000:4000);}
   void expireMeasurements(uint32_t now){
     // Expire before presence refresh: a long offline gap must not alias the
     // compact clock. Known values/uptime ordering survive measurement expiry.
@@ -263,7 +266,7 @@ class Fleet {
       if (isGun(from)) {
         const auto* known=find(from);currentGunStatus=currentGunStatus||(known&&known->firmware>=408);
         if ((currentGunStatus?((packet.value>>17)&127):((packet.value>>16)&255))>99)return;
-      } else if ((packet.value & 0xff00f000) || (uint8_t(packet.value) % 16) ||
+      } else if ((packet.value & 0xff00e000) || (uint8_t(packet.value) % 16) ||
                  ((packet.value >> 16) & 255) > kPlayers)
         return;
     } else if (packet.reserved[0] != kProtocolVersion)
@@ -311,6 +314,7 @@ class Fleet {
           (packet.value&0xff00ffffu)|(((packet.value>>16)&127)<<17):packet.value;
         entry->statusAt = now;
         entry->hasStatus = true;
+        if(isTarget(from)&&(packet.value&(1u<<12)))entry->setLowPower(true,false);
         break;
       case Diagnostics:
         entry->rx = packet.value & 65535;
@@ -332,7 +336,7 @@ class Fleet {
         break;
       case Capabilities:
         if (packet.value <= 31) {
-          entry->capabilities = packet.value;
+          entry->capabilities = (entry->capabilities&192)|uint8_t(packet.value);
           entry->capabilitiesAt = now;
         }
         if (packet.session() >= 1 && packet.session() <= kPlayers && packet.term) {

@@ -30,10 +30,11 @@ class GunConnection {
   uint32_t commitToken = 0;
   uint32_t previousCommitToken = 0;
   bool cacheCommitted = false;
+  bool lowPower=false;
   Mac previousPair[2];
   uint8_t previousHue = 0;
   void requestPairing(uint32_t now) {
-    if (state & (1 << 10)) return;
+    if (lowPower || (state & (1 << 10))) return;
     pairRequested = true; requestedAt = now;
   }
 
@@ -77,7 +78,7 @@ class GunConnection {
   }
   void ping(GunPeer& peer, uint32_t now) {
     // Keep one challenge outstanding so delayed replies aren't invalidated.
-    if (!peer.challenge || elapsed(now, peer.challengeStarted, kTimeoutMs)) {
+    if (!peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout410:kTimeoutMs)) {
       peer.challenge = now ? now : 1;
       peer.challengeStarted = now;
       peer.pingAttempts=0;
@@ -89,6 +90,7 @@ class GunConnection {
     peer.lastPing = now;
   }
   void receive(const Mac& from, const Packet& packet, uint32_t now) {
+    if(lowPower&&(packet.idMessage==JoinFront||packet.idMessage==JoinBack))return;
     if (!isTarget(from) || packet.reserved[0] != kProtocolVersion) return;
     int index = slot(from);
     if (replacementPending && index < 0 && (from == previousPair[0] || from == previousPair[1])) return;
@@ -167,8 +169,9 @@ class GunConnection {
       ping(peers[index], now);
     } else if (index >= 0 && packet.idMessage == Pong) {
       auto& peer = peers[index];
-      if (!peer.validated || !peer.challenge || packet.value != peer.challenge || elapsed(now, peer.challengeStarted, kTimeoutMs)) return;
+      if (!peer.validated || !peer.challenge || packet.value != peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout410:kTimeoutMs)) return;
       if(!(packet.term&kPingStateMarker)||(packet.term&~(kPingStateMarker|kTargetStateMask)))return;
+      if(bool(packet.term&kLowPowerStateBit410)!=lowPower){peer.online=false;peer.stateEchoed=false;return;}
       const bool piggy=packet.term&kPingStateMarker;
       const bool echoed=piggy&&packet.session()==match&&(packet.term&kTargetStateMask)==state;
       peer.stateEchoed=echoed;
@@ -203,7 +206,7 @@ class GunConnection {
     }
   }
   void tick(uint32_t now) {
-    const uint32_t cadence=state&(1u<<10)?kHeartbeatMs:kLobbyHeartbeatMs;
+    const uint32_t cadence=lowPower?kLowPowerHeartbeat410:state&(1u<<10)?kHeartbeatMs:kLobbyHeartbeatMs;
     const bool changed=!stateKnown||lastState!=state||lastStateMatch!=match;
     if(changed){stateKnown=true;lastState=state;lastStateMatch=match;for(auto& peer:peers){peer.stateEchoed=false;peer.lastPing=now-cadence;}}
     if (pairRequested && elapsed(now, requestedAt, kPairingMs)) pairRequested = false;
@@ -227,15 +230,15 @@ class GunConnection {
     }
     for (auto& peer : peers) {
       if (!peer.mac.valid()) continue;
-      if (peer.online && elapsed(now, peer.lastSeen, kTimeoutMs)) {
+      if (peer.online && elapsed(now, peer.lastSeen, lowPower?kLowPowerTimeout410:kTimeoutMs)) {
         peer.online = false;
         peer.committed = false;
         peer.prepared = peer.commitReady = false;
         peer.challenge = 0;
       }
-      const uint32_t interval=peer.challenge?(peer.pingAttempts<4?kPingRepairMs:kHeartbeatMs):cadence;
+      const uint32_t interval=lowPower?cadence:peer.challenge?(peer.pingAttempts<4?kPingRepairMs:kHeartbeatMs):cadence;
       if(peer.validated&&elapsed(now,peer.lastPing,interval))ping(peer,now);
-      if (!peer.online && elapsed(now, peer.lastRetry, kRetryMs)) {
+      if (!peer.online && elapsed(now, peer.lastRetry, lowPower?kLowPowerHeartbeat410:kRetryMs)) {
         out.send(peer.mac, peer.paired ? Probe : Accept, peer.paired ? 0 : 1);
         peer.lastRetry = now;
       }
@@ -251,6 +254,7 @@ class TargetConnection {
   Outbox out;
   uint8_t position = 1, baseHue = 0;
   bool paired = false, online = false, pending = false, accepted = false;
+  bool lowPower=false;
   uint32_t lastSeen = 0, lastRetry = 0, pairingStarted = 0, lastInvite = 0;
   uint32_t state = targetState(0, false, true, false, true);
   uint16_t match = 0;
@@ -262,7 +266,7 @@ class TargetConnection {
   uint8_t transactionPhase = 0;
   bool reservedForRound() const {return (state | (pending?proposedState:0))&(1<<10);}
   bool readyToPair(uint32_t now) const {
-    if (reservedForRound()) return false;
+    if (lowPower || reservedForRound()) return false;
     if (pending) return preparedToken && elapsed(now,lastSeen,5000);
     return !paired || elapsed(now,lastSeen,5000);
   }
@@ -305,7 +309,7 @@ class TargetConnection {
     transactionPhase = 0;
   }
   void beginPair(const Mac& mac, uint32_t now, bool explicitRequest = false) {
-    if (!isGun(mac) || !isTarget(sibling) || (state & (1 << 10))) return;
+    if (lowPower || !isGun(mac) || !isTarget(sibling) || (state & (1 << 10))) return;
     if (pending) {
       if(!explicitRequest || !readyToPair(now))return;
       cancelPair();
@@ -359,7 +363,7 @@ class TargetConnection {
       case Ping:
         if (!accepted || !packet.value) break;
         if(!(packet.term&kPingStateMarker)||(packet.term&~(kPingStateMarker|kTargetStateMask)))break;
-        match=packet.session();proposedState=packet.term&kTargetStateMask;
+        match=packet.session();proposedState=(packet.term&kTargetStateMask&~kLowPowerStateBit410)|(lowPower?kLowPowerStateBit410:0);
         state=pending?proposedState&~uint32_t(1<<10):proposedState;
         online = true;
         if (!pending) paired = true;
@@ -394,17 +398,17 @@ class TargetConnection {
     }
   }
   void tick(uint32_t now) {
-    if (online && elapsed(now, lastSeen, kTimeoutMs)) online = false;
+    if (online && elapsed(now, lastSeen, lowPower?kLowPowerTimeout410:kTimeoutMs)) online = false;
     // A prepared transition is a promise to the coordinator. It must recover
     // through its saved token, an explicit rejection, or new deliberate IR;
     // a timeout alone cannot split a kit after one target finalized/rebooted.
     if (pending && !preparedToken && elapsed(now, pairingStarted, kPairingMs)) cancelPair();
-    if ((paired || pending) && !online && elapsed(now, lastRetry, kRetryMs)) {
+    if ((paired || pending) && !online && elapsed(now, lastRetry, lowPower?kLowPowerHeartbeat410:kRetryMs)) {
       request();
       lastRetry = now;
     }
     // Repeat the handoff, including after either target reboots.
-    if (position == 1 && !reservedForRound() && (paired || (pending && online)) &&
+    if (!lowPower && position == 1 && !reservedForRound() && (paired || (pending && online)) &&
         elapsed(now,lastInvite,pending?kRetryMs:5000)) {
       const Mac owner=pending?previousGun:gun;
       const uint32_t oldState=pending?previousState:state;

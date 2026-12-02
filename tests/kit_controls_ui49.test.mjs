@@ -32,7 +32,8 @@ test('maintenance commands are LGC4-only, exact-scoped and validate target ident
 });
 test('new kit capability uses only current record bit0 and requires a fresh Main',()=>{
   const fixture=name=>Buffer.from(readFileSync('tests/fixtures/'+name+'.hex','utf8').trim(),'hex'),seal=b=>b.writeUInt32LE(crc32(b.subarray(0,-4)),b.length-4);
-  const bytes=fixture('monitor-v5-48-score-fresh-ended'),original=decodeMonitor(bytes),index=original.devices.findIndex(d=>d.kind==='gun'&&d.id===original.mainPlayer),at=168+index*96;
+  const bytes=fixture('monitor-v5-48-score-fresh-ended');bytes.writeUInt16LE(409,14);seal(bytes);
+  const original=decodeMonitor(bytes),index=original.devices.findIndex(d=>d.kind==='gun'&&d.id===original.mainPlayer),at=168+index*96;
   assert.equal(original.kitControls49,undefined);bytes[at+3]=1;seal(bytes);const marked=decodeMonitor(bytes);assert.equal(marked.kitControls49,true);assert.equal(marked.devices[index].kitControls49,true);
   const invalid=Buffer.from(bytes);invalid[at+3]=2;seal(invalid);assert.throws(()=>decodeMonitor(invalid));
   const legacy=fixture('monitor-v4-40-score-fresh-ended');legacy[168+3]=1;seal(legacy);assert.throws(()=>decodeMonitor(legacy));

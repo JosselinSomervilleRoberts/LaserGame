@@ -11,7 +11,7 @@ uint8_t targetMetadataKnown47[2]={};
 uint8_t targetMetadataSource47[2]={};
 bool targetMetadataPacket47(const lasergame::Device& device,uint8_t index,Packet& packet){
   switch(index){
-    case 0:packet=Packet(lasergame::Capabilities,device.capabilities).inSession(device.mainPlayer);packet.term=device.mainGeneration;return true;
+    case 0:packet=Packet(lasergame::Capabilities,device.capabilities&31).inSession(device.mainPlayer);packet.term=device.mainGeneration;return true;
     case 1:packet=Packet(lasergame::Firmware,device.firmware);return true;
     case 2:packet=Packet(lasergame::FlashResult,device.lastFlashToken);return device.lastFlashToken!=0;
     case 3:case 4:return device.metadata.value.packet(index-3,packet);
@@ -35,7 +35,7 @@ bool metadataAccepted47(const lasergame::Received& event){
   if(!lasergame::isGun(source)&&lasergame::targetMetadataSlot47(packet.idMessage)<0)return false;
   const auto* device=fieldConsole.fleet.find(source);if(!device||!device->statusFresh(millis()))return false;
   switch(packet.idMessage){
-    case lasergame::Capabilities:return packet.value==device->capabilities&&packet.session()==device->mainPlayer&&packet.term==device->mainGeneration;
+    case lasergame::Capabilities:return packet.value==(device->capabilities&31)&&packet.session()==device->mainPlayer&&packet.term==device->mainGeneration;
     case lasergame::Firmware:return packet.value==device->firmware;
     case lasergame::FlashResult:return packet.value&&packet.value==device->lastFlashToken;
     case lasergame::MainClaim:return packet.value==fieldConsole.role.id&&packet.term==fieldConsole.role.generation;
@@ -73,7 +73,7 @@ void serviceMetadata47(uint32_t now){
     case 2:{Packet rules(lasergame::RulesStatus,r_nbRespawns|(min(uint32_t(r_timeRespawn/1000),uint32_t(255))<<16)|
       (uint32_t(r_timeGameDuration/60000)<<24));rules.term=r_friendlyFire;publish(rules);break;}
     case 3:{const uint32_t token=lasergame::lastFlashResult();if(token)publish(Packet(lasergame::FlashResult,token));break;}
-    case 4:{Packet claim(lasergame::MainClaim,fieldConsole.role.id);claim.term=fieldConsole.role.generation;publishMetadata47(claim,ownSlot,now);break;}
+    case 4:{if(fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role))publishMetadata47(mainAnnouncement410(now),ownSlot,now);break;}
     case 5:publish(Packet(lasergame::NamesRevision,fieldConsole.arena.namesRevision()));break;
     case 6:publish(Packet(lasergame::TeamsRevision,fieldConsole.arena.teamsRevision()));break;
     case 7:publish(Packet(lasergame::RuleRevision,fieldConsole.arena.rulesRevision()));break;
@@ -590,6 +590,33 @@ bool setVolume44(uint8_t next) {
   myDFPlayer.volume(next);
   return true;
 }
+void gunPowerHardware410(){
+  connection.lowPower=fieldConsole.power410.on;
+  if(fieldConsole.power410.on){soundQueue41.clear();triggerGate42.block();digitalWrite(laser,LOW);lasergame::blueUpdate49().stop();lcd.noBacklight();myDFPlayer.sleep();}
+  else{myDFPlayer.wakeUp();myDFPlayer.volume(volume);lcd.backlight();needRefreshAll=true;}
+}
+lasergame::AckCode41 applyGunPower410(const Packet& packet){
+  using namespace lasergame;
+  if(started||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended)||connection.pairing||connection.pairRequested)return AckBusy41;
+  uint8_t bytes[kPowerRecordBytes410];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(kGunPowerOffset410+i);
+  LowPowerState410 current;bool duplicate=false;auto status=current.decode(bytes)?current.check(fieldConsole.role.id,packet,duplicate):AckStorage41;
+  if(status!=AckOk41||duplicate)return status;
+  current.main=fieldConsole.role.id;current.generation=packet.term;current.ticket=packet.value>>8;current.on=packet.value&1;current.encode(bytes);
+  for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(kGunPowerOffset410+i,bytes[i]);
+  uint8_t role[8];encodeMain(fieldConsole.role,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
+  game42.localRevision=game42.localRevision>current.ticket?game42.localRevision:current.ticket;
+  if(!game42.encode(EEPROM.getDataPtr(),EEPROM.length(),millis())||!commitStorage())return AckStorage41;
+  fieldConsole.role.dirty=false;fieldConsole.power410=current;fieldConsole.powerExpected410=current.value();gunPowerHardware410();return AckOk41;
+}
+void publishPower410(uint32_t now){
+  static uint32_t value=UINT32_MAX,term=0,changedAt=0,at=0;
+  const uint32_t next=fieldConsole.power410.value();
+  if(next!=value||term!=fieldConsole.role.generation){value=next;term=fieldConsole.role.generation;changedAt=now;at=now-3000;}
+  const uint32_t period=fieldConsole.power410.on||!lasergame::elapsed(now,changedAt,20000)?3000:30000;
+  if(!lasergame::elapsed(now,at,period))return;at=now;
+  Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410);
+  fieldConsole.observe({lasergame::Mac(addressSelf),report},now);radio.broadcast(report);
+}
 bool resetGunState49(uint8_t color,uint32_t ticket){
   if(started||!ticket||ticket>lasergame::kRevisionMax42||ticket<=game42.localRevision)return false;
   uint8_t receipt[lasergame::kTargetResetBytes49];for(size_t i=0;i<sizeof(receipt);++i)receipt[i]=EEPROM.read(lasergame::kGunResetOffset49+i);
@@ -611,6 +638,12 @@ bool resetGunState49(uint8_t color,uint32_t ticket){
 lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
   using namespace lasergame;
   const uint32_t now = millis();
+  if(c.operation==LowPower410){
+    if(c.size!=1||c.payload[0]>1||!c.expectedRevision||c.expectedRevision>0xffffff)return {400,AckInvalid41,0};
+    Packet packet(kLowPowerCommand410,(c.expectedRevision<<8)|c.payload[0]);packet.term=fieldConsole.role.generation;packet.inSession(kLowPowerScope410);
+    const auto code=applyGunPower410(packet);return {uint16_t(code==AckOk41?200:code==AckStorage41?500:409),code,c.expectedRevision};
+  }
+  if(fieldConsole.power410.on&&c.operation==TestSound41)return {409,AckBusy41,0};
   if(c.operation==ResetDevice49){
     if(c.size!=3||c.payload[0]!=1||c.payload[1]!=player||!c.expectedRevision)return {400,AckInvalid41,0};
     if(started||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended))return {409,AckBusy41,0};
@@ -619,6 +652,7 @@ lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
   }
   if(c.operation==SelectMain49&&c.target==player){
     if(c.size)return {400,AckInvalid41,0};
+    if(fieldConsole.mainChangeBlocked410&&fieldConsole.mainChangeBlocked410())return {409,AckBusy41,0};
     if(started||fieldConsole.fleet.anyPlaying(now)||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended)||setupJob43.state.busy||fieldConsole.startJob44.active())return {409,AckBusy41,0};
     if(fieldConsole.role.id==player)return {200,AckOk41,fieldConsole.role.generation};
     const auto& descriptor=fieldConsole.descriptor42;

@@ -42,8 +42,9 @@ namespace lasergame{bool commitStorage(){++commits;if(!commitOkay)storageGuard()
 struct {alignas(4) uint8_t data[1152];void write(size_t index,uint8_t value){data[index]=value;}uint8_t read(size_t index){return data[index];}size_t length(){return 1152;}uint8_t* getDataPtr(){return data;}const uint8_t* getConstDataPtr(){return data;}template<class T>void put(size_t index,const T& value){memcpy(data+index,&value,sizeof(value));}}EEPROM;
 struct Result{uint16_t status=202;};
 struct Console {
-  ArenaSettings arena;GameDescriptor42 descriptor42;StartJob44 startJob44;uint16_t startRejected44=0;MainRole role;Fleet fleet;ReportState47 reporting47;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady41=false;
+  ArenaSettings arena;GameDescriptor42 descriptor42;StartJob44 startJob44;uint16_t startRejected44=0;MainRole role;Fleet fleet;ReportState47 reporting47;LowPowerState410 power410;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady41=false;
   SetupState43 setup43;uint8_t setupMain43=0;uint32_t setupGeneration43=0;
+  bool(*mainChangeBlocked410)()=nullptr;
   struct{bool busy()const{return false;}}cache;uint32_t relayToken=0;uint8_t relayState=0;
   struct{struct{uint8_t remaining=0;}items[15];}commands;
   int queued=0;Packet lastPacket;
@@ -69,6 +70,7 @@ void applyArenaRuntime41(){++applies;}void error41(const char*,const char*,bool 
 void sendParametersCibles(){}bool applySoundMap41(uint8_t,const uint8_t*){return true;}
 bool applyCheats41(bool,bool,bool){return commitStorage();}void deconnecter(){}
 bool resetGunState49(uint8_t,uint32_t){return true;}
+AckCode41 applyGunPower410(const Packet&){return AckOk41;}
 void saveRole(MainRole& role){if(commitStorage())role.dirty=false;}
 bool reserveTicket43(uint32_t,uint32_t&);
 CommandResult41 assignTeamCommand43(const ControlView41&);
@@ -77,7 +79,7 @@ ${globals}
 ${block(gun,'void persistScores(')}
 ${methods}
 ${setupRuntime.replace('#pragma once','')}
-void promote(bool extensionAbsent){${block(gun,'if (extensionAbsent && admin)')}}
+void promote(bool extensionAbsent){const bool importedOwner410=admin;${block(gun,'if (extensionAbsent && importedOwner410)')}}
 void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger41=ScoreLedger();roundClock=EpochClock();game42=RuntimeState42();setupJournal43=SetupJournal43();setupJob43=TeamSetup43();policyMigration43=profileMigration48=legacyActiveStopped43=false;setupFinishedPersist43=true;fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady41=true;settingsSending41=false;settingsPeer41=0;settingsReceiver41=SettingsReceiver();}
 ControlView41 control(uint8_t operation,uint8_t target,uint32_t revision,const uint8_t* payload,size_t size){static uint8_t bytes[148];const size_t count=encodeControl48(bytes,sizeof(bytes),55,operation,target,revision,payload,size,1,7);ControlView41 view;assert(count&&decodeControl48(bytes,count,view));return view;}
 void configure(uint8_t id,uint8_t team){fieldConsole.fleet.receive(gunMac(id),Packet(Telemetry,0x300|(uint32_t(team)<<13)),millis());auto* d=fieldConsole.fleet.find(gunMac(id));d->firmware=408;d->gun().hasAction=true;d->gun().actionAt=millis();d->gun().actionFlags=ActionKnown41|ActionTeamConfirmed41;d->gun().adminRevision=1;d->gun().teamsRevision=fieldConsole.arena.teamsRevision();d->mainPlayer=1;d->mainGeneration=7;d->capabilitiesAt=millis();d->onlineSince=millis()-2000;}
@@ -126,6 +128,8 @@ int main(){
     fieldConsole.descriptor42=terminal;player=2;admin=false;
     const auto result=handleCommand41(control(SelectMain49,2,proof,nullptr,0));assert(result.status==200&&result.revision==8&&fieldConsole.role.id==2&&fieldConsole.role.generation==8&&commits==1&&fieldConsole.descriptor42.same(terminal)&&fieldConsole.descriptor42.ended);
   }
+  reset();player=2;fieldConsole.mainChangeBlocked410=[](){return true;};const auto pinnedRole=fieldConsole.role;
+  auto fenced=handleCommand41(control(SelectMain49,2,mainHandoffProof49(GameDescriptor42(),fieldConsole.arena),nullptr,0));assert(fenced.status==409&&fenced.code==AckBusy41&&commits==0&&fieldConsole.role.id==pinnedRole.id&&fieldConsole.role.generation==pinnedRole.generation&&radio.sent.empty());
   reset();const uint32_t emptyProof=mainHandoffProof49(GameDescriptor42(),fieldConsole.arena);auto noop=handleCommand41(control(SelectMain49,1,emptyProof,nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);
   reset();GameDescriptor42 historical;historical.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|6;historical.match=8;historical.participants=3;historical.ended=true;
   auto sourceDescriptor=historical;sourceDescriptor.id--;const auto knownProof=mainHandoffProof49(sourceDescriptor,fieldConsole.arena),unknownProof=mainHandoffProof49(GameDescriptor42(),fieldConsole.arena);fieldConsole.descriptor42=historical;player=2;admin=false;

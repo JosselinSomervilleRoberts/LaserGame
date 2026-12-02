@@ -86,6 +86,7 @@ test('actual factory ACK gate keeps both parts retrying when every first-burst E
 #include "connection.h"
 #include "fleet.h"
 #include "connection.h"
+#include "main_lease410.h"
 using namespace lasergame;
 namespace lasergame{struct Received{Mac from;Packet packet;uint8_t extra[12]={};};}
 uint32_t now=0;uint32_t millis(){return now;}
@@ -130,18 +131,23 @@ test('actual gun discovery request replies directly even when the target missed 
 #include "main_role.h"
 #include "fleet.h"
 #include "connection.h"
+#include "main_lease410.h"
 using namespace lasergame;
 namespace lasergame{struct Received{Mac from;Packet packet;uint8_t extra[12]={};};}
 uint32_t reportBoot47=123,now=100;uint32_t millis(){return now;}uint8_t player=9;
 struct{MainRole role;ReportState47 reporting47;}fieldConsole;
 GunConnection connection;
+MainLease410 mainLease410;
+Packet mainAnnouncement410(uint32_t){Packet packet(MainClaim,fieldConsole.role.id);packet.term=fieldConsole.role.generation;return packet;}
 MetadataDelivery47<22> metadataDelivery47;
 struct Radio{std::vector<Outgoing> sent;bool send(const Mac& to,const Packet& packet){sent.push_back({to,packet});return true;}
   bool sendReport(const Mac& to,const RadioReport47& report){assert(validReport47(report));return send(to,report.packet);}}radio;
 void receive(const Received& event){bool discoveryReplied47=false;for(uint8_t once=0;once<1;++once){${handler}}}
 int main(){
-  fieldConsole.role.id=9;fieldConsole.role.generation=777;
+  fieldConsole.role.id=9;fieldConsole.role.generation=777;fieldConsole.role.dirty=false;mainLease410.begin(fieldConsole.role,now);
   Received request;request.from=gunMac(2);request.from.bytes[4]=0x50;request.packet=Packet(kMetadataRequest47,0);
+  receive(request);assert(radio.sent.empty()); // A cached self-Main listens before announcing ownership.
+  mainLease410.committed(player,fieldConsole.role,now);
   receive(request);assert(radio.sent.size()==1);const auto reply=radio.sent.back();
   assert(reply.to==request.from&&reply.packet.idMessage==MainClaim&&reply.packet.value==9&&reply.packet.term==777);
   request.packet.term=999;receive(request);assert(radio.sent.size()==1);

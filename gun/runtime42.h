@@ -163,6 +163,7 @@ bool descriptorAction42(bool start, uint16_t match, uint16_t participants) {
     timedMatchKnown42 = fieldConsole.arena.rules().minutes != 0;
   }
   fieldConsole.descriptor42 = next;
+  mainDescriptorSeen410(next.id,next.match,next.ended);
   const bool preparationOnly=fieldConsole.startJob44.freshRound&&!fieldConsole.startJob44.dispatched&&
                              fieldConsole.startJob44.gameId==next.id;
   if (ending && next.allTeams && !preparationOnly) fieldConsole.captureResult42(millis());
@@ -229,6 +230,7 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
       timedMatchKnown42 = candidate.mode == 0;
     }
     fieldConsole.descriptor42 = candidate;
+    mainDescriptorSeen410(candidate.id,candidate.match,candidate.ended);
     if (ending && candidate.allTeams && (scores.match==candidate.match||fieldConsole.fleet.runningMatch(now)==candidate.match)) fieldConsole.captureResult42(now);
     Packet ack(DescriptorAck42, uint32_t(candidate.id));
     ack.term = fieldConsole.role.generation;

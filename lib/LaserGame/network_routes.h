@@ -24,15 +24,16 @@ class NetworkRoutes {
       !elapsed(now,lastMainSeen,5000);
   }
   void begin(uint8_t gun) { self=gun; if (self) {homeKnown=loadHomeCache46(homeBssid,homeChannel,LASERGAME_HOME_SSID);lastJoin=millis()-20000;discovery.begin(14766);} }
-  void service(Radio& radio, const MainRole& role, bool playing) {
+  void service(Radio& radio, const MainRole& role, bool playing,bool mainEnabled=true) {
     const uint32_t now=millis();
+    const bool ownMain=self&&self==role.id&&mainEnabled;
     if (playing && wifi_get_channel()!=radio.channel) {
       // Router channel changes must not drag an active arena off its channel.
       WiFi.disconnect(); wifi_set_channel(radio.channel);
       if(self && passwordConfigured()) startAccessPoint("LaserGame-"+String(self),4,radio.channel);
       mdns=false;
     }
-    if(self==role.id&&homeConnected()){
+    if(ownMain&&homeConnected()){
       homeChannel=wifi_get_channel();memcpy(homeBssid,WiFi.BSSID(),6);homeKnown=true;joining=false;
       if(self&&!homeCacheError&&!saveHomeCache46(homeBssid,homeChannel,LASERGAME_HOME_SSID))homeCacheError=true;
     }
@@ -57,13 +58,13 @@ class NetworkRoutes {
     if (playing) {
       if (scanning && (WiFi.scanComplete()!=WIFI_SCAN_RUNNING||elapsed(now,lastScan,8000))) { WiFi.scanDelete(); scanning=false;radio.tune(radio.channel); }
       // No scan/retune: retry only an AP already observed on the arena channel.
-      if(!homeConnected()&&!joining&&homeKnown&&self==role.id&&homeChannel==radio.channel&&elapsed(now,lastJoin,20000)){
+      if(!homeConnected()&&!joining&&homeKnown&&ownMain&&homeChannel==radio.channel&&elapsed(now,lastJoin,20000)){
         WiFi.config(0U,0U,0U);WiFi.setAutoReconnect(false);
         WiFi.begin(LASERGAME_HOME_SSID,LASERGAME_HOME_PASSWORD,homeChannel,homeBssid);joining=true;joinAt=lastJoin=now;
       }
       return;
     }
-    if (homeConnected() && self != role.id) { WiFi.disconnect(); mdns=false; }
+    if (homeConnected() && !ownMain) { WiFi.disconnect(); mdns=false; }
     if (homeConnected()) {
       if (WiFi.localIP()[0]==192 && WiFi.localIP()[1]==168 && WiFi.localIP()[2]==4) {
         WiFi.disconnect(); mdns=false; return; // Ambiguous home/AP subnet; keep arena route.
@@ -92,7 +93,7 @@ class NetworkRoutes {
       if(ssid.length()==11 && ssid.startsWith("LaserGame-") && ssid[10]>='1' && ssid[10]<='9' &&
           (arena<0 || WiFi.RSSI(i)>WiFi.RSSI(arena))) arena=i;
     }
-    if (self==role.id) selected=home>=0?home:arena;
+    if (ownMain) selected=home>=0?home:arena;
     else if (selected<0) selected=home>=0?home:arena;
     if (selected>=0) {
       const uint8_t channel=WiFi.channel(selected);
@@ -100,7 +101,7 @@ class NetworkRoutes {
       uint8_t bssid[6]; memcpy(bssid,WiFi.BSSID(selected),6);
       radio.tune(channel);
       if (changed && self && passwordConfigured()) startAccessPoint("LaserGame-"+String(self),4,channel);
-      if (self==role.id && selected==home) {
+      if (ownMain && selected==home) {
         memcpy(homeBssid,bssid,6);homeChannel=channel;homeKnown=true;
         WiFi.config(0U,0U,0U); WiFi.setAutoReconnect(false);
         WiFi.begin(LASERGAME_HOME_SSID,LASERGAME_HOME_PASSWORD,channel,bssid);

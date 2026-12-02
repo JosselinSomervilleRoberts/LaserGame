@@ -7,6 +7,41 @@ constexpr uint8_t kKitReset49=157,kKitResetAck49=158;
 constexpr uint16_t kKitResetScope49=0x4b49;
 constexpr size_t kTargetResetOffset49=56,kTargetResetBytes49=20;
 constexpr size_t kGunResetOffset49=1076;
+constexpr uint8_t kLowPowerCommand410=160,kLowPowerAck410=161,kLowPowerReport410=162;
+constexpr uint16_t kLowPowerScope410=0x5010;
+constexpr size_t kTargetPowerOffset410=76,kGunPowerOffset410=1096,kPowerRecordBytes410=20;
+inline bool lowPowerShape410(const Packet& packet,bool command=true){
+  return packet.reserved[0]==kProtocolVersion&&packet.idMessage==(command?kLowPowerCommand410:kLowPowerReport410)&&
+    packet.session()==kLowPowerScope410&&packet.term&&uint8_t(packet.value)<=1&&(!command||(packet.value>>8));
+}
+struct LowPowerState410 {
+  uint32_t generation=0,ticket=0;uint8_t main=0;bool on=false,valid=true;
+  uint32_t value()const{return (ticket<<8)|uint32_t(on);}
+  bool decode(const uint8_t* bytes){
+    bool zero=true,erased=true;for(size_t i=0;i<kPowerRecordBytes410;++i){zero=zero&&!bytes[i];erased=erased&&bytes[i]==255;}
+    if(zero||erased){*this=LowPowerState410();return true;}
+    if(memcmp(bytes,"LP10",4)||bytes[13]>1||bytes[14]||bytes[15]||controlRead32(bytes+16)!=controlCrc41(bytes,16)){
+      valid=false;on=true;return false;
+    }
+    generation=controlRead32(bytes+4);ticket=controlRead32(bytes+8);main=bytes[12];on=bytes[13];
+    valid=generation&&ticket&&ticket<=0xffffff&&validPlayer48(main);if(!valid)on=true;return valid;
+  }
+  void encode(uint8_t* bytes)const{
+    memcpy(bytes,"LP10",4);controlWrite32(bytes+4,generation);controlWrite32(bytes+8,ticket);
+    bytes[12]=main;bytes[13]=on;bytes[14]=bytes[15]=0;controlWrite32(bytes+16,controlCrc41(bytes,16));
+  }
+  AckCode41 check(uint8_t sender,const Packet& packet,bool& duplicate)const{
+    duplicate=false;if(!valid)return AckStorage41;if(!validPlayer48(sender)||!lowPowerShape410(packet))return AckInvalid41;
+    const uint32_t incoming=packet.value>>8;
+    if(generation>packet.term||(generation==packet.term&&(main>sender||(main==sender&&ticket>incoming))))return AckConflict41;
+    if(generation==packet.term&&main==sender&&ticket==incoming){if(on!=bool(packet.value&1))return AckConflict41;duplicate=true;}
+    return AckOk41;
+  }
+};
+inline Packet lowPowerAck410(const Packet& packet,AckCode41 code){
+  Packet ack(kLowPowerAck410,packet.value);ack.term=packet.term;ack.inSession(uint16_t(code));return ack;
+}
+static_assert(kTargetPowerOffset410+kPowerRecordBytes410<=232&&kGunPowerOffset410+kPowerRecordBytes410<=1152,"Low power preserves identity/role/legacy bytes");
 inline bool kitResetShape49(const Packet& packet){
   return packet.reserved[0]==kProtocolVersion&&packet.idMessage==kKitReset49&&
     packet.session()==kKitResetScope49&&packet.term&&(packet.value>>8)&&uint8_t(packet.value)%16==0;

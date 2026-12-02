@@ -96,6 +96,9 @@ class Console {
   bool (*reserveTicket43)(uint32_t minimum,uint32_t& ticket)=nullptr;
   SetupState43 setup43;uint8_t setupMain43=0;uint32_t setupGeneration43=0;
   bool policyMigrated43=false;
+  LowPowerState410 power410;
+  uint64_t powerPending410=0;
+  uint32_t powerExpected410=0;
   bool pendingSelfJobCommit43=false;uint32_t pendingSelfToken43=0,pendingSelfGeneration43=0;
   SetupState43 currentSetup43(uint32_t now)const{
     if(setupMain43!=role.id||setupGeneration43!=role.generation||(selfId!=role.id&&elapsed(now,setup43.at,4000)))return SetupState43();return setup43;
@@ -114,6 +117,7 @@ class Console {
         elapsed(now, commandStarted41, 3000))
       cancelCommand41();
     if (!commandPending41()) return;
+    if(selfId==role.id&&!mainOwnershipReady410){finishCommand41({409,AckUnavailable41,0},now);return;}
     if(elapsed(now,commandStarted41,commandDeadline41)){finishCommand41({504,AckTimeout41,0},now);return;}
     if (commandMain41 != role.id || commandTerm41 != role.generation) {
       if(commandHandoff49()&&role.id==commandBytes41[9]&&role.generation==commandTerm41+1)return; // Wait for the selected gun's own proof, not a forwarded claim.
@@ -129,6 +133,16 @@ class Console {
       return;
     }
     if (commandIssued41) {
+      if(commandPower410()&&selfId==commandMain41){
+        if(!powerPending410){finishCommand41({200,AckOk41,resetValue49>>8},now);return;}
+        if(elapsed(now,resetAt49,25)){
+            const uint8_t index=resetCopies49++%Fleet::kCapacity;resetAt49=now;
+            if(powerPending410&(uint64_t(1)<<index)){
+            Packet packet(kLowPowerCommand410,resetValue49);packet.term=commandTerm41;packet.inSession(kLowPowerScope410);
+            radioForCommands41->send(fleet.devices[index].mac,packet);}
+        }
+        return;
+      }
       if(handoffDescriptor49){
         if(!descriptor42.valid()||!descriptor42.ended||mainHandoffProof49(descriptor42,arena)!=resetValue49){finishCommand41({409,AckConflict41,0},now);return;}
         const uint32_t interval=resetCopies49%4?25:250;
@@ -169,6 +183,28 @@ class Console {
       commandIssued41 = true;
       return;
     }
+    if(command.operation==LowPower410){
+      if(command.expectedRevision||fleet.anyPlaying(now)||(descriptor42.valid()&&!descriptor42.ended)||startJob44.active()||setupBusy43()){
+        finishCommand41({409,AckBusy41,0},now);return;
+      }
+      const uint8_t requester=commandForwarded41?commandRequester41:selfId;const uint32_t crc=controlRead32(commandBytes41+commandSize41-4);
+      const auto* previous=commandHistory41.find(requester,command.request,now);
+      if(previous){finishCommand41(previous->crc==crc?CommandResult41{previous->status,AckCode41(previous->code),previous->revision}:CommandResult41{409,AckConflict41,0},now);return;}
+      uint64_t selected=0;uint32_t minimum=0;
+      for(uint8_t index=0;index<Fleet::kCapacity;++index){const auto& device=fleet.devices[index];if(!device.online(now))continue;
+        if(device.firmware<410||!device.statusFresh(now)||!fleet.capabilitiesFresh47(reporting47,device,now)){finishCommand41({409,AckUpgrade41,0},now);return;}
+        if(!device.readyForMain(role.id,role.generation,now)){finishCommand41({409,AckBusy41,0},now);return;}
+        selected|=uint64_t(1)<<index;if(isGun(device.mac)&&device.gun().adminRevision>minimum)minimum=device.gun().adminRevision;
+      }
+      uint32_t ticket=0;if(!selected||!reserveTicket43||!reserveTicket43(minimum,ticket)){finishCommand41({500,AckStorage41,0},now);return;}
+      ControlView41 applied=command;applied.expectedRevision=ticket;commandExecuting41=true;
+      const auto result=commandHandler41?commandHandler41(applied):CommandResult41{503,AckUnavailable41,0};commandExecuting41=false;
+      if(result.status!=200){finishCommand41(result,now);return;}
+      powerPending410=selected;const auto* self=fleet.find(host);if(self)powerPending410&=~(uint64_t(1)<<uint8_t(self-fleet.devices));
+      resetValue49=(ticket<<8)|command.payload[0];powerExpected410=resetValue49;resetAt49=now-25;resetCopies49=0;
+      if(!powerPending410){finishCommand41({200,AckOk41,ticket},now);return;}
+      commandIssued41=true;commandStarted41=now;commandDeadline41=6000;return;
+    }
     if(command.operation==ResetDevice49){
       if(command.expectedRevision||fleet.anyPlaying(now)||(descriptor42.valid()&&!descriptor42.ended)||startJob44.active()||setupBusy43()){
         finishCommand41({409,AckBusy41,0},now);return;
@@ -202,7 +238,7 @@ class Console {
       }
       if(command.operation==SelectMain49&&(!(target->capabilities&16)||!fleet.capabilitiesFresh47(reporting47,*target,now))){finishCommand41({409,AckUpgrade41,0},now);return;}
       if(command.operation==SelectMain49&&(!profileReady41||target->gun().namesRevision!=arena.namesRevision()||target->gun().teamsRevision!=arena.teamsRevision()||target->gun().rulesRevision!=arena.rulesRevision()||target->gun().defaultsRevision!=arena.defaultsRevision())){finishCommand41({409,AckConflict41,0},now);return;}
-      if(command.operation==SelectMain49&&(command.expectedRevision||fleet.anyPlaying(now)||(descriptor42.valid()&&!descriptor42.ended)||startJob44.active()||setupBusy43())){finishCommand41({409,AckBusy41,0},now);return;}
+      if(command.operation==SelectMain49&&((mainChangeBlocked410&&mainChangeBlocked410())||command.expectedRevision||fleet.anyPlaying(now)||(descriptor42.valid()&&!descriptor42.ended)||startJob44.active()||setupBusy43())){finishCommand41({409,AckBusy41,0},now);return;}
       commandDestination41 = command.target;
       commandDownstream41 = true;
       commandDeadline41 = 3000;
@@ -231,7 +267,7 @@ class Console {
     if (commandPending41() || commandExecuting41 || localCommandReady41 || !localEnabled ||
         !radioForCommands41 || !radioForCommands41->ready || cache.busy() ||
         relayBusy() || pendingHttpWrite || httpWriteRunning ||
-        size>sizeof(commandBytes41)||!decodeControl48(bytes, size, command) ||command.expectedMain!=role.id||command.expectedMainTerm!=role.generation|| (!(command.operation==AssignTeam41&&command.target==selfId)&&command.operation!=ResetDevice49&&command.operation!=SelectMain49&&!remoteSound41(command)))
+        size>sizeof(commandBytes41)||!decodeControl48(bytes, size, command) ||command.expectedMain!=role.id||command.expectedMainTerm!=role.generation|| (!(command.operation==AssignTeam41&&command.target==selfId)&&command.operation!=ResetDevice49&&command.operation!=SelectMain49&&command.operation!=LowPower410&&!remoteSound41(command)))
       return false;
     memcpy(commandBytes41, bytes, size);
     commandSize41 = commandUsed41 = size;
@@ -280,6 +316,14 @@ class Console {
        event.packet.reserved[0]==kProtocolVersion&&event.packet.idMessage==kKitResetAck49&&event.packet.term==commandTerm41&&
        event.packet.value==resetValue49&&event.packet.session()<=AckUpgrade41){
       const auto code=AckCode41(event.packet.session());finishCommand41({uint16_t(code==AckOk41?200:code==AckStorage41?500:409),code,resetValue49>>8},now);return;
+    }
+    if(commandPower410()&&selfId==commandMain41&&commandIssued41&&event.packet.reserved[0]==kProtocolVersion&&
+       event.packet.idMessage==kLowPowerAck410&&event.packet.term==commandTerm41&&event.packet.value==resetValue49&&event.packet.session()<=AckUpgrade41){
+      const auto* device=fleet.find(event.from);if(!device)return;const uint8_t index=device-fleet.devices;
+      if(!(powerPending410&(uint64_t(1)<<index)))return;const auto code=AckCode41(event.packet.session());
+      if(code!=AckOk41){finishCommand41({uint16_t(code==AckStorage41?500:409),code,resetValue49>>8},now);return;}
+      fleet.devices[index].setLowPower(bool(resetValue49&1));powerPending410&=~(uint64_t(1)<<index);
+      if(!powerPending410)finishCommand41({200,AckOk41,resetValue49>>8},now);return;
     }
     if (commandPending41() && commandIssued41 &&
         commandSender41.acknowledge(event.from, event.packet, commandDestination41, commandTerm41,
@@ -338,7 +382,7 @@ class Console {
       commandReceiver41.cancel();
       return;
     }
-    if (remoteSound41(command)||command.operation==ResetDevice49) {
+    if (remoteSound41(command)||command.operation==ResetDevice49||command.operation==LowPower410) {
       commandSize41 = commandUsed41 = commandReceiver41.size();
       memcpy(commandBytes41, commandReceiver41.data(), commandSize41);
       commandRequest41 = request;
@@ -384,9 +428,11 @@ class Console {
   bool localEnabled = false;
   bool networkBusy = false;
   bool mainReady = false;
+  bool mainOwnershipReady410 = true;
+  bool (*mainChangeBlocked410)() = nullptr;
   bool profileReady41 = false;
   bool readyToStart41(uint8_t id, uint32_t now) const {
-    if (!profileReady41) return false;
+    if (!profileReady41 || !powerStartReady410(id,now)) return false;
     const auto* main = fleet.find(gunMac(role.id));
     if (!main || !main->online(now) || main->firmware < kFirmwareCode) return false;
     const auto* gun = fleet.find(gunMac(id));
@@ -536,9 +582,9 @@ class Console {
     if (!strcmp(request.path, "/api/maintenance"))
       return maintenanceAction(fields.get("kind"), fields.get("id"));
     if (!strcmp(request.path, "/api/session")) {
-      if (relayBusy() || cache.busy())
+      if ((mainChangeBlocked410&&mainChangeBlocked410()) || relayBusy() || cache.busy() || fleet.anyPlaying(millis()) || (descriptor42.valid()&&!descriptor42.ended))
         return apiError(409, F("Finish the update before changing main"));
-      if (!mainReady) return apiError(409, F("Main/channel discovery in progress"));
+      if (networkBusy) return apiError(409, F("Main/channel discovery in progress"));
       if (strcmp(fields.get("action") ? fields.get("action") : "", "main"))
         return apiError(400, F("Invalid session action"));
       if (!role.claim(selfId)) return apiError(409, F("Main generation exhausted"));
@@ -679,6 +725,14 @@ class Console {
     return true;
   }
   void observe(const Received& event, uint32_t now) {
+    if(event.packet.idMessage==kLowPowerReport410){
+      if(!lowPowerShape410(event.packet,false)||event.packet.term!=role.generation)return;
+      auto* device=fleet.find(event.from);if(!device||!device->statusFresh(now)||device->firmware<410)return;
+      if(event.from==gunMac(role.id))powerExpected410=event.packet.value;
+      if((event.packet.value&1)||event.packet.value==powerExpected410)device->setLowPower(bool(event.packet.value&1));
+      if(selfId==role.id&&event.packet.value==powerExpected410)powerPending410&=~(uint64_t(1)<<uint8_t(device-fleet.devices));
+      return; // Power receipt is never presence proof.
+    }
     if(event.packet.idMessage==kTargetMetadata47){
       RadioReport47 report;report.packet=event.packet;memcpy(report.extra,event.extra,sizeof(report.extra));
       Mac source;Packet inner;if(!fleet.targetMetadataSource47(event.from,report,now,reporting47,source,inner))return;
@@ -1084,6 +1138,17 @@ class Console {
   uint32_t resetValue49=0,resetAt49=0;uint8_t resetCopies49=0;
   bool handoffDescriptor49=false;
   bool commandReset49()const{return commandPending41()&&commandSize41>=28&&commandBytes41[8]==ResetDevice49;}
+  bool commandPower410()const{return commandPending41()&&commandSize41==26&&commandBytes41[8]==LowPower410;}
+  bool powerStartReady410(uint8_t player,uint32_t now)const{
+    if(power410.on||!validPlayer48(player))return false;
+    const auto* gun=fleet.find(gunMac(player));if(!gun||!gun->statusFresh(now)||!gun->lowPowerKnown()||gun->lowPower())return false;
+    if(powerPending410&(uint64_t(1)<<uint8_t(gun-fleet.devices)))return false;
+    for(uint8_t slot=0;slot<2;++slot){const uint8_t id=reporting47.kitTargets47[player-1][slot];if(!id||id==255)return false;
+      const Mac target=kitControlMac49(2,id);const auto* device=fleet.find(target);
+      if(!device||!device->statusFresh(now)||!device->lowPowerKnown()||device->lowPower()||(powerPending410&(uint64_t(1)<<uint8_t(device-fleet.devices))))return false;
+    }
+    return true;
+  }
   bool commandHandoff49()const{return commandPending41()&&commandIssued41&&!handoffDescriptor49&&commandSize41==25&&commandBytes41[8]==SelectMain49&&commandTerm41!=UINT32_MAX;}
   bool commandIssued41 = false, commandBodyValid41 = false, commandDownstream41 = false,
        commandForwarded41 = false, commandLocal41 = false, commandExecuting41 = false;
@@ -1116,6 +1181,7 @@ class Console {
     ControlView41 command;
     if (source < 1 || source > kPlayers || !decodeControl48(bytes, size, command))
       return {400, AckInvalid41, 0};
+    if(selfId==role.id&&!mainOwnershipReady410)return {409,AckUnavailable41,0};
     if(command.expectedMain!=role.id||command.expectedMainTerm!=role.generation)return {409,AckNotMain41,0};
     // Compare the validated payload's checksum. CRC(frame including its CRC)
     // has a constant residue and cannot distinguish same-ID conflicting drafts.
@@ -1155,7 +1221,7 @@ class Console {
     const uint8_t requester = commandForwarded41?commandRequester41:selfId, main = commandMain41;
     const bool forwarded = commandForwarded41, local = commandLocal41;
     const bool handedOff=commandHandoff49()&&role.id==commandBytes41[9]&&role.generation==generation+1&&result.status==200;
-    if ((forwarded||commandReset49()) && request&&(!commandReset49()||!commandHistory41.find(requester,request,now)))
+    if ((forwarded||commandReset49()||commandPower410()) && request&&(!(commandReset49()||commandPower410())||!commandHistory41.find(requester,request,now)))
       commandHistory41.remember(requester, request, crc, result.status, result.code,
                                 result.revision, now);
     cancelCommand41();
@@ -1558,7 +1624,7 @@ class Console {
         wire.u8(isGun(device.mac) ? 1 : 2);
         wire.u8(device.mac.bytes[5]);
         wire.u8(device.protocol);
-        wire.u8((device.capabilities&16)&&fleet.capabilitiesFresh47(reporting47,device,now)?1:0);
+        wire.u8(((device.capabilities&16)&&fleet.capabilitiesFresh47(reporting47,device,now)?1:0)|(device.lowPower()?2:0)|(device.lowPowerKnown()?4:0));
         wire.u16(flags);
         wire.u16(device.firmware);
         wire.u16(device.match);
@@ -1630,7 +1696,7 @@ class Console {
   String relaySnapshot() const {
     const auto* device = fleet.find(relayDevice);
     const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
-    String result = F("{\"kitControls49\":true,\"dispatchMemory49\":true,\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
+    String result = F("{\"mainLease410\":true,\"lowPowerControl410\":true,\"kitControls49\":true,\"dispatchMemory49\":true,\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
                     String(cache.receiving ? F("true") : F("false")) +
                     F(",\"initializing\":") + String(cache.initializing ? F("true") : F("false")) +
                     F(",\"total\":") + String(cache.expected) +
@@ -1748,6 +1814,8 @@ class Console {
     const uint32_t now=millis();
     json.print(F("{\"apiVersion\":1,\"compactMonitor\":true,\"controlVersion\":4,\"firmware\":\"" LASERGAME_FIRMWARE_VERSION "\""));
     json.print(F(",\"demo\":false,\"hostPlayer\":")+String(selfId)+F(",\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation));
+    const auto* mainPower=fleet.find(gunMac(role.id));json.print(F(",\"lowPower\":"));
+    if(mainPower&&mainPower->statusFresh(now)&&mainPower->lowPowerKnown())json.print(mainPower->lowPower()?F("true"):F("false"));else json.print(F("null"));
     const auto* clockSelf=fleet.find(host);json.print(F(",\"clockEpoch\":")+String(clockSelf?clockSelf->gun().clockEpoch:0));
     json.print(F(",\"page\":")+String(page)+F(",\"pages\":")+String(pageCount())+F(",\"protocol\":5,\"channel\":")+String(wifi_get_channel()));
     json.print(F(",\"radioIdentity\":{\"transportRole\":")+String(esp_now_get_self_role())+F(",\"station\":"));writeJsonString42(json,WiFi.macAddress());
@@ -1781,6 +1849,7 @@ class Console {
       const bool clock=device.gun().hasClock&&!elapsed(now,device.gun().clockAt,4000),shots=device.gun().shotsKnown&&fresh&&!elapsed(now,device.gun().shotsAt,4000);
       const bool metadata=device.metadata.value.known&&device.metadata.value.valid(device.mac);const uint32_t value=device.status;
       json.print(F("{\"mac\":"));writeJsonString42(json,macString(device.mac));json.print(F(",\"kind\":")+String(gun?F("\"gun\""):F("\"target\""))+F(",\"id\":")+String(device.mac.bytes[5])+F(",\"online\":")+String(device.online(now)?F("true"):F("false")));
+      json.print(F(",\"lowPower\":"));if(device.statusFresh(now)&&device.lowPowerKnown())json.print(device.lowPower()?F("true"):F("false"));else json.print(F("null"));
       json.print(F(",\"age\":"));json.print(device.hasStatus?String(uint32_t(now-device.lastSeen)/1000):String(F("null")));
       json.print(F(",\"hue\":")+String(uint8_t(value))+F(",\"protocol\":")+String(device.protocol)+F(",\"match\":")+String(device.match)+F(",\"statusFresh\":")+String(fresh?F("true"):F("false")));
       json.print(F(",\"updateReady\":")+String((device.capabilities&3)==3&&fleet.capabilitiesFresh47(reporting47,device,now)?F("true"):F("false"))+F(",\"sharedUpdateReady\":")+String((device.capabilities&8)&&fleet.capabilitiesFresh47(reporting47,device,now)?F("true"):F("false"))+F(",\"controlReady\":")+String(device.readyForMain(role.id,role.generation,now)?F("true"):F("false"))+F(",\"firmwareCode\":")+String(device.firmware));
@@ -2301,6 +2370,7 @@ class Console {
     startRejected44=0;
     if(requested&~uint16_t(32767))return apiError(400,F("Invalid participant selection"));
     if(start&&startJob44.active())return apiError(409,F("Game start pending"));
+    if(start&&power410.on)return apiError(409,F("Turn low power off before starting a game"));
     if(setupBusy43())return apiError(409,F("Team setup in progress"));
     if(start&&resultPending42)return apiError(409,F("Final result is being captured"));
     if (start && (updateTransition() || relayBusy() || cache.busy()))

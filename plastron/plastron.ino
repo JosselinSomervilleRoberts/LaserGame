@@ -17,6 +17,7 @@
 #include <hits.h>
 #include <maintenance.h>
 #include <network_routes.h>
+#include <main_lease410.h>
 #include <radio.h>
 #include <relay_receiver.h>
 #include <report_delivery.h>
@@ -39,9 +40,12 @@ lasergame::Mac savedGun;
 uint8_t savedPairRecord[24] = {};
 lasergame::UpdateMode updateMode;
 lasergame::MainRole mainRole;
+lasergame::MainLease410 mainLease410;
 lasergame::NetworkRoutes networkRoutes;
 lasergame::RelayReceiver relayReceiver;
-const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49";
+lasergame::LowPowerState410 power410;
+bool powerLedsOff410=false;
+const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 mainLease410 lowPowerControl410";
 uint8_t selfId = 0;
 uint8_t resetIdleHue49=0;
 uint8_t targetIdleHue49(){return resetIdleHue49;}
@@ -105,6 +109,12 @@ void savePairing() {
 }
 
 void showLeds(uint32_t now) {
+  if(power410.on){
+    digitalWrite(kPowerLed,LOW);digitalWrite(kAliveLed,LOW);digitalWrite(kLinkLed,LOW);lasergame::blueUpdate49().stop();
+    if(!powerLedsOff410){fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();powerLedsOff410=true;}
+    return;
+  }
+  powerLedsOff410=false;digitalWrite(kPowerLed,HIGH);
   const bool usable = connection.online && connection.paired && !connection.pending && connection.transactionPhase==3;
   const uint8_t hue = usable ? uint8_t(connection.state) : targetIdleHue49();
   const bool colorKnown =
@@ -252,6 +262,8 @@ void setup() {
   }
   lasergame::loadRole(mainRole);
   lasergame::saveRole(mainRole);
+  {uint8_t bytes[lasergame::kPowerRecordBytes410];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetPowerOffset410+i);power410.decode(bytes);connection.lowPower=power410.on;}
+  mainLease410.begin(mainRole,millis());
   Serial.print(FPSTR(imageIdentity));
   Serial.printf_P(PSTR(" ID=%u position=%u sibling=%u gun=%u\n"), selfId,
                 connection.position, connection.sibling.bytes[5], connection.gun.bytes[5]);
@@ -259,6 +271,7 @@ void setup() {
   FastLED.setBrightness(lasergame::kTargetLedBrightness);
   irrecv.setTolerance(35); // Wider timing tolerance, still protected by CRC and field validation.
   irrecv.enableIRIn();
+  if(power410.on)irrecv.disableIRIn();
   if (!radio.begin(lasergame::Mac(self), OnDataRecv))
     Serial.println("ESP-NOW initialization failed");
   networkRoutes.begin(0);
@@ -355,12 +368,15 @@ void loop() {
            uint8_t(event.packet.session()>>(connection.position==2?8:0))==selfId&&
            uint8_t(event.packet.session()>>(connection.position==2?0:8))==connection.sibling.bytes[5])ownerScopeBoot47=boot;
         if(event.from==connection.gun&&!ownerScopeBoot47)reportDiscovery47.need(peer+1,now);
+        if(event.packet.idMessage==lasergame::kKitReport47&&event.from==lasergame::gunMac(mainRole.id)&&
+           metadataDelivery47.observerBoot(peer+1)==boot)mainLease410.kit(peer+1,now);
       }
     }
     if (event.packet.idMessage == lasergame::MainClaim && lasergame::isGun(event.from) &&
         event.packet.reserved[0] == lasergame::kProtocolVersion && event.packet.value >= 1 &&
         event.packet.value <= lasergame::kPlayers)
-      {mainRole.accept(uint8_t(event.packet.value), event.packet.term);
+      {mainLease410.claim(event.from,event.packet,0,mainRole,now,
+         connection.reservedForRound()||updateMode.pending||relayReceiver.active);
         if(event.packet.value==mainRole.id&&event.packet.term==mainRole.generation){reportingMainKnown47=true;reportDiscovery47.clear();}}
     networkRoutes.observeMain(event.from, event.packet, mainRole, now);
     if(event.packet.idMessage==lasergame::kKitReset49){
@@ -380,6 +396,22 @@ void loop() {
         else mainRole.dirty=false;
       }
       radio.send(event.from,lasergame::kitResetAck49(event.packet,status));continue;
+    }
+    if(event.packet.idMessage==lasergame::kLowPowerCommand410){
+      if(!mainRole.controls(event.from,event.packet)||!lasergame::lowPowerShape410(event.packet))continue;
+      uint8_t bytes[lasergame::kPowerRecordBytes410];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetPowerOffset410+i);
+      lasergame::LowPowerState410 next;bool duplicate=false;auto code=next.decode(bytes)?next.check(mainRole.id,event.packet,duplicate):lasergame::AckStorage41;
+      if(code==lasergame::AckOk41&&!duplicate){
+        if(connection.reservedForRound()||connection.pending)code=lasergame::AckBusy41;
+        else{
+          next.main=mainRole.id;next.generation=event.packet.term;next.ticket=event.packet.value>>8;next.on=event.packet.value&1;next.encode(bytes);
+          for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(lasergame::kTargetPowerOffset410+i,bytes[i]);
+          uint8_t role[8];lasergame::encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
+          if(!lasergame::commitStorage())code=lasergame::AckStorage41;
+          else{mainRole.dirty=false;power410=next;connection.lowPower=next.on;if(next.on)irrecv.disableIRIn();else irrecv.enableIRIn();showLeds(now);}
+        }
+      }
+      radio.send(event.from,lasergame::lowPowerAck410(event.packet,code));continue;
     }
     if(event.packet.idMessage==lasergame::BuildProbe){
       const auto& packet=event.packet;
@@ -420,7 +452,7 @@ void loop() {
       FastLED.show();
       digitalWrite(kAliveLed, LOW);
       relayReceiver.begin(mainRole.id, radio.channel, event.packet.value, "target", selfId,
-                          kLinkLed);
+                          power410.on?-1:kLinkLed);
       return;
     }
     updateMode.owner = lasergame::gunMac(mainRole.id);
@@ -469,7 +501,7 @@ void loop() {
     fill_solid(leds, kLedCount, CRGB::Black);
     FastLED.show();
     maintenanceMode = true;
-    maintenance.begin("target", selfId, uint8_t(updateMode.token), mainRole.id, radio.channel,kLinkLed);
+    maintenance.begin("target", selfId, uint8_t(updateMode.token), mainRole.id, radio.channel,power410.on?-1:kLinkLed);
     return;
   }
   connection.tick(now);
@@ -482,7 +514,7 @@ void loop() {
   }
   savePairing();
   if (!digitalRead(kRecvPin)) lastIrActivity = now;
-  handleIr(now);
+  if(!power410.on)handleIr(now);
   if (connection.online)
     hitDelivery.tick(connection.gun, connection.out, now);
   else
@@ -495,7 +527,7 @@ void loop() {
       (uint32_t(connection.position == 2) << 9) | (uint32_t(connection.paired) << 10) |
       (uint32_t(connection.transactionPhase == 3 && connection.paired && !connection.pending)
        << 11) |
-      (uint32_t(connection.gun.bytes[5]) << 16);
+      (uint32_t(power410.on) << 12)|(uint32_t(connection.gun.bytes[5]) << 16);
   static lasergame::ChangeReport statusChanges;
   const bool throughGun=reportingThroughGun47();
   if(!reportingMainKnown47){
@@ -519,7 +551,7 @@ void loop() {
     radio.broadcast(lasergame::Packet(lasergame::Telemetry, liveStatus));
     reports41.mark(0, now);
   }
-  static const uint16_t periods[9] = {750, 10000, 0, 0, 250, 250, 250, 250, 250};
+  const uint16_t periods[9] = {uint16_t(power410.on?3000:750),uint16_t(power410.on?30000:10000),0,0,250,250,250,250,250};
   uint8_t report;
   if (reports41.next(periods, now, report)) {
     switch (report) {
@@ -558,5 +590,9 @@ void loop() {
       }
     }
   }
+  {static uint32_t value=UINT32_MAX,term=0,changedAt=0,at=0;const uint32_t next=power410.value();
+    if(value!=next||term!=mainRole.generation){value=next;term=mainRole.generation;changedAt=now;at=now-3000;}
+    const uint32_t period=power410.on||!lasergame::elapsed(now,changedAt,20000)?3000:30000;
+    if(lasergame::elapsed(now,at,period)){at=now;lasergame::Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410);radio.broadcast(report);}}
   delay(1);
 }
