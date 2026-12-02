@@ -802,7 +802,13 @@ class Console {
     releaseResult42();resultDescriptor42=descriptor42;resultAt42=now;
     resultTeamsKnown42=0;memset(resultTeams42,0,sizeof(resultTeams42));
     for(uint8_t id=1;id<=kPlayers;++id)if(descriptor42.participants&(uint16_t(1)<<(id-1))){
-      const auto* d=fleet.find(gunMac(id));if(d&&d->statusFresh(now)&&d->match==descriptor42.match&&d->gun().hasAction&&(d->gun().actionFlags&ActionTeamConfirmed41)){resultTeams42[id-1]=gunStatusTeam48(d->status);resultTeamsKnown42|=uint16_t(1)<<(id-1);}
+      const auto* d=fleet.find(gunMac(id));
+      const auto& pending=commands.items[id-1].packet;
+      // A sent hot-team edit may have persisted without its state report. Stop
+      // must not freeze the old observed affiliation as a proven end team.
+      const bool unsettled=d&&pending.idMessage==TeamAssign43&&pending.session()==descriptor42.match&&
+        (d->gun().adminRevision<(pending.value>>8)||gunStatusTeam48(d->status)!=(pending.value&15));
+      if(d&&!unsettled&&d->statusFresh(now)&&d->match==descriptor42.match&&d->gun().hasAction&&(d->gun().actionFlags&ActionTeamConfirmed41)){resultTeams42[id-1]=gunStatusTeam48(d->status);resultTeamsKnown42|=uint16_t(1)<<(id-1);}
     }
     if(ESP.getFreeHeap()<sizeof(ArenaSettings)+6512){setResultError43(F("Result memory unavailable"));return;}
     resultArena42=new(std::nothrow) ArenaSettings(arena);

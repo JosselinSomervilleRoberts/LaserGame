@@ -40,6 +40,9 @@ tests cover synthetic timing/errors, not measured optical range or ghost rate.
 - [ ] Check GAME OVER, then win/lose/draw/unknown retained10 seconds after the
      14-second Score /2-second Lives settlement. Test both SD cues, muted volume,
       ties, manual Lives stop with multiple surviving sides and missing reports.
+- [ ] Stop immediately after a hot-team edit while its applied report is missing.
+      An unresolved affiliation must remain unknown in the frozen result, never
+      use the older team to award a win. Applied and other-match edits stay scoped.
 
 Receiver evidence: [Vishay TSOP382/384 datasheet](https://www.vishay.com/docs/82491/tsop382.pdf)
 documents demodulated output, roughly±5 carrier-cycle pulse-width variation,

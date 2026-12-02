@@ -102,7 +102,7 @@ struct{size_t heap=30000;size_t getFreeHeap()const{return heap;}}ESP;
 bool leaseBusy=false;struct SnapshotResponse{static bool largeBusy(){return leaseBusy;}};
 std::vector<uint8_t> base;
 struct Context{
- ArenaSettings arena;GameDescriptor42 descriptor42;Fleet fleet;struct{bool mounted=true,busyFlag=false;bool busy()const{return busyFlag;}}cache;
+ ArenaSettings arena;GameDescriptor42 descriptor42;Fleet fleet;struct{struct{Packet packet;}items[kPlayers];}commands;struct{bool mounted=true,busyFlag=false;bool busy()const{return busyFlag;}}cache;
  bool serializeOkay=true;
  void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;bool httpWriteRunning=false;bool relayBusy()const{return false;}
  ${block('  class ResultPrint42:')};
@@ -145,6 +145,13 @@ int main(int argc,char** argv){assert(argc==2);std::ifstream input(argv[1]);std:
  assert(outstanding()==0&&wrongDeletes==0&&LittleFS.files["/lg-result.bin"]->bytes==saved);
  {Context replaced;configure(replaced,0x0900000001000040ULL);replaced.captureResult42(1000);configure(replaced,0x0900000001000041ULL);replaced.captureResult42(1001);assert(outstanding()==1);replaced.releaseResult42();}
  assert(outstanding()==0&&wrongDeletes==0);static_assert(sizeof(ArenaSettings)==392,"Cold profile savings changed");
+ {Context pending;configure(pending,0x0900000001000042ULL);pending.commands.items[0].packet=Packet(TeamAssign43,(2u<<8)|130).inSession(7);
+  pending.captureResult42(1000);assert(pending.resultTeamsKnown42==2);pending.releaseResult42();}
+ {Context applied;configure(applied,0x0900000001000043ULL);applied.commands.items[0].packet=Packet(TeamAssign43,(2u<<8)|129).inSession(7);
+  applied.fleet.find(gunMac(1))->gun().adminRevision=2;applied.captureResult42(1000);assert(applied.resultTeamsKnown42==3);applied.releaseResult42();}
+ {Context stale;configure(stale,0x0900000001000044ULL);stale.commands.items[0].packet=Packet(TeamAssign43,(2u<<8)|130).inSession(6);
+  stale.captureResult42(1000);assert(stale.resultTeamsKnown42==3);stale.releaseResult42();}
+ assert(outstanding()==0&&wrongDeletes==0);
 }
 `;
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-Ilib/LaserGame','-o','.build/test_result_cache','-'],{input:cpp});execFileSync('.build/test_result_cache',[fixture]);
