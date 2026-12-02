@@ -17,6 +17,15 @@ Mac target42(uint8_t id) {
 int main() {
   GameRules score, lives = GameRules::preset(GameMode42::Lives);
   assert(score.irCorrection()&&lives.irCorrection()&&!score.unsafeIr()&&!lives.unsafeIr());
+  for(uint8_t mode=0;mode<=3;++mode){
+    GameRules selected=mode==3?lives:score;selected.reservedByte=mode;if(mode==3)selected.flags|=128;
+    uint8_t bytes[32];encodeRules41(bytes,selected);GameRules decoded;
+    assert(bytes[15]==mode&&decodeRules41(bytes,32,decoded)&&decoded.irDecoder()==mode);
+    assert(!memcmp(&selected,&decoded,sizeof(GameRules)));
+  }
+  GameRules invalidDecoder=score;invalidDecoder.reservedByte=3;assert(!invalidDecoder.valid());
+  invalidDecoder=lives;invalidDecoder.reservedByte=3;assert(!invalidDecoder.valid());
+  invalidDecoder.flags|=128;assert(invalidDecoder.valid());invalidDecoder.reservedByte=4;assert(!invalidDecoder.valid());
   GameRules savedStrict=score;savedStrict.flags&=~uint8_t(64);
   uint8_t strictBytes[32];encodeRules41(strictBytes,savedStrict);GameRules strictRoundTrip;
   assert(decodeRules41(strictBytes,sizeof(strictBytes),strictRoundTrip)&&!strictRoundTrip.irCorrection());

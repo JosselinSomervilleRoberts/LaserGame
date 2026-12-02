@@ -188,7 +188,7 @@ export class FleetUpdater {
         if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
         const firmwareCode=manifest.firmwareCode??400;
         if(!Number.isInteger(firmwareCode)||firmwareCode<100||firmwareCode>65535)throw new ConnectionError('INVALID_FIRMWARE','Invalid image firmware version');
-        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,buildIdentity:manifest.buildIdentity===true});
+        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,buildIdentity:manifest.buildIdentity===true});
       }
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
       const sourceFirmware=hostFirmware(data),modernImages=images.some(image=>image.firmwareCode>=403);
@@ -209,6 +209,7 @@ export class FleetUpdater {
         buildBootstrap=report?.buildIdentity!==true||images.some(image=>image.kind==='target'&&image.buildIdentity)&&report?.targetBuildIdentity!==true||images.some(image=>image.firmwareCode>=405)&&sourceFirmware<405||images.some(image=>image.firmwareCode>=406)&&(report?.relayFirstBody!==true||report?.fleetMemoryV2!==true||report?.relayFailureReport!==true||report?.runtimeMemoryV3!==true);
         if(images.some(image=>image.firmwareCode>=407&&image.firmwareCode<408)&&report?.efficientReportsV1!==true)buildBootstrap=true;
         if(images.some(image=>image.firmwareCode>=408)&&(report?.arena15V1!==true||report?.scopedTelemetryV2!==true))buildBootstrap=true;
+        if(images.some(image=>image.irTiming49)&&report?.irTiming49!==true)buildBootstrap=true;
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
@@ -428,6 +429,8 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed the fifteen-player decoder');
         if(images.some(image=>image.scopedTelemetryV1)&&verified.report.scopedTelemetryV1!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed the scoped telemetry decoder');
+        if(images.some(image=>image.irTiming49)&&verified.report.irTiming49!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed IR timing and settled-score reports');
         if(images.some(image=>image.buildIdentity)&&this.job.devices.slice(1).some(d=>d.state!=='skipped')){
           const pending=this.job.devices.slice(1).filter(d=>d.state!=='skipped');
           const builds=await this.selectedBuilds(this.job,password,pending,images,verified.data.devices);

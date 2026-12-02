@@ -56,6 +56,18 @@ test('IR repair defaults on, remains an explicit draft and preserves a saved off
   p.run('fillRules({...DEFAULT_RULES,irCorrection:false})');assert.equal(p.elements.get('irCorrection').checked,false);
   assert.doesNotMatch(readFileSync('web/index.html','utf8'),/<input\s+<input/);
 });
+test('IR decoder drafts never send and confirmed unsafe cannot survive a mode/unsafe change',()=>{
+  const p=page(async()=>assert.fail('Draft must not send'));
+  for(const mode of [0,1,2]){
+    p.run('fillRules({...DEFAULT_RULES,irDecoder:'+mode+'})');assert.equal(p.run('readRules().irDecoder??0'),mode);
+    assert.equal(p.elements.get('confirmedIrOption').disabled,true);
+  }
+  p.run('fillRules({...presetRules("lives"),unsafeIr:true,irDecoder:3})');
+  assert.equal(p.elements.get('confirmedIrOption').disabled,false);assert.equal(p.run('readRules().irDecoder'),3);
+  p.run('byId("unsafeIr").checked=false;updateRuleMode()');assert.equal(p.run('readRules().irDecoder??0'),0);assert.equal(p.elements.get('confirmedIrOption').disabled,true);
+  p.run('fillRules({...presetRules("lives"),unsafeIr:true,irDecoder:3});selectRuleMode("score")');
+  assert.equal(p.run('readRules().irDecoder??0'),0);assert.equal(p.elements.get('confirmedIrOption').disabled,true);
+});
 test('score-mode dead reports with a legacy zero budget never render eliminated',()=>{
   const data=snapshot41([{...gun,playing:1,alive:0,respawns:0}],{meta:{descriptorKnown:true,gameEnded:false,participantMask:1,mode:'score',teamPolicy:'all-teams'}});
   const p=page();p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;render()');

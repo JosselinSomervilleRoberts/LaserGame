@@ -63,12 +63,13 @@ struct GameRules {
   bool disableKillConfirmationSound() const { return flags & 32; }
   bool irCorrection() const { return flags & 64; }
   bool unsafeIr() const { return livesMode() && (flags & 128); }
+  uint8_t irDecoder()const{return reservedByte;}
   bool livesMode() const { return mode == 1; }
   bool valid() const {
     if (respawnMs > 600000 || reloadMs < 100 || reloadMs > 60000 ||
         fireIntervalMs < kFireFloorMs42 || fireIntervalMs > 5000 || !ammoMax || ammoMax > 99 ||
         mode > 1 || (mode == 1 && !lives) || (mode == 0 && (!minutes || (flags & 128))) ||
-        reservedByte)
+        reservedByte>3||(reservedByte==3&&!unsafeIr()))
       return false;
     for (uint8_t byte : reserved)
       if (byte) return false;
@@ -156,6 +157,7 @@ inline void encodeRules41(uint8_t (&b)[32], const GameRules& r) {
   b[12] = r.lives;
   b[13] = r.flags;
   b[14] = r.minutes;
+  b[15] = r.irDecoder();
   profileWrite16(b + 16, uint16_t(r.killFront));
   profileWrite16(b + 18, uint16_t(r.killBack));
   profileWrite16(b + 20, uint16_t(r.deathFront));

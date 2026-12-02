@@ -17,7 +17,7 @@ constexpr uint32_t kLobbyHeartbeatMs = 1000;
 constexpr uint8_t kKitReport47=150;
 constexpr uint32_t kPingRepairMs = 150;
 constexpr uint32_t kPingStateMarker = 0x40000000;
-constexpr uint32_t kTargetStateMask=0x3ffffu;
+constexpr uint32_t kTargetStateMask=0xfffffu;
 constexpr uint32_t kRetryMs = 1000;
 constexpr uint32_t kTimeoutMs = 3000;
 constexpr uint32_t kPairingMs = 10000;
@@ -258,10 +258,10 @@ inline uint32_t encodeHit(uint32_t value, uint8_t target, uint8_t) {
 
 // Complete target state is resent with heartbeats; lost one-off commands heal.
 inline uint32_t targetState(uint8_t hue, bool teamChosen, bool alive, bool playing, bool lights,
-                            uint8_t team = 0, bool irCorrection = false, bool unsafeIr = false) {
+                            uint8_t team = 0, bool irCorrection = false, bool unsafeIr = false,uint8_t irDecoder=0) {
   return hue | (uint32_t(teamChosen) << 8) | (uint32_t(alive) << 9) | (uint32_t(playing) << 10) |
          (uint32_t(lights) << 11) | (uint32_t(team & 15) << 12) | (uint32_t(irCorrection) << 16) |
-         (uint32_t(unsafeIr) << 17);
+         (uint32_t(unsafeIr) << 17)|(uint32_t(irDecoder&3)<<18);
 }
 
 struct Outgoing {

@@ -54,7 +54,7 @@ test('IR capture and Wi-Fi servicing retain pinned timing, bounded queues and sa
   assert.match(sender,/kIrCommandUs44 = 68000/);assert.match(sender,/kIrPulseUs44 = 560/);
   assert.match(sender,/22400/);assert.match(sender,/kIrBits44, 38, true, 0, 33/);
   assert.match(receiver,/capture\.overflow \|\| capture\.repeat \|\| !capture\.rawbuf/);
-  assert.match(receiver,/decodeIr14\(value, shot, repair\)/);assert.doesNotMatch(receiver,/decodeNEC\([^]*32/);
+  assert.match(receiver,/decodeIr14\(value,candidate,repair\)/);assert.doesNotMatch(receiver,/decodeNEC\([^]*32/);
   assert.match(protocol,/kHeartbeatMs = 500/);assert.match(protocol,/kLobbyHeartbeatMs = 1000/);assert.match(protocol,/kTimeoutMs = 3000/);
   assert.match(radio,/Received inbox\[32\]/);assert.match(radio,/sizeof\(Received\)<=32/);
   assert.match(target,/FASTLED_ALLOW_INTERRUPTS 0/);assert.match(target,/kLedCount = 9/);

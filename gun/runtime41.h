@@ -267,7 +267,7 @@ void getRules41(int32_t* v) {
                             r.killBack,
                             r.holdToFire(),
                             r.disableShootingSound(),
-                            r.disableKillConfirmationSound(),r.unsafeIr()};
+                            r.disableKillConfirmationSound(),r.unsafeIr(),r.irDecoder()};
   memcpy(v, values, sizeof(values));
 }
 bool applyRules41(const int32_t* v) {
@@ -290,6 +290,7 @@ bool applyRules41(const int32_t* v) {
   r.deathBack = v[11];
   r.killFront = v[12];
   r.killBack = v[13];
+  r.reservedByte=v[18];
   auto next = fieldConsole.arena;
   return (!(started || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended)) ||
           r.mode == fieldConsole.arena.rules().mode) &&

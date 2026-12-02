@@ -48,7 +48,7 @@ inline bool decodeTargetPair(const uint8_t* bytes,TargetPairRecord& record) {
   for(uint8_t i=18;i<22;++i)if(bytes[i])return false;
   record.phase=bytes[2];record.gun=bytes[3];record.previousGun=bytes[4];record.previousAccepted=bytes[5];
   record.token=pairRead32(bytes+6);record.previousState=pairRead32(bytes+10);record.proposedState=pairRead32(bytes+14);
-  if(record.previousState>(legacy?0x1ffffu:0x3ffffu)||record.proposedState>(legacy?0x1ffffu:0x3ffffu))return false;
+  if(record.previousState>(legacy?0x1ffffu:kTargetStateMask)||record.proposedState>(legacy?0x1ffffu:kTargetStateMask))return false;
   if(legacy){record.previousState=(record.previousState&0x7fffu)|((record.previousState&0x18000u)<<1);
     record.proposedState=(record.proposedState&0x7fffu)|((record.proposedState&0x18000u)<<1);}
   if(record.phase && (!record.gun||!record.token))return false;

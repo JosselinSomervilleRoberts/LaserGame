@@ -33,13 +33,14 @@ decode_results results;
 lasergame::Radio radio;
 lasergame::TargetConnection connection;
 lasergame::HitDelivery hitDelivery;
+lasergame::UnsafeIrConfirm49 unsafeConfirm49;
 lasergame::Mac savedGun;
 uint8_t savedPairRecord[24] = {};
 lasergame::UpdateMode updateMode;
 lasergame::MainRole mainRole;
 lasergame::NetworkRoutes networkRoutes;
 lasergame::RelayReceiver relayReceiver;
-const char imageIdentity[] = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1";
+const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49";
 uint8_t selfId = 0;
 uint32_t lastLedUpdate = 0, lastHit = 0, lastTelemetry = 0;
 uint32_t deathAnimationStarted = 0;
@@ -112,8 +113,8 @@ void showLeds(uint32_t now) {
   const bool lights = connection.state & (1 << 11);
   digitalWrite(kLinkLed, usable);
   digitalWrite(kAliveLed, usable && alive);
-  // Keep a nine-pixel frame atomic (~270 us), but never send it mid-IR frame.
-  // A new NEC leader beginning here is 9 ms and tolerates this short delay.
+  // Keep a nine-pixel frame atomic (~270 us), normally during an IR gap.
+  // Under continuous noise, bound deferral to 100 ms rather than freeze LEDs.
   if (wasAlive && !alive) {
     deathAnimation = true;
     deathAnimationStarted = now;
@@ -147,14 +148,18 @@ void handleIr(uint32_t now) {
   // an old raw buffer become another hit on the next loop iteration.
   results = decode_results{};
   const bool decoded = irrecv.decode(&results);
-  // decode() populates rawbuf only for a completed fresh capture. In unsafe
-  // Lives mode ignore protocol, timing, length, repeat, overflow and CRC checks.
-  // A single captured pulse is enough; the receiver itself demodulates IR.
+  // Unsafe remains unattributed, but noise pulses and household remote frames
+  // are not shots. The receiver demodulates carrier; only envelope is measurable.
   const bool unsafe = connection.online && connection.match && (connection.state & (1u << 17)) &&
                       (connection.state & (1u << 9)) && (connection.state & (1u << 10));
-  if (unsafe && results.rawbuf && results.rawlen > kStartOffset) {
+  const uint8_t decoder=(connection.state>>18)&3;
+  const bool rateReady=lasergame::elapsed(now,lastHit,600);
+  if(!unsafe||decoder!=3||hitDelivery.pending||!rateReady)unsafeConfirm49.reset();
+  if (unsafe && results.rawbuf) {
+    uint16_t frame=0;const bool shaped=lasergame::unsafeIrShape49(irrecv,results,frame,decoder);
     irrecv.resume();
-    if (!hitDelivery.pending && lasergame::elapsed(now,lastHit,600)) {
+    if(!shaped){unsafeConfirm49.reset();return;}
+    if (!hitDelivery.pending && rateReady&&unsafeConfirm49.accept(frame,connection.gun.bytes[5],connection.preparedToken,connection.match,now,decoder==3)) {
       hadHit = true; lastHit = now; hitDelivery.beginUnsafe(connection.position, now, connection.match);
     }
     return;
@@ -162,7 +167,7 @@ void handleIr(uint32_t now) {
   if (!decoded) return;
   lasergame::Shot shot;
   uint32_t value = 0;
-  const bool valid = lasergame::decodeIrCapture44(irrecv, results, shot, value, bool(connection.state & (1u << 16)));
+  const bool valid = lasergame::decodeIrCapture44(irrecv, results, shot, value, bool(connection.state & (1u << 16)),decoder);
   irrecv.resume();
   if (!valid) return;
   if (shot.weapon == 0) {
@@ -241,7 +246,8 @@ void setup() {
   }
   lasergame::loadRole(mainRole);
   lasergame::saveRole(mainRole);
-  Serial.printf("%s ID=%u position=%u sibling=%u gun=%u\n", imageIdentity, selfId,
+  Serial.print(FPSTR(imageIdentity));
+  Serial.printf_P(PSTR(" ID=%u position=%u sibling=%u gun=%u\n"), selfId,
                 connection.position, connection.sibling.bytes[5], connection.gun.bytes[5]);
   FastLED.addLeds<WS2812, kLedPin, GRB>(leds, kLedCount);
   FastLED.setBrightness(lasergame::kTargetLedBrightness);

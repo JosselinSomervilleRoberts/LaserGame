@@ -294,8 +294,9 @@ async function send(player,action){return requestPacked('player',{player,action,
 async function submitSetting(kind,parameters,expectedRevision){
   const status=kind==='teamEntry'?'teamEditorStatus':['rules','defaults','resetRules'].includes(kind)?'rulesStatus':'settingsStatus';
   if(!canConfigure42(kind,parameters.player??0)){byId(status).textContent='Wait for a ready 4.8 source';return;}
-  if(parameters.rules?.unsafeIr&&dataMode!=='demo'&&!devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=406)){byId(status).textContent='Unsafe IR requires firmware 4.6 on Main, guns and both targets';return;}
+  if(parameters.rules?.unsafeIr&&dataMode!=='demo'&&!devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=409)){byId(status).textContent='Framed Unsafe IR requires firmware 4.9 on Main, guns and both targets';return;}
   if(parameters.rules?.irCorrection&&dataMode!=='demo'&&!devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=405)){byId(status).textContent='IR repair requires firmware 4.5 on Main, guns and both targets';return;}
+  if(parameters.rules?.irDecoder&&dataMode!=='demo'&&!devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=409)){byId(status).textContent='IR decoder options require firmware 4.9 on Main, guns and both targets';return;}
   const context={mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,generation},players=devices.filter(d=>d.kind==='gun'&&d.online&&d.firmwareCode>=402).map(d=>d.id);
   busy=true;render();
   try{
@@ -369,17 +370,18 @@ async function saveSettings(event){
   if(settingsOriginal.teamsRevision!==meta.arena?.revisions?.teams){byId('settingsStatus').textContent='Teams changed; reopen the editor';return;}
   await submitSetting('team',{player:settingsPlayer,team},settingsOriginal.teamsRevision);
 }
-const ruleInputs={respawnMs:'ruleRespawn',reloadMs:'ruleReload',fireIntervalMs:'ruleFireInterval',ammoMax:'ruleAmmo',lives:'ruleLives',minutes:'ruleMinutes',killFront:'ruleKillFront',killBack:'ruleKillBack',deathFront:'ruleDeathFront',deathBack:'ruleDeathBack'};
+const ruleInputs={respawnMs:'ruleRespawn',reloadMs:'ruleReload',fireIntervalMs:'ruleFireInterval',ammoMax:'ruleAmmo',lives:'ruleLives',minutes:'ruleMinutes',killFront:'ruleKillFront',killBack:'ruleKillBack',deathFront:'ruleDeathFront',deathBack:'ruleDeathBack',irDecoder:'irDecoder'};
 function fillRules(rules){
-  for(const [key,id] of Object.entries(ruleInputs))byId(id).value=rules[key];byId('ruleMode').value=rules.mode;for(const [key,id] of [['lights','ruleLights'],['friendlyFire','friendlyFire'],['ammoUnlimited','ammoUnlimited'],['holdToFire','holdToFire'],['disableShootingSound','disableShootingSound'],['disableKillConfirmationSound','disableKillConfirmationSound'],['irCorrection','irCorrection'],['unsafeIr','unsafeIr']])byId(id).checked=rules[key];
+  for(const [key,id] of Object.entries(ruleInputs))byId(id).value=key==='irDecoder'?(rules[key]??0):rules[key];byId('ruleMode').value=rules.mode;for(const [key,id] of [['lights','ruleLights'],['friendlyFire','friendlyFire'],['ammoUnlimited','ammoUnlimited'],['holdToFire','holdToFire'],['disableShootingSound','disableShootingSound'],['disableKillConfirmationSound','disableKillConfirmationSound'],['irCorrection','irCorrection'],['unsafeIr','unsafeIr']])byId(id).checked=rules[key];
   updateRuleMode();
 }
 function readRules(){
   const r={...Object.fromEntries(Object.entries(ruleInputs).map(([key,id])=>[key,Number(byId(id).value)])),mode:byId('ruleMode').value,lights:byId('ruleLights').checked,friendlyFire:byId('friendlyFire').checked,ammoUnlimited:byId('ammoUnlimited').checked,holdToFire:byId('holdToFire').checked,disableShootingSound:byId('disableShootingSound').checked,disableKillConfirmationSound:byId('disableKillConfirmationSound').checked,irCorrection:byId('irCorrection').checked,unsafeIr:byId('ruleMode').value==='lives'&&byId('unsafeIr').checked};
   if(Object.values(ruleInputs).some(id=>byId(id).value==='')||!validRules(r))throw new Error('Invalid rules: Score needs a timer; Lives needs at least one life; fire interval ≥80 ms');
+  if(r.irDecoder===0)delete r.irDecoder;
   return r;
 }
-function updateRuleMode(){const mode=byId('ruleMode').value;byId('ruleLives').min=mode==='lives'?1:0;byId('ruleMinutes').min=mode==='score'?1:0;byId('livesRuleField').hidden=mode!=='lives';byId('unsafeIrField').hidden=mode!=='lives';byId('irCorrection').disabled=mode==='lives'&&byId('unsafeIr').checked;byId('friendlyFire').disabled=mode==='lives'&&byId('unsafeIr').checked;byId('durationRuleField').hidden=mode!=='score';byId('ruleAmmo').disabled=byId('ruleReload').disabled=byId('ammoUnlimited').checked;for(const button of document.querySelectorAll('[data-rule-mode]'))button.setAttribute('aria-pressed',String(button.dataset.ruleMode===mode));}
+function updateRuleMode(){const mode=byId('ruleMode').value,unsafe=mode==='lives'&&byId('unsafeIr').checked;byId('confirmedIrOption').disabled=!unsafe;if(!unsafe&&Number(byId('irDecoder').value)===3)byId('irDecoder').value='0';byId('ruleLives').min=mode==='lives'?1:0;byId('ruleMinutes').min=mode==='score'?1:0;byId('livesRuleField').hidden=mode!=='lives';byId('unsafeIrField').hidden=mode!=='lives';byId('irCorrection').disabled=unsafe;byId('friendlyFire').disabled=unsafe;byId('durationRuleField').hidden=mode!=='score';byId('ruleAmmo').disabled=byId('ruleReload').disabled=byId('ammoUnlimited').checked;for(const button of document.querySelectorAll('[data-rule-mode]'))button.setAttribute('aria-pressed',String(button.dataset.ruleMode===mode));}
 function updateRulesAccess(){byId('hotRulesControls').disabled=busy||!!pendingSetting||!!pendingClock||!!pendingUpdate||presetBusy;for(const id of ['applyRules','makeDefault','resetRules'])byId(id).disabled=!canConfigure42('rules');}
 function openRules(){
   presetEditId=null;presetChoice='custom';byId('presetName').value='';renderPresetEditor();loadPresets();
@@ -756,6 +758,7 @@ byId('synchronizeGame').addEventListener('click',()=>control('synchronize'));
 byId('resetRules').addEventListener('click',()=>defaultRules('resetRules'));
 byId('makeDefault').addEventListener('click',()=>defaultRules('defaults'));
 byId('ruleMode').addEventListener('change',updateRuleMode);byId('ammoUnlimited').addEventListener('change',updateRuleMode);byId('unsafeIr').addEventListener('change',updateRuleMode);
+byId('irDecoder').addEventListener('change',updateRuleMode);
 function selectRuleMode(mode){if(!['score','lives'].includes(mode)||byId('ruleMode').value===mode)return;fillRules(presetRules(mode));markPresetCustom();}
 document.querySelectorAll('[data-rule-mode]').forEach(b=>b.addEventListener('click',()=>selectRuleMode(b.dataset.ruleMode)));
 document.querySelectorAll('[data-admin-action]').forEach(b=>b.addEventListener('click',()=>b.dataset.adminAction==='cheats'?openCheats():control(b.dataset.adminAction,settingsPlayer)));

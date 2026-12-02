@@ -7,7 +7,7 @@ std::string text(const LcdFrame41& frame,uint8_t row,uint8_t length=14) {return 
 int main() {
   DisplayView41 view;view.gun=5;view.main=5;view.name="TOBY";view.teamName="BLUE";
   DisplayState41 state;state.boot(100);assert(state.mode(100,view)==DisplayMode41::Boot);assert(state.blocksActions(100));
-  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)==" PLAYER 5  V4.8 ");assert(text(frame,1,16)=="    Main Gun    ");
+  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)==" PLAYER 5  V4.9 ");assert(text(frame,1,16)=="    Main Gun    ");
   assert(state.mode(2099,view)==DisplayMode41::Boot);assert(state.mode(2100,view)==DisplayMode41::Missing);
   assert(!state.blocksActions(2100));view.frontId=18;view.backId=19;
   frame=formatLcd41(state,view,2100);assert(text(frame,0)=="DECO FRONT 18 ");assert(text(frame,1)=="DECO BACK  19 ");
@@ -87,7 +87,7 @@ int main() {
   for(int i=0;i<40;++i)menu.editVolume(-1,10000);assert(menu.volumeDraft==0);
   frame=formatLcd41(menu,view,10000);assert(text(frame,0).find("VOLUME 0/30")!=std::string::npos);
   menu.tick(40000);assert(menu.menu==Menu41::Closed);
-  int32_t rules[]={8000,2000,120,40,0,255,0,20,1,1,-50,-50,100,100,0,0,0,0};assert(menu.openRules(rules,0));menu.selection=0;menu.beginRuleEdit(1);
+  int32_t rules[]={8000,2000,120,40,0,255,0,20,1,1,-50,-50,100,100,0,0,0,0,0};assert(menu.openRules(rules,0));menu.selection=0;menu.beginRuleEdit(1);
   assert(!menu.ruleAvailable(17,false)&&!menu.ruleAvailable(5,false)&&menu.ruleAvailable(7,false));menu.rules[4]=1;assert(menu.ruleAvailable(17,false)&&menu.ruleAvailable(5,false)&&!menu.ruleAvailable(7,false));menu.rules[4]=0;
   menu.editRule(1,2);assert(menu.rules[0]==9000 && rules[0]==8000);menu.finishRuleEdit(false,3);assert(menu.rules[0]==8000);
   menu.selection=3;menu.beginRuleEdit(4);for(int i=0;i<200;++i)menu.editRule(1,5);assert(menu.rules[3]==99);menu.finishRuleEdit(true,6);

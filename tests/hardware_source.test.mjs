@@ -29,7 +29,7 @@ test('AP-host guns use station ESP-NOW identity and pairing keeps shot audio',()
 test('IR14 receiver uses only a fresh capture and preserves servicing before LED writes',()=>{
   const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
   assert.match(target,/results = decode_results\{\};\s*const bool decoded = irrecv.decode\(&results\);/);
-  assert.match(target,/decodeIrCapture44\(irrecv, results, shot, value, bool\(connection.state & \(1u << 16\)\)\)/);
+  assert.match(target,/decodeIrCapture44\(irrecv, results, shot, value, bool\(connection.state & \(1u << 16\)\),decoder\)/);
   assert.match(target,/irrecv.resume\(\);\s*if \(!valid\) return;/);
 });
 test('LCD connection labels use each target link independently without weakening kit readiness',()=>{

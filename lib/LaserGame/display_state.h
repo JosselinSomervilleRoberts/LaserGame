@@ -94,6 +94,8 @@ inline RuleField41 ruleField41(uint8_t field) {
       return {LASERGAME_DISPLAY_LITERAL("Confirm off"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
     case 17:
       return {LASERGAME_DISPLAY_LITERAL("Unsafe IR"), 0, 1, 1, LASERGAME_DISPLAY_LITERAL("")};
+    case 18:
+      return {LASERGAME_DISPLAY_LITERAL("IR decoder"), 0, 3, 1, LASERGAME_DISPLAY_LITERAL("")};
     default:
       return {LASERGAME_DISPLAY_LITERAL(""), 0, 0, 0, LASERGAME_DISPLAY_LITERAL("")};
   }
@@ -119,7 +121,7 @@ struct DisplayView41 {
 // Main-loop presentation state. Rule/team drafts never change persisted game settings.
 class DisplayState41 {
  public:
-  static const uint8_t ruleCount = 18;
+  static const uint8_t ruleCount = 19;
   Menu41 menu = Menu41::Closed;
   uint8_t selection = 0, teamDraft = 0, codeLength = 0, volumeDraft = 22;
   uint8_t teamSaved = 0;

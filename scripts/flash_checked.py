@@ -69,7 +69,7 @@ def inspect_config(data, role):
             token = int.from_bytes(pair[6:10], "little")
             if pair[2] and (not pair[3] or not token):
                 raise ValueError("Incomplete target pairing transaction")
-            if any(int.from_bytes(pair[start:start + 4], "little") > (0x1ffff if legacy_pair else 0x3ffff) for start in (10, 14)):
+            if any(int.from_bytes(pair[start:start + 4], "little") > (0x1ffff if legacy_pair else 0xfffff) for start in (10, 14)):
                 raise ValueError("Invalid saved target state")
             if not pair[2] and any(pair[3:18]):
                 raise ValueError("Invalid empty target transaction")

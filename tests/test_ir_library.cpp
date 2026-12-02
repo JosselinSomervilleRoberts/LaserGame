@@ -37,6 +37,12 @@ int main() {
         decode_results reference = sender.capture;
         assert(receiver.decodeNEC(&reference, kStartOffset, 14, false));
         assert(reference.value == frame && reference.bits == 14 && !reference.repeat);
+        for(uint8_t profile=0;profile<=3;++profile){
+          assert(decodeIrCapture44(receiver,sender.capture,shot,canonical,true,profile));
+          assert(shot.player==player&&shot.weapon==(mode?0:1)&&(mode?shot.channel:shot.team)==field);
+          uint16_t raw=0;assert(unsafeIrShape49(receiver,sender.capture,raw,profile)==!mode);
+          assert(raw==frame);
+        }
         // A hardware capture ends on the idle timeout, without a stored gap.
         --sender.capture.rawlen;
         assert(decodeIrCapture44(receiver, sender.capture, shot, canonical));
@@ -54,6 +60,26 @@ int main() {
           const bool recovered = decodeIrCapture44(receiver, sender.capture, shot, canonical, true);
           assert(recovered == !mode);  // Repair only shots, never pairing.
           if (recovered) assert(shot.player == player && shot.team == field);
+        }
+        // Every pair of confident substitutions must reject in every profile,
+        // even with repair on. Timing adaptation is not a second CRC guess.
+        for(uint8_t a=0;a<14;++a)for(uint8_t b=a+1;b<14;++b){
+          sender.reset();sendIr14(sender,frame^(1u<<a)^(1u<<b));sender.makeDecodeResult();
+          for(uint8_t profile=0;profile<=3;++profile)
+            assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,true,profile));
+        }
+        // Erasures retain the pulse count and need one unique valid shot word.
+        // Exhaust all two-space erasures, including the mode and CRC bits.
+        for(uint8_t a=0;a<14;++a)for(uint8_t b=a+1;b<14;++b){
+          sender.reset();sendIr14(sender,frame);sender.makeDecodeResult();
+          sender.capture.rawbuf[4+2*a]=sender.capture.rawbuf[4+2*b]=500;
+          assert(decodeIrCapture44(receiver,sender.capture,shot,canonical,true,2)==!mode);
+          if(!mode)assert(shot.player==player&&shot.team==field);
+          // A third hard error cannot be combined with erasure repair.
+          const uint8_t c=(b+1)%14==a?(b+2)%14:(b+1)%14;
+          assert(c!=a&&c!=b);
+          sender.capture.rawbuf[4+2*c]=((frame>>(13-c))&1)?280:840;
+          assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,true,2));
         }
       }
   Shot shot; uint32_t canonical;
@@ -78,6 +104,74 @@ int main() {
   assert(!decodeIrCapture44(receiver, sender.capture, shot, canonical));
   decode_results empty{};
   assert(!decodeIrCapture44(receiver, empty, shot, canonical));
-  printf("Pinned IRremoteESP8266: 435 frames, jitter, corruptions, migration and repeats passed; data frame %u..%u us, command %u us\n",
+  for(uint8_t profile=0;profile<=3;++profile){
+    sender.reset();sendIr14(sender,encodeIr14(false,15,15));sender.makeDecodeResult();
+    assert(decodeIrCapture44(receiver,sender.capture,shot,canonical,true,profile)&&shot.player==15&&shot.team==15);
+    uint16_t frame=0;assert(unsafeIrShape49(receiver,sender.capture,frame,profile));
+    sender.capture.rawlen=2;assert(!unsafeIrShape49(receiver,sender.capture,frame,profile));
+  }
+  sender.reset();sendIr14(sender,encodeIr14(false,15,15));sender.makeDecodeResult();
+  const uint16_t word=encodeIr14(false,15,15);
+  for(uint8_t bit=0;bit<14;++bit){
+    sender.reset();sendIr14(sender,word);sender.makeDecodeResult();sender.capture.rawbuf[4+bit*2]=500; // 1000-us ambiguous space.
+    assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,false,0));
+    assert(decodeIrCapture44(receiver,sender.capture,shot,canonical,false,2)&&shot.player==15&&shot.team==15);
+  }
+  sender.reset();sendIr14(sender,word);sender.makeDecodeResult();sender.capture.rawbuf[6]=sender.capture.rawbuf[8]=500;
+  assert(decodeIrCapture44(receiver,sender.capture,shot,canonical,true,2));sender.capture.rawbuf[10]=500;
+  assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,true,2));
+  sender.reset();sendIr14(sender,encodeIr14(true,15,13));sender.makeDecodeResult();sender.capture.rawbuf[6]=500;
+  assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,true,2));uint16_t raw=0;assert(!unsafeIrShape49(receiver,sender.capture,raw,2));
+  sender.reset();sendIr14(sender,word);sender.makeDecodeResult();
+  for(uint8_t i=0;i<=14;++i)sender.capture.rawbuf[3+i*2]=220; // 440-us marks; demodulator bias -120 us.
+  for(uint8_t bit=0;bit<14;++bit)sender.capture.rawbuf[4+bit*2]=((word>>(13-bit))&1)?900:390;
+  assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,false,0));
+  assert(decodeIrCapture44(receiver,sender.capture,shot,canonical,false,1)&&shot.player==15&&shot.team==15);
+  for(int bias:{-162,-160,0,160,162}){
+    sender.reset();sendIr14(sender,word);sender.makeDecodeResult();
+    for(uint8_t i=0;i<=14;++i)sender.capture.rawbuf[3+i*2]=(560+bias)/2;
+    for(uint8_t bit=0;bit<14;++bit)sender.capture.rawbuf[4+bit*2]=(((word>>(13-bit))&1)?1680-bias:560-bias)/2;
+    uint16_t frame=0,erasures=0;
+    assert(readIrFrame49(receiver,sender.capture,frame,erasures,1)==(bias>=-160&&bias<=160));
+    if(bias>=-160&&bias<=160)assert(frame==word&&!erasures);
+  }
+  // Reject damaged envelope/length/repeat/overflow and arbitrary pulse noise
+  // without searching later headers or revisiting an old capture.
+  uint32_t random=0x1a49;
+  for(unsigned sample=0;sample<2000;++sample){
+    sender.reset();sendIr14(sender,word);sender.makeDecodeResult();
+    for(uint16_t i=1;i<sender.capture.rawlen;++i){random=random*1664525u+1013904223u;sender.capture.rawbuf[i]=uint16_t((random>>16)%1200);}
+    for(uint8_t profile=0;profile<=3;++profile){uint16_t frame=0;
+      assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,true,profile));
+      assert(!unsafeIrShape49(receiver,sender.capture,frame,profile));}
+  }
+  for(uint8_t profile=0;profile<=3;++profile)for(uint8_t fault=0;fault<7;++fault){
+    sender.reset();sendIr14(sender,word);sender.makeDecodeResult();
+    if(fault==0)sender.capture.overflow=true;
+    if(fault==1)sender.capture.repeat=true;
+    if(fault==2)sender.capture.rawbuf=nullptr;
+    if(fault==3)sender.capture.rawlen=31;
+    if(fault==4)sender.capture.rawlen=34;
+    if(fault==5)sender.capture.rawbuf[31]=10;
+    if(fault==6)sender.capture.rawbuf[32]=100;
+    uint16_t frame=0;assert(!decodeIrCapture44(receiver,sender.capture,shot,canonical,true,profile));
+    assert(!unsafeIrShape49(receiver,sender.capture,frame,profile));
+  }
+  UnsafeIrConfirm49 confirmation;assert(!confirmation.accept(word,1,7,42,UINT32_MAX-100,true));
+  assert(confirmation.accept(word,1,7,42,19,true));assert(!confirmation.accept(word,1,7,42,300,true));
+  assert(!confirmation.accept(word,1,8,42,420,true));assert(!confirmation.accept(word,1,8,43,540,true));
+  assert(confirmation.accept(word,1,8,43,660,true));confirmation.reset();assert(!confirmation.accept(word,1,8,43,780,true));
+  for(uint32_t age:{39u,40u,200u,201u,65536u}){
+    confirmation.reset();assert(!confirmation.accept(word,1,7,42,100,true));
+    assert(confirmation.accept(word,1,7,42,100+age,true)==(age>=40&&age<=200));
+  }
+  for(uint8_t scope=0;scope<4;++scope){
+    confirmation.reset();assert(!confirmation.accept(word,1,7,42,100,true));
+    assert(!confirmation.accept(scope==0?word^1:word,scope==1?2:1,scope==2?8:7,scope==3?43:42,220,true));
+  }
+  confirmation.reset();assert(!confirmation.accept(word,1,7,42,100,true));
+  assert(!confirmation.accept(word,0,7,42,150,true));assert(!confirmation.accept(word,1,7,42,220,true));
+  assert(confirmation.accept(word,1,7,42,340,false)); // Single shaped unsafe never waits for confirmation.
+  printf("Pinned IRremoteESP8266: 435 frames/all profiles, all two-bit/erasure pairs, noise, scope, jitter and repeats passed; data frame %u..%u us, command %u us\n",
          shortest, longest, kIrCommandUs44);
 }

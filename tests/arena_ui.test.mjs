@@ -22,6 +22,13 @@ test('alive and dead rows retain actual RGB; offline and unsynced rows remain gr
   for(const changes of [{online:false},{statusFresh:false},{setupRevs:{names:1,teams:2,rules:1}}])assert.equal(gameRowStyle({...gun,...changes},arena),'');
   assert.equal(colorSynced({...gun,setupRevs:{teams:2}},arena),false);
 });
+test('4.9 Main requires 4.9 on each participant and both targets while old lobby diagnostics remain readable',()=>{
+  const current={...gun,firmwareCode:409},targets=['Front','Back'].map((position,index)=>({kind:'target',id:17+index,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:409})),meta={mainPlayer:1,controlVersion:4,arena:{...arena,teamPolicy:'all-teams'}};
+  assert.equal(kitReady42(current,[current,...targets],meta),true);
+  for(let index=0;index<2;index++)assert.equal(kitReady42(current,[current,...targets.map((d,i)=>i===index?{...d,firmwareCode:408}:d)],meta),false);
+  const follower={...current,id:2,firmwareCode:408};assert.equal(kitReady42(follower,[current,follower,...targets.map(d=>({...d,gun:2}))],meta),false);
+  const previous={...current,firmwareCode:408};assert.equal(kitReady42(previous,[previous,...targets.map(d=>({...d,firmwareCode:408}))],meta),true);
+});
 test('team totals use current-match reported scores, never stale values or solo aggregation',()=>{
   const ds=[gun,{...gun,id:2,score:500,online:false},{...gun,id:3,team:2,score:80},{...gun,id:4,team:0,score:900},{...gun,id:5,team:3,match:9,score:1000}];
   const ranked=teamStandings(ds,arena,10);assert.deepEqual(ranked.map(d=>[d.id,d.score]),[[2,80],[1,null]]);assert.ok(!ranked.some(d=>d.id===0||d.id===3));

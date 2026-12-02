@@ -37,6 +37,16 @@ test('Preset validation strips extras and rejects malformed rules, names and IDs
     assert.throws(() => validatePreset({...input, ...changed}), {code: 'PRESETS_INVALID'});
   }
 });
+test('all IR decoder profiles survive local save/reopen without changing standard presets',async t=>{
+  const {path}=await temporary(t),store=new RulePresets({path});
+  for(const irDecoder of [0,1,2,3]){
+    const base=defaultPresets().presets[irDecoder===3?1:0],rules={...base.rules,irDecoder,...(irDecoder===3?{unsafeIr:true}:{})};
+    await store.change({action:'save',preset:{...base,id:'ir-'+irDecoder,rules}});
+  }
+  const data=await new RulePresets({path}).read();
+  for(const irDecoder of [0,1,2,3]){const rules=data.presets.find(p=>p.id==='ir-'+irDecoder).rules;assert.equal(rules.irDecoder??0,irDecoder);if(!irDecoder)assert.equal('irDecoder' in rules,false);}
+  assert.deepEqual(data.presets.slice(0,4),defaultPresets().presets);
+});
 test('Corrupt, duplicate, symlinked and oversized preset files are preserved', async t => {
   const {path, directory} = await temporary(t), store = new RulePresets({path});
   await fs.writeFile(path, 'broken');
