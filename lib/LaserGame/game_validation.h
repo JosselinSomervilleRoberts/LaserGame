@@ -1,8 +1,42 @@
 #pragma once
 #include "protocol.h"
 #include "team_setup43.h"
+#include "game_descriptor42.h"
+#include "fleet.h"
+#include "display_state.h"
+#include "settings_wire.h"
 
 namespace lasergame {
+inline RoundResult49 roundResult49(const Fleet& fleet,const GameDescriptor42& descriptor,uint8_t self,uint32_t now){
+  if(!descriptor.valid()||!descriptor.ended||!descriptor.allTeams||!validPlayer48(self)||
+     !(descriptor.participants&(uint16_t(1)<<(self-1))))return RoundResult49::Unknown;
+  int64_t totals[kTeams]={};uint16_t teams=0,surviving=0;uint8_t selfTeam=0;bool infinite=false;
+  for(uint8_t id=1;id<=kPlayers;++id)if(descriptor.participants&(uint16_t(1)<<(id-1))){
+    const auto* d=fleet.find(gunMac(id));
+    if(!d||!d->statusFresh(now)||d->match!=descriptor.match||!d->gun().hasAction||
+       !(d->gun().actionFlags&ActionTeamConfirmed41))return RoundResult49::Unknown;
+    const uint8_t team=gunStatusTeam48(d->status);if(team>=kTeams)return RoundResult49::Unknown;
+    teams|=uint16_t(1)<<team;if(id==self)selfTeam=team;
+    if(!descriptor.mode){if(!d->scoreFresh(now))return RoundResult49::Unknown;totals[team]+=d->gun().score;}
+    else{const uint16_t budget=d->status>>24;const bool alive=d->status&(1u<<11);
+      if(budget||alive)surviving|=uint16_t(1)<<team;
+      infinite=infinite||budget==255;totals[team]+=budget+uint16_t(alive);
+    }
+  }
+  if(descriptor.mode&&!surviving)return RoundResult49::Draw;
+  uint16_t winners=0;
+  if(descriptor.mode&&!(surviving&(surviving-1)))winners=surviving;
+  else{
+    if(descriptor.mode&&infinite)return RoundResult49::Unknown;
+    int64_t best=INT64_MIN;
+    for(uint8_t team=0;team<kTeams;++team)if(teams&(uint16_t(1)<<team)){
+      if(totals[team]>best){best=totals[team];winners=uint16_t(1)<<team;}
+      else if(totals[team]==best)winners|=uint16_t(1)<<team;
+    }
+  }
+  if(!(winners&(uint16_t(1)<<selfTeam)))return RoundResult49::Lose;
+  return winners&(winners-1)?RoundResult49::Draw:RoundResult49::Win;
+}
 inline bool isControl(uint8_t id) {
   return id == Game || id == LightsRule || id == TeamAssign43 || id == CheatsConfig ||
          id == DisconnectKit || id == PlayerState42 || id == GlobalState42;

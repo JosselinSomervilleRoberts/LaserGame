@@ -21,6 +21,7 @@ inline void displayLiteralCopy41(char* output,size_t size,const char* source){
   output[size-1]=0;
 }
 enum class Menu41 : uint8_t { Closed, Main, Passcode, Rules, RuleValue, Cheats, Team, Volume };
+enum class RoundResult49:uint8_t { None, Pending, Win, Lose, Draw, Unknown };
 enum class DisplayMode41 : uint8_t {
   Error,
   Transfer,
@@ -34,7 +35,8 @@ enum class DisplayMode41 : uint8_t {
   Team,
   Ready,
   Live,
-  Dead
+  Dead,
+  Result
 };
 enum class MenuAction41 : uint8_t {
   None,
@@ -131,6 +133,14 @@ class DisplayState41 {
   uint8_t noticeSide = 0, noticeOther = 0;
   char errorCode[17] = {}, errorText[17] = {};
   char faultCode[17] = {}, faultText[17] = {};
+  RoundResult49 result=RoundResult49::None;
+  uint32_t resultAt=0;
+  void beginResult(uint32_t now){result=RoundResult49::Pending;resultAt=now;noticeActive=false;if(!unsafeFault)errorActive=false;closeMenu();}
+  bool resolveResult(RoundResult49 value,uint32_t now){
+    if(result!=RoundResult49::Pending||value==RoundResult49::None||value==RoundResult49::Pending)return false;
+    result=value;resultAt=now;return true;
+  }
+  void clearResult(){result=RoundResult49::None;}
   void boot(uint32_t now) {
     bootActive = true;
     bootAt = now;
@@ -321,6 +331,7 @@ class DisplayState41 {
     touch(now);
   }
   void tick(uint32_t now) {
+    if(result!=RoundResult49::None&&result!=RoundResult49::Pending&&elapsed(now,resultAt,10000))clearResult();
     if (errorActive && uint32_t(now - errorAt) >= 5000) errorActive = false;
     if (noticeActive && uint32_t(now - noticeAt) >= 3000) noticeActive = false;
     if (bootActive && uint32_t(now - bootAt) >= 2000) bootActive = false;
@@ -346,6 +357,7 @@ class DisplayState41 {
     if (view.transfer) return DisplayMode41::Transfer;
     if (holdActive) return DisplayMode41::Hold;
     if (menu != Menu41::Closed && menu != Menu41::Team) return DisplayMode41::Menu;
+    if(result!=RoundResult49::None&&!view.playing)return DisplayMode41::Result;
     // Let the two-second identity splash show while the saved kit initially reconnects.
     if ((!view.front || !view.back) && !bootActive) return DisplayMode41::Missing;
     if (noticeActive) return DisplayMode41::Notice;

@@ -16,6 +16,8 @@ enum class SoundEvent41 : uint8_t {
   Start,
   Stop,
   Error,
+  Win,
+  Lose,
   Count
 };
 struct SoundPolicy41 {
@@ -48,6 +50,10 @@ inline SoundPolicy41 soundPolicy41(SoundEvent41 event) {
       return {19, 5, 1000, 600};
     case SoundEvent41::Error:
       return {4, 5, 1000, 250};
+    case SoundEvent41::Win:
+      return {20, 6, 2000, 1500}; // Existing documented SD power-up cue.
+    case SoundEvent41::Lose:
+      return {21, 6, 2000, 1500}; // Existing documented SD power-down cue.
     default:
       return {0, 0, 0, 0};
   }

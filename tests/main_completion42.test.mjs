@@ -51,3 +51,51 @@ int main(){
 `});
   execFileSync(binary);
 });
+test('terminal outcomes use complete match-scoped team totals and stay visible across lost links, ties and clock wrap',()=>{
+  mkdirSync('.build',{recursive:true});
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_round_result49','-'],{input:`
+#include <cassert>
+#include <cstring>
+#include <initializer_list>
+#include "game_validation.h"
+#include "lcd41.h"
+#include "sound_events.h"
+using namespace lasergame;
+void add(Fleet& f,uint8_t id,uint8_t team,int32_t score,uint8_t budget=0,bool alive=true){
+ f.receive(gunMac(id),Packet(Telemetry,(uint32_t(team)<<13)|(uint32_t(budget)<<24)|(uint32_t(alive)<<11)).inSession(42),1000);
+ auto* d=f.find(gunMac(id));d->gun().hasAction=true;d->gun().actionFlags=ActionTeamConfirmed41;
+ d->gun().hasScore=d->gun().hasStats=true;d->gun().score=score;d->gun().scoreAt=d->gun().statsAt=1000;
+}
+int main(){
+ Fleet f;GameDescriptor42 d;d.id=(1ull<<56)|(3ull<<24)|1;d.match=42;d.participants=0x4003;d.ended=true;
+ add(f,1,0,10);add(f,2,0,5);add(f,15,15,20);
+ assert(roundResult49(f,d,1,1000)==RoundResult49::Lose&&roundResult49(f,d,15,1000)==RoundResult49::Win);
+ f.find(gunMac(15))->gun().score=15;assert(roundResult49(f,d,1,1000)==RoundResult49::Draw);
+ f.find(gunMac(15))->gun().hasStats=false;assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);
+ f.find(gunMac(15))->gun().hasStats=true;f.find(gunMac(15))->gun().hasAction=false;assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);
+ assert(roundResult49(f,d,0,1000)==RoundResult49::Unknown&&roundResult49(f,d,3,1000)==RoundResult49::Unknown);
+ assert(roundResult49(f,d,1,5000)==RoundResult49::Unknown);d.ended=false;assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);d.ended=true;
+ f=Fleet();d.participants=0x7fff;for(uint8_t id=1;id<=15;++id)add(f,id,id<=8?0:15,INT32_MAX);
+ assert(roundResult49(f,d,1,1000)==RoundResult49::Win&&roundResult49(f,d,15,1000)==RoundResult49::Lose); // int64 team sums.
+ f=Fleet();d.participants=0x4001;add(f,1,0,-200);add(f,15,15,-100);
+ assert(roundResult49(f,d,15,1000)==RoundResult49::Win); // Empty teams are not fabricated zero-score winners.
+ d.mode=1;f=Fleet();add(f,1,0,0,0,false);add(f,15,15,0,0,true);
+ assert(roundResult49(f,d,15,1000)==RoundResult49::Win&&roundResult49(f,d,1,1000)==RoundResult49::Lose);
+ f.find(gunMac(15))->status&=~(1u<<11);assert(roundResult49(f,d,1,1000)==RoundResult49::Draw);
+ add(f,1,0,0,3,true);add(f,15,15,0,2,true);assert(roundResult49(f,d,1,1000)==RoundResult49::Win);
+ add(f,1,0,0,255,true);assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);
+ for(uint32_t at:{0u,UINT32_MAX-1000u}){
+   DisplayState41 state;DisplayView41 view;state.error("Score pending","Background retry",at);state.beginResult(at);
+   assert(state.mode(at,view)==DisplayMode41::Result);auto frame=formatLcd41(state,view,at);assert(strstr(frame.rows[0],"GAME OVER"));
+   assert(state.resolveResult(RoundResult49::Win,at+7000));assert(!state.resolveResult(RoundResult49::Lose,at+7001));
+   frame=formatLcd41(state,view,at+7001);assert(strstr(frame.rows[0],"YOU WIN"));
+   assert(state.mode(at+16999,view)==DisplayMode41::Result);assert(state.mode(at+17000,view)==DisplayMode41::Missing);
+   state.beginResult(at+18000);state.resolveResult(RoundResult49::Lose,at+18001);frame=formatLcd41(state,view,at+18002);assert(strstr(frame.rows[0],"YOU LOSE"));
+   state.clearResult();assert(state.result==RoundResult49::None);
+ }
+ uint8_t map[28];for(uint8_t i=0;i<28;++i)map[i]=(i+3)%28+1;SoundTracks41 tracks;assert(tracks.load(map));
+ assert(tracks.index(SoundEvent41::Win)==23&&tracks.index(SoundEvent41::Lose)==24);
+ assert(soundEnabled42(SoundEvent41::Win,true,true)&&soundEnabled42(SoundEvent41::Lose,true,true));
+}
+`});execFileSync('.build/test_round_result49');
+});

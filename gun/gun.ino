@@ -663,6 +663,7 @@ void startGame(uint16_t match, uint32_t baseline) {
   memset(noticeRevision41, 0, sizeof(noticeRevision41));
   fieldConsole.lastMatch = match;
   display41.closeMenu();
+  display41.clearResult();
   display41.teamRequired = false;
   inAdminMenu = inCodeMenu = enteringCodeMenu = false;
   triggerGate42.block();
@@ -1534,6 +1535,15 @@ void verifierConnexion() {
   myData = previous;
   servicingNetwork = false;
   serviceStartOutcome44(millis());
+  if(display41.result==lasergame::RoundResult49::Pending&&!started&&
+     !lasergame::storageGuard().failed&&lasergame::elapsed(millis(),display41.resultAt,7000)){
+    const auto result=lasergame::roundResult49(fieldConsole.fleet,fieldConsole.descriptor42,player,millis());
+    if(display41.resolveResult(result,millis())){
+      if(result==lasergame::RoundResult49::Win)queueSound41(lasergame::SoundEvent41::Win,uint32_t(fieldConsole.descriptor42.id));
+      else if(result==lasergame::RoundResult49::Lose)queueSound41(lasergame::SoundEvent41::Lose,uint32_t(fieldConsole.descriptor42.id));
+      needRefreshAll=true;
+    }
+  }
   enterRequestedMaintenance();
 }
 
@@ -1969,12 +1979,12 @@ void menuCode() {
 }
 
 void stopperPartie() {
+  const bool wasStarted=started;
   triggerGate42.block();
   game42.stop();
   started = false;
   isReloading = false;
   soundQueue41.clear();
-  queueSound41(lasergame::SoundEvent41::Stop);
   digitalWrite(laser, LOW);
   sendParametersCibles();
 
@@ -1996,7 +2006,8 @@ void stopperPartie() {
   EEPROM.write(192, rapidFire);
 
   persistScores();
-  lasergame::commitStorage();
+  if(!lasergame::commitStorage()){error41(F("Storage error"),F("Stop not saved"),true);return;}
+  if(wasStarted){display41.beginResult(millis());queueSound41(lasergame::SoundEvent41::Stop);}
   needRefreshAll = true;
 }
 

@@ -91,6 +91,15 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     lcdBar41(frame, line, units);
     return frame;
   }
+  if(mode==DisplayMode41::Result){
+    const char* title=state.result==RoundResult49::Win?LASERGAME_DISPLAY_LITERAL("YOU WIN"):
+      state.result==RoundResult49::Lose?LASERGAME_DISPLAY_LITERAL("YOU LOSE"):
+      state.result==RoundResult49::Draw?LASERGAME_DISPLAY_LITERAL("DRAW"):LASERGAME_DISPLAY_LITERAL("GAME OVER");
+    lcdLiteral41(frame.rows[0],title,16,true);
+    lcdLiteral41(frame.rows[1],state.result==RoundResult49::Pending?LASERGAME_DISPLAY_LITERAL("Checking result"):
+      state.result==RoundResult49::Unknown?LASERGAME_DISPLAY_LITERAL("Result unknown"):LASERGAME_DISPLAY_LITERAL("Round complete"),16,true);
+    return frame;
+  }
   if (mode == DisplayMode41::Hold) {
     lcdBar41(frame, "Menu", state.holdProgress(now));
     return frame;
