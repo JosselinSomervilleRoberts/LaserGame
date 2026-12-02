@@ -68,6 +68,20 @@ test('IR decoder drafts never send and confirmed unsafe cannot survive a mode/un
   p.run('fillRules({...presetRules("lives"),unsafeIr:true,irDecoder:3});selectRuleMode("score")');
   assert.equal(p.run('readRules().irDecoder??0'),0);assert.equal(p.elements.get('confirmedIrOption').disabled,true);
 });
+test('Soft to Standard sends byte15 zero, and confirmation cannot overlook the omitted decoder default',async()=>{
+  const data=snapshot41([{...gun,firmwareCode:409}]);data.arena.rules={...data.arena.rules,irDecoder:2};const writes=[];
+  const p=page(async(url,options)=>{if(url!=='/api/command')return {ok:true,json:async()=>data};const command=decodeCommand(options.body);writes.push(command);return {ok:true,json:async()=>({status:202,code:0,requestId:command.requestId,revision:2})};});
+  p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;rulesBaseRevision=1;fillRules(meta.arena.rules);byId("irDecoder").value="0"');
+  await p.run('saveRules({preventDefault(){}})');assert.equal(writes.length,1);assert.equal(writes[0].payload[15],0);
+  p.run('meta.arena.revisions.rules=2;devices[0].setupRevs.rules=2');
+  assert.equal(p.run('settingsConfirmed(pendingSetting,devices,meta)'),false);
+  p.run('delete meta.arena.rules.irDecoder');assert.equal(p.run('settingsConfirmed(pendingSetting,devices,meta)'),true);
+});
+test('explicit and omitted Standard are equivalent and do not send a redundant Apply',async()=>{
+  const p=page(async()=>assert.fail('Equivalent Standard must not send'));
+  p.run('devices='+JSON.stringify([{...gun,firmwareCode:409}])+';feedHealthy=true;meta.arena.rules.irDecoder=0;rulesBaseRevision=1;fillRules(meta.arena.rules)');
+  await p.run('saveRules({preventDefault(){}})');assert.equal(p.elements.get('rulesStatus').textContent,'No changes');
+});
 test('score-mode dead reports with a legacy zero budget never render eliminated',()=>{
   const data=snapshot41([{...gun,playing:1,alive:0,respawns:0}],{meta:{descriptorKnown:true,gameEnded:false,participantMask:1,mode:'score',teamPolicy:'all-teams'}});
   const p=page();p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true;render()');

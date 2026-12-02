@@ -1,4 +1,4 @@
-import {nameValue,colorValue,validRules} from './control-wire.mjs';
+import {nameValue,colorValue,validRules,rulesEqual} from './control-wire.mjs';
 import {DEFAULT_PLAYER_NAMES} from './equipment-config.mjs';
 
 export const DEFAULT_NAMES=[...DEFAULT_PLAYER_NAMES];
@@ -61,7 +61,7 @@ export function settingsConfirmed(pending,devices,meta){
   if(!key||arena?.revisions?.[key]!==pending.revision||!pending.players.every(id=>devices.some(d=>d.kind==='gun'&&d.id===id&&d.online&&d.setupRevs?.[key]===pending.revision)))return false;
   if(pending.kind==='name')return arena.names[pending.player-1]===pending.name;
   if(pending.kind==='teamEntry')return arena.teams[pending.team].name===pending.name&&arena.teams[pending.team].color===pending.color&&arena.teams[pending.team].lightsOff===pending.lightsOff;
-  return Object.keys(pending.rules).every(key=>arena[pending.kind==='defaults'?'defaults':'rules'][key]===pending.rules[key]);
+  return rulesEqual(pending.rules,arena[pending.kind==='defaults'?'defaults':'rules']);
 }
 export function killAccuracy(player){return player.shotsKnown!==false&&Number.isInteger(player.kills)&&Number.isInteger(player.shots)&&player.shots>0?player.kills/player.shots:null;}
 export function kdRatio(player){return Number.isInteger(player.kills)&&Number.isInteger(player.deaths)?player.deaths?player.kills/player.deaths:player.kills?'∞':0:null;}

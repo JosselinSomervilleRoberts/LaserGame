@@ -6,7 +6,7 @@ import {lcdIconLegend} from './lcd-icon-view.mjs';
 import {createDemoSource,demoStatsPreview} from './demo.mjs';
 import {apiFetch as fetch,isAndroid} from './transport.mjs';
 import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused} from './updates.mjs';
-import {CONTROL_MIME,namedCommand,decodeCommand,ACK_MESSAGES,nameValue,colorValue,validRules,rulesBytes,rulesFromBytes} from './control-wire.mjs';
+import {CONTROL_MIME,namedCommand,decodeCommand,ACK_MESSAGES,nameValue,colorValue,validRules,rulesBytes,rulesFromBytes,rulesEqual} from './control-wire.mjs';
 import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS,presetRules,rgbaTint,killAccuracy,kdRatio,validArena,playerName,playerTeam,colorSynced,setupSynced,kitReady42,lifeState,gameRowStyle,gameValueKnown,gameStatsKnown,scopeGameReports,rankGamePlayers,teamStandings,matchClock,formatClock,settingsConfirmed} from './arena.mjs';
 
 const byId = id => document.getElementById(id);
@@ -392,7 +392,7 @@ function openRules(){
 async function saveRules(event){
   event.preventDefault();try{const rules=readRules();if(rulesBaseRevision!==meta.arena?.revisions?.rules)throw new Error('Rules changed; reopen the editor');
     if(rules.mode!==meta.arena.rules.mode&&devices.some(d=>d.kind==='gun'&&d.online&&d.playing))throw new Error('Mode changes are lobby-only');
-    if(Object.keys(rules).every(key=>rules[key]===meta.arena.rules[key])){byId('rulesStatus').textContent='No changes';return;}await submitSetting('rules',{rules},rulesBaseRevision);
+    if(rulesEqual(rules,meta.arena.rules)){byId('rulesStatus').textContent='No changes';return;}await submitSetting('rules',{rules},rulesBaseRevision);
   }catch(error){byId('rulesStatus').textContent=error.message;}
 }
 async function defaultRules(kind){
