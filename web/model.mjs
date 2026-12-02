@@ -122,7 +122,8 @@ export function confirmed(pending, devices) {
     const d = devices.find(d => d.kind === 'gun' && d.id === id);
     if (!d || !d.online || d.statusFresh===false) return false;
     if (pending.action === 'start') return !!d.playing && !!d.match && (!pending.match || d.match === pending.match);
-    if (pending.action === 'stop') return !d.playing;
+    if (pending.action === 'stop') return (d.playing===false||d.playing===0)&&
+      (pending.cancelledStart||!pending.match||d.match===pending.match);
     if(pending.action==='disconnect')return d.actionKnown===true&&d.actionFresh===true&&d.hasSavedKit===false;
     if(['kill','revive','pause','resume','disable','enable'].includes(pending.action)){if(d.adminRevision!==pending.revision)return false;return pending.action==='kill'?d.alive===false||d.alive===0:pending.action==='revive'?!!d.alive:pending.action==='pause'?d.paused===true:pending.action==='resume'?d.paused===false:pending.action==='disable'?d.disabled===true:d.disabled===false;}
     return ['lights-on','lights-off'].includes(pending.action)&&!!d.lights === (pending.action === 'lights-on');

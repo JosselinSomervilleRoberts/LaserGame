@@ -702,6 +702,18 @@ test('hot rules send one complete transaction and wait for actual revision',asyn
   await p.run('poll()');assert.equal(p.elements.get('rulesStatus').textContent,'Confirmed by reported revision');
   await p.run('saveRules({preventDefault(){}})');assert.equal(writes.length,1);assert.equal(p.elements.get('rulesStatus').textContent,'No changes');
 });
+test('global Stop confirms only original participants, never waits on a foreign gun, and retains missing original guns',async()=>{
+  const data=snapshot41([{...gun,id:1,playing:1},{...gun,id:4,playing:1},{...gun,id:8,match:99,playing:0}],{hostPlayer:4,mainPlayer:4,meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:false,participantMask:9,mode:'score',teamPolicy:'all-teams'}});
+  const p=page(async(url,options)=>{const c=decodeCommand(options.body);assert.equal(c.operation,8);assert.equal(c.payload[0],2);return {ok:true,json:async()=>({status:202,code:0,requestId:c.requestId,revision:12})};});
+  p.run('meta='+JSON.stringify(data)+';devices=meta.devices;feedHealthy=true');
+  await p.run('control("stop",null,true)');assert.deepEqual(Array.from(p.run('pending.players')),[1,4]);
+  p.run('devices[0].playing=devices[1].playing=0;devices[2].online=false');assert.equal(p.run('actionConfirmed(pending)'),false);
+  p.run('meta.meta.gameEnded=true');assert.equal(p.run('actionConfirmed(pending)'),true);
+  p.run('devices[0].playing=null');assert.equal(p.run('actionConfirmed(pending)'),false);p.run('devices[0].playing=0;devices[0].match=99');assert.equal(p.run('actionConfirmed(pending)'),false);
+  p.run('devices[0].match=12;devices[0].online=false');assert.equal(p.run('actionConfirmed(pending)'),false);
+  assert.equal(p.run('actionTimeoutMessage(pending)'),'Stop not confirmed · G01');
+  p.run('pending=null;devices=devices.filter(d=>d.id!==1)');await p.run('control("stop",null,true)');assert.deepEqual(Array.from(p.run('pending.players')),[1,4]);
+});
 test('invalid hot-rule limits never send a packed command',async()=>{
   let writes=0;const p=page(async(path,options)=>{if(options?.method==='POST'){writes++;assert.fail('invalid rule must not be sent');}return {ok:true,json:async()=>({version:1,presets:DEFAULT_PRESETS})};});
   p.run('feedHealthy=true;devices='+JSON.stringify([gun])+';openRules();byId("ruleAmmo").value=100');

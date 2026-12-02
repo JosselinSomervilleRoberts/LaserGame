@@ -512,11 +512,13 @@ async function control(action,player=null,stopConfirmed=false){
   if(action==='disconnect'&&!confirm('Disconnect this kit and forget its targets?'))return;
   closeStopDialog();const context={mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,generation};
   const cancelMatch=cancelling?pending.match:0;
-  const players=cancelling?[...pending.players]:player===null?devices.filter(d=>d.kind==='gun'&&d.online).map(d=>d.id):[player],before=devices.find(d=>d.kind==='gun'&&d.id===player);
+  const stopPlayers=!cancelling&&action==='stop'&&player===null&&meta.meta?.descriptorKnown===true?scopeGameReports(devices,meta.meta,meta.match).filter(d=>d.kind==='gun').map(d=>d.id):null;
+  const stopGameId=stopPlayers?meta.meta.gameId:null;
+  const players=cancelling?[...pending.players]:stopPlayers??(player===null?devices.filter(d=>d.kind==='gun'&&d.online).map(d=>d.id):[player]),before=devices.find(d=>d.kind==='gun'&&d.id===player);
   const participants=player===null&&action==='start'&&devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=408)?players.reduce((mask,id)=>mask|(1<<(id-1)),0):undefined;
   busy=true;render();try{
     const ack=await requestPacked(player===null?'match':'player',{player:player??0,action,participants,mainPlayer:context.mainPlayer,mainTerm:context.mainTerm,match:cancelling?cancelMatch:action==='start'&&!devices.some(d=>d.kind==='gun'&&d.online&&d.playing)?0:meta.match??0});
-    pending={action,players,participants,cancelledStart:cancelling,match:['start','stop'].includes(action)?ack.revision:meta.match,global:player===null,revision:ack.revision,...context,until:Date.now()+(action==='start'?12000:10000)};
+    pending={action,players,participants,gameId:stopGameId,cancelledStart:cancelling,match:['start','stop'].includes(action)?ack.revision:meta.match,global:player===null,revision:ack.revision,...context,until:Date.now()+(action==='start'?12000:10000)};
     byId('notice').textContent=action==='start'?'Starting '+players.map(id=>'G'+String(id).padStart(2,'0')).join(', ')+' · waiting for device reports':'Accepted · waiting for device reports';
   }catch(error){const mask=participants!==undefined&&error.ackCode===7&&Number.isInteger(error.ackRevision)&&error.ackRevision>0&&error.ackRevision<=32767?error.ackRevision:0;byId('notice').textContent=mask?'Start blocked · '+Array.from({length:15},(_,i)=>i+1).filter(id=>mask&(1<<(id-1))).map(id=>'G'+String(id).padStart(2,'0')).join(', ')+' not ready':'Control failed · '+error.message;}
   finally{busy=false;render();}
@@ -526,10 +528,16 @@ const ratioLabel=value=>value===null?'—':value==='∞'?'∞':value.toFixed(2);
 const ratioClass=value=>value===null?'muted':value==='∞'||value>=1?'ratio-good':value>=.5?'ratio-neutral':'ratio-low';
 function actionConfirmed(job){
   if(job.cancelledStart&&(meta.meta?.descriptorKnown!==true||meta.meta?.gameEnded!==true||meta.match!==job.match))return false;
+  if(job.global&&job.action==='stop'&&job.gameId&&(meta.meta?.descriptorKnown!==true||meta.meta.gameEnded!==true||meta.meta.gameId!==job.gameId||meta.match!==job.match))return false;
   if(job.action==='start'&&job.participants!==undefined&&meta.meta?.participantMask!==job.participants)return false;
   if(job.global&&!['start','stop'].includes(job.action)){if(meta.globalAdmin?.revision!==job.revision)return false;return job.action==='pause'?meta.globalAdmin.paused===true:job.action==='resume'?meta.globalAdmin.paused===false:job.action==='clear-cheats'?job.players.every(id=>devices.some(d=>d.id===id&&d.kind==='gun'&&d.statusFresh!==false&&d.cheats===0)):true;}
   if(job.action==='cheats')return devices.some(d=>d.kind==='gun'&&d.id===job.player&&d.online&&d.statusFresh!==false&&d.adminRevision===job.revision&&d.cheats===job.cheats);
   return confirmed(job,devices);
+}
+function actionTimeoutMessage(job){
+  if(!['start','stop'].includes(job.action))return 'Action not confirmed';
+  const missing=job.players.filter(id=>!confirmed({...job,players:[id]},devices));
+  return (job.action==='start'?'Start':'Stop')+' not confirmed · '+(missing.length?missing.map(id=>'G'+String(id).padStart(2,'0')).join(', '):'participant or terminal scope not reported');
 }
 function openCheats(){const d=devices.find(d=>d.kind==='gun'&&d.id===settingsPlayer);if(!d||!canConfigure42('player',settingsPlayer))return;for(const [bit,id] of [[1,'cheatInvincible'],[2,'cheatAmmo'],[4,'cheatFire']])byId(id).checked=!!(d.cheats&bit);byId('cheatsStatus').textContent='';byId('cheatsDialog').showModal();}
 async function saveCheats(){
@@ -645,7 +653,7 @@ async function poll() {
     archiveConfirmedResult();
     if(pending&&(pending.generation!==generation||pending.mainPlayer!==meta.mainPlayer||pending.mainTerm!==meta.mainTerm)){pending=null;byId('notice').textContent='Main changed · action not confirmed';}
     else if(pending&&actionConfirmed(pending)){if(pending.action==='cheats')byId('cheatsStatus').textContent='Confirmed by device report';const cancelled=pending.cancelledStart;pending=null;byId('notice').textContent=cancelled?'Start cancelled':mode==='demo'?'Demo state updated':'Confirmed by device reports';}
-    else if(pending&&Date.now()>pending.until){const failed=pending.action==='start'?pending.players.filter(id=>!devices.some(d=>d.kind==='gun'&&d.id===id&&d.online&&d.statusFresh!==false&&d.playing&&d.match===pending.match)):[];byId('notice').textContent=pending.action==='start'?'Start not confirmed · '+(failed.length?failed.map(id=>'G'+String(id).padStart(2,'0')).join(', '):'participant scope changed'):'Not confirmed · check device links';pending=null;}
+    else if(pending&&Date.now()>pending.until){byId('notice').textContent=actionTimeoutMessage(pending);pending=null;}
     render();
   } catch(error) {
     if(epoch!==generation)return;
@@ -667,7 +675,7 @@ async function poll() {
     if(isPreview&&mode==='real')byId('realConnect').hidden=false;
     byId('connectionStatus').textContent=feedDelayed?'Feed delayed · last report '+Math.floor(age/1000)+'s ago. Controls paused.':error.message;
     if(mode==='real'&&!feedDelayed){byId('hostLabel').textContent='Not connected';byId('hostMode').textContent='Real API unavailable';}
-    if(pending&&Date.now()>pending.until){byId('notice').textContent=pending.action==='start'?'Start not confirmed · '+pending.players.map(id=>'G'+String(id).padStart(2,'0')).join(', '):'Action not confirmed';pending=null;}
+    if(pending&&Date.now()>pending.until){byId('notice').textContent=actionTimeoutMessage(pending);pending=null;}
     render();
   } finally {if(epoch===generation)pollTimer=setTimeout(poll,1000);}
 }
