@@ -70,6 +70,7 @@ int main(){
  Fleet f;GameDescriptor42 d;d.id=(1ull<<56)|(3ull<<24)|1;d.match=42;d.participants=0x4003;d.ended=true;
  add(f,1,0,10);add(f,2,0,5);add(f,15,15,20);
  assert(roundResult49(f,d,1,1000)==RoundResult49::Lose&&roundResult49(f,d,15,1000)==RoundResult49::Win);
+ f.find(gunMac(15))->status|=1u<<10;assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);f.find(gunMac(15))->status&=~(1u<<10); // Terminal intent is not a stopped application proof.
  f.find(gunMac(15))->gun().creditPending=true;assert(roundResult49(f,d,1,1000)==RoundResult49::Unknown);f.find(gunMac(15))->gun().creditPending=false;
  uint8_t teams[15]={};teams[0]=teams[1]=0;teams[14]=15;f.find(gunMac(15))->status&=~(15u<<13);
  assert(roundResult49(f,d,1,1000,teams,0x4003)==RoundResult49::Lose);f.find(gunMac(15))->status|=15u<<13;

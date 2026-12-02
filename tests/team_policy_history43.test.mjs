@@ -53,7 +53,7 @@ test('terminal result creation uses descriptor policy and never guesses from the
   const snapshot={match:7,demo:false,arena:{names:DEFAULT_NAMES,teams:DEFAULT_TEAMS,rules:DEFAULT_RULES,defaults:DEFAULT_RULES,
     revisions:{names:1,teams:1,rules:1,defaults:1},teamPolicy:'all-teams'},
     meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:true,participantMask:7,mode:'score',teamPolicy:'all-teams'},
-    devices:players().map(player=>({...player,kind:'gun',match:7,online:true,statusFresh:true,scoreFresh:true,shotsKnown:true}))};
+    devices:players().map(player=>({...player,kind:'gun',match:7,playing:false,online:true,statusFresh:true,scoreFresh:true,shotsKnown:true}))};
   const modern=buildResult(snapshot);assert.equal(modern.version,3);assert.equal(modern.teamPolicy,'all-teams');
   assert.deepEqual(modern.winner,{kind:'team',id:0});
   snapshot.meta.teamPolicy='zero-is-solo';assert.equal(buildResult(snapshot),null);

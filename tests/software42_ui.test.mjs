@@ -41,6 +41,8 @@ test('history requires an immutable terminal descriptor, never all-offline or lo
   running.devices.forEach(d=>{d.online=false;d.disabled=true;d.playing=0;});assert.equal(buildResult(running),null);
   demo.control('stop');const stopped=demo.snapshot(),r=buildResult(stopped,'2026-11-30T12:00:00.000Z');assert.ok(r);assert.equal(r.id,stopped.meta.gameId);assert.equal(r.startedAt,null);assert.equal(r.players.length,4);assert.equal(r.outcomeComplete,true);assert.deepEqual(r.winner,{kind:'team',id:1});
   const lost=structuredClone(stopped);lost.devices.find(d=>d.id===1&&d.kind==='gun').online=false;const incomplete=buildResult(lost);assert.equal(incomplete.outcomeComplete,false);assert.equal(incomplete.winner,null);
+  const stillPlaying=structuredClone(stopped);stillPlaying.devices.find(d=>d.id===1&&d.kind==='gun').playing=1;const uncertain=buildResult(stillPlaying);assert.equal(uncertain.outcomeComplete,false);assert.equal(uncertain.winner,null);assert.equal(uncertain.players.find(d=>d.id===1).score,null);
+  stillPlaying.devices.find(d=>d.id===1&&d.kind==='gun').playing=null;assert.equal(buildResult(stillPlaying).outcomeComplete,false);
   const shotsLost=structuredClone(stopped);shotsLost.devices.find(d=>d.id===1&&d.kind==='gun').shotsKnown=false;const partial=buildResult(shotsLost);assert.equal(partial.outcomeComplete,true);assert.equal(partial.statsComplete,false);assert.ok(partial.winner);assert.ok(resultHighlights(partial).every(h=>h.name));
 });
 test('winner aggregates sides, keeps SOLO players separate and never resolves ties by arbitrary ID',()=>{

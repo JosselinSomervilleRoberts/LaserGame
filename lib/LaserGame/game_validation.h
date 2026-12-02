@@ -14,7 +14,7 @@ inline RoundResult49 roundResult49(const Fleet& fleet,const GameDescriptor42& de
   int64_t totals[kTeams]={};uint16_t teams=0,surviving=0;uint8_t selfTeam=0;bool infinite=false;
   for(uint8_t id=1;id<=kPlayers;++id)if(descriptor.participants&(uint16_t(1)<<(id-1))){
     const auto* d=fleet.find(gunMac(id));
-    if(!d||!d->statusFresh(now)||d->match!=descriptor.match)return RoundResult49::Unknown;
+    if(!d||!d->statusFresh(now)||d->match!=descriptor.match||(d->status&(1u<<10)))return RoundResult49::Unknown;
     if(endTeams?!(teamsKnown&(uint16_t(1)<<(id-1))):!d->gun().hasAction||!(d->gun().actionFlags&ActionTeamConfirmed41))return RoundResult49::Unknown;
     const uint8_t team=endTeams?endTeams[id-1]:gunStatusTeam48(d->status);if(team>=kTeams)return RoundResult49::Unknown;
     teams|=uint16_t(1)<<team;if(id==self)selfTeam=team;
