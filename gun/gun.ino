@@ -43,8 +43,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const String softwareVersion = LASERGAME_FIRMWARE_VERSION;
-const char imageIdentity[] = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6
@@ -936,7 +935,8 @@ void setup() {
   fieldConsole.setupMain43 = fieldConsole.role.id;
   fieldConsole.setupGeneration43 = fieldConsole.role.generation;
   fieldConsole.commandRadio41(radio);
-  Serial.printf_P(PSTR("%s ID=%u main=%u\n"), imageIdentity, player, fieldConsole.role.id);
+  Serial.print(FPSTR(imageIdentity));
+  Serial.printf_P(PSTR(" ID=%u main=%u\n"), player, fieldConsole.role.id);
   if (radio.ready) fieldConsole.begin(lasergame::Mac(addressSelf));
   networkRoutes.begin(player);
   initDisplay41();
@@ -1470,6 +1470,7 @@ void verifierConnexion() {
   }
   connectedCibleAvant = frontReady;
   connectedCibleArriere = backReady;
+  const bool creditWindow=creditDelivery47.maySend(started,scores.match,now);
   const uint32_t liveStatus = hue | (uint32_t(connectedCibleAvant) << 8) |
                               (uint32_t(connectedCibleArriere) << 9) | (uint32_t(started) << 10) |
                               (uint32_t(vivant) << 11) | (uint32_t(light_on) << 12) |
@@ -1506,11 +1507,10 @@ void verifierConnexion() {
     else if(report==2&&started&&roundClock.known)publish(roundClock.report(scores.match,now,game42.globalRevision));
   }
   // Spread cumulative kill-credit reports across loops; a missed packet heals.
-  const bool creditWindow=creditDelivery47.maySend(started,scores.match,now);
   if (creditWindow && lasergame::elapsed(now, lastCreditReport, 50)) {
     const auto* recipient=fieldConsole.fleet.find(lasergame::gunMac(creditPlayer));
     if(recipient&&recipient->firmware>=lasergame::kFirmwareCode&&
-       fieldConsole.descriptor42.mode==fieldConsole.arena.rules().mode&&
+       (fieldConsole.descriptor42.ended||fieldConsole.descriptor42.mode==fieldConsole.arena.rules().mode)&&
        lasergame::creditScope49(fieldConsole.descriptor42,player,creditPlayer,scores.match,
                                recipient->match,recipient->statusFresh(now)&&recipient->online(now))){
       const auto given=scoreLedger41.given(creditPlayer);lasergame::RadioReport47 report;
@@ -1536,8 +1536,8 @@ void verifierConnexion() {
   servicingNetwork = false;
   serviceStartOutcome44(millis());
   if(display41.result==lasergame::RoundResult49::Pending&&!started&&
-     !lasergame::storageGuard().failed&&lasergame::elapsed(millis(),display41.resultAt,7000)){
-    const auto result=lasergame::roundResult49(fieldConsole.fleet,fieldConsole.descriptor42,player,millis());
+     !lasergame::storageGuard().failed&&lasergame::elapsed(millis(),display41.resultAt,fieldConsole.descriptor42.mode?2000:14000)){
+    const auto result=fieldConsole.roundOutcome49(player,millis());
     if(display41.resolveResult(result,millis())){
       if(result==lasergame::RoundResult49::Win)queueSound41(lasergame::SoundEvent41::Win,uint32_t(fieldConsole.descriptor42.id));
       else if(result==lasergame::RoundResult49::Lose)queueSound41(lasergame::SoundEvent41::Lose,uint32_t(fieldConsole.descriptor42.id));

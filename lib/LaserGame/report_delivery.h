@@ -69,7 +69,14 @@ class CreditDelivery47 {
     if(round!=match){reset();round=match;}
     if(playing&&match){activeSeen=true;activeAt=now;return true;}
     // Drain final earned credits briefly, not every stale match forever in the lobby.
-    return match&&activeSeen&&!elapsed(now,activeAt,5000);
+    return match&&activeSeen&&!elapsed(now,activeAt,12000); // Two bounded bursts, including the cooldown.
+  }
+  bool pending(const ScoreLedger& ledger,uint8_t self)const{
+    if(!activeSeen||round!=ledger.match())return false;
+    for(uint8_t id=1;id<=kPlayers;++id)if(id!=self){const auto revision=ledger.given(id).revision;
+      if(revision&&entries[id-1].acked!=revision)return true;
+    }
+    return false;
   }
   void disconnect(uint8_t shooter){if(shooter>=1&&shooter<=kPlayers){entries[shooter-1]=Entry();failures&=~(uint16_t(1)<<(shooter-1));warned&=~(uint16_t(1)<<(shooter-1));}}
   bool next(uint16_t match,uint8_t shooter,uint32_t counts,int32_t points,uint16_t revision,

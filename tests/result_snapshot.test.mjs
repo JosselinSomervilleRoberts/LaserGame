@@ -18,6 +18,7 @@ test('stored result validator checks actual terminal LGM3 length, descriptor, pr
 #include "game_descriptor42.h"
 #include "team_setup43.h"
 #include "settings_wire.h"
+#include "fleet.h"
 using namespace lasergame;using std::min;
 struct File {
  std::vector<uint8_t> bytes;size_t at=0;bool shortRead=false;size_t largest=0;
@@ -74,6 +75,7 @@ test('actual result cache freezes end settings, settles once, writes bounded chu
 #include "game_descriptor42.h"
 #include "team_setup43.h"
 #include "settings_wire.h"
+#include "fleet.h"
 using namespace lasergame;using std::min;
 bool failProfileNew=false,failBodyNew=false;unsigned wrongDeletes=0;void* profiles[64]={},*bodies[64]={};
 void track(void* p,void** pool){if(!p)return;for(unsigned i=0;i<64;++i)if(!pool[i]){pool[i]=p;return;}assert(false);}
@@ -98,7 +100,6 @@ struct FS{std::map<std::string,std::shared_ptr<Node>> files;bool failRename=fals
 }LittleFS;
 struct{size_t heap=30000;size_t getFreeHeap()const{return heap;}}ESP;
 bool leaseBusy=false;struct SnapshotResponse{static bool largeBusy(){return leaseBusy;}};
-struct Device{bool hasStatus=true;uint32_t status=1u<<13;};struct Fleet{Device d;const Device* find(const Mac&)const{return &d;}};
 std::vector<uint8_t> base;
 struct Context{
  ArenaSettings arena;GameDescriptor42 descriptor42;Fleet fleet;struct{bool mounted=true,busyFlag=false;bool busy()const{return busyFlag;}}cache;
@@ -117,29 +118,30 @@ struct Context{
  ${block('  void captureResult42(')}
  ${block('  void serviceResult42(')}
 };
-void configure(Context& c,uint64_t id){c.descriptor42.id=id;c.descriptor42.match=7;c.descriptor42.participants=3;c.descriptor42.mode=0;c.descriptor42.ended=true;c.descriptor42.allTeams=true;}
+void configure(Context& c,uint64_t id){c.descriptor42.id=id;c.descriptor42.match=7;c.descriptor42.participants=3;c.descriptor42.mode=0;c.descriptor42.ended=true;c.descriptor42.allTeams=true;
+ for(uint8_t player=1;player<=2;++player){c.fleet.receive(gunMac(player),Packet(Telemetry,1u<<13).inSession(7),1000);auto* d=c.fleet.find(gunMac(player));d->gun().hasAction=true;d->gun().actionFlags=ActionTeamConfirmed41;}}
 int main(int argc,char** argv){assert(argc==2);std::ifstream input(argv[1]);std::string hex,part;while(input>>part)hex+=part;for(size_t i=0;i<hex.size();i+=2)base.push_back(std::stoul(hex.substr(i,2),nullptr,16));
  ArenaSettings oldProfile;assert(oldProfile.decode(base.data()+base.size()-252,248));uint8_t expanded[kProfileBytes48];oldProfile.encode48(expanded);base.resize(base.size()-252);base.insert(base.end(),expanded,expanded+kProfileBytes48);base.resize(base.size()+4);base[3]=5;base[148]=4;profileWrite16(base.data()+126,kProfileBytes48);profileWrite16(base.data()+4,base.size());profileWrite32(base.data()+base.size()-4,profileCrc41(base.data(),base.size()-4));const auto chunks=(base.size()+511)/512;
  Context legacy;configure(legacy,0x0900000001000001ULL);legacy.descriptor42.allTeams=false;legacy.captureResult42(1000);assert(!legacy.resultPending42&&writes==0);
- Context c;configure(c,0x0900000001000001ULL);c.captureResult42(1000);assert(c.resultPending42);assert(c.arena.setPlayerName(1,"CHANGED"));c.serviceResult42(2999);assert(writes==0);
- for(uint32_t now=3000;c.resultPending42&&now<3100;++now)c.serviceResult42(now);assert(!c.resultPending42&&writes==chunks&&biggestWrite<=512);File committed=LittleFS.open("/lg-result.bin","r");assert(Context::validResult42(committed));auto saved=committed.node->bytes;
+ Context c;configure(c,0x0900000001000001ULL);c.captureResult42(1000);assert(c.resultPending42);assert(c.arena.setPlayerName(1,"CHANGED"));c.serviceResult42(14999);assert(writes==0);
+ for(uint32_t now=15000;c.resultPending42&&now<15100;++now)c.serviceResult42(now);assert(!c.resultPending42&&writes==chunks&&biggestWrite<=512);File committed=LittleFS.open("/lg-result.bin","r");assert(Context::validResult42(committed));auto saved=committed.node->bytes;
  ArenaSettings profile;assert(profile.decode(saved.data()+saved.size()-kProfileBytes48-4,kProfileBytes48));assert(!strcmp(profile.playerName(1),"MICHAEL"));c.captureResult42(5000);c.serviceResult42(9000);assert(writes==chunks);
  Context reboot;configure(reboot,0x0900000001000001ULL);reboot.serviceResult42(10000);assert(writes==chunks&&!reboot.resultPending42);
- Context unavailable;configure(unavailable,0x0900000001000002ULL);unavailable.cache.mounted=false;unavailable.captureResult42(1000);unavailable.serviceResult42(3000);assert(!unavailable.resultPending42&&writes==chunks&&LittleFS.files["/lg-result.bin"]->bytes==saved);
- Context interrupted;configure(interrupted,0x0900000001000002ULL);interrupted.captureResult42(1000);failWrite=true;interrupted.serviceResult42(3000);failWrite=false;assert(!interrupted.resultPending42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
- Context renameFailure;configure(renameFailure,0x0900000001000003ULL);renameFailure.captureResult42(1000);LittleFS.failRename=true;for(uint32_t now=3000;renameFailure.resultPending42&&now<3100;++now)renameFailure.serviceResult42(now);LittleFS.failRename=false;assert(!renameFailure.resultPending42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
+ Context unavailable;configure(unavailable,0x0900000001000002ULL);unavailable.cache.mounted=false;unavailable.captureResult42(1000);unavailable.serviceResult42(15000);assert(!unavailable.resultPending42&&writes==chunks&&LittleFS.files["/lg-result.bin"]->bytes==saved);
+ Context interrupted;configure(interrupted,0x0900000001000002ULL);interrupted.captureResult42(1000);failWrite=true;interrupted.serviceResult42(15000);failWrite=false;assert(!interrupted.resultPending42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
+ Context renameFailure;configure(renameFailure,0x0900000001000003ULL);renameFailure.captureResult42(1000);LittleFS.failRename=true;for(uint32_t now=15000;renameFailure.resultPending42&&now<15100;++now)renameFailure.serviceResult42(now);LittleFS.failRename=false;assert(!renameFailure.resultPending42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
  for(unsigned failure=0;failure<6;++failure){Context blocked;configure(blocked,0x0900000001000010ULL+failure);
    if(failure==0)failProfileNew=true;blocked.captureResult42(1000);failProfileNew=false;
    if(failure==1)ESP.heap=10000;if(failure==2)failBodyNew=true;if(failure==3)LittleFS.failInfo=true;if(failure==4)LittleFS.failOpen=true;if(failure==5)blocked.serializeOkay=false;
-   blocked.serviceResult42(3000);ESP.heap=30000;failBodyNew=false;LittleFS.failInfo=LittleFS.failOpen=false;
+   blocked.serviceResult42(15000);ESP.heap=30000;failBodyNew=false;LittleFS.failInfo=LittleFS.failOpen=false;
    assert(!blocked.resultPending42&&!blocked.resultArena42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
    assert(blocked.arena.setPlayerName(1,"LATE"));blocked.captureResult42(3100);assert(!blocked.resultPending42); // Failed freeze never fabricates a later end profile.
  }
  {Context blocked;configure(blocked,0x0900000001000020ULL);blocked.cache.busyFlag=true;const uint32_t at=UINT32_MAX-100;blocked.captureResult42(at);blocked.serviceResult42(at+29999);assert(blocked.resultPending42);blocked.serviceResult42(at+30000);assert(!blocked.resultPending42&&!blocked.resultArena42);}
- {Context blocked;configure(blocked,0x0900000001000021ULL);leaseBusy=true;blocked.captureResult42(1000);blocked.serviceResult42(3000);assert(blocked.resultPending42);blocked.serviceResult42(31000);leaseBusy=false;assert(!blocked.resultPending42&&!blocked.resultArena42);}
+ {Context blocked;configure(blocked,0x0900000001000021ULL);leaseBusy=true;blocked.captureResult42(1000);blocked.serviceResult42(15000);assert(blocked.resultPending42);blocked.serviceResult42(31000);leaseBusy=false;assert(!blocked.resultPending42&&!blocked.resultArena42);}
  {Context destroyed;configure(destroyed,0x0900000001000030ULL);destroyed.captureResult42(1000);assert(outstanding()==1);}
  assert(outstanding()==0&&wrongDeletes==0);
- {Context destroyed;configure(destroyed,0x0900000001000031ULL);destroyed.captureResult42(1000);destroyed.serviceResult42(3000);assert(destroyed.resultSize42&&outstanding()==1);}
+ {Context destroyed;configure(destroyed,0x0900000001000031ULL);destroyed.captureResult42(1000);destroyed.serviceResult42(15000);assert(destroyed.resultSize42&&outstanding()==1);}
  assert(outstanding()==0&&wrongDeletes==0&&LittleFS.files["/lg-result.bin"]->bytes==saved);
  {Context replaced;configure(replaced,0x0900000001000040ULL);replaced.captureResult42(1000);configure(replaced,0x0900000001000041ULL);replaced.captureResult42(1001);assert(outstanding()==1);replaced.releaseResult42();}
  assert(outstanding()==0&&wrongDeletes==0);static_assert(sizeof(ArenaSettings)==392,"Cold profile savings changed");

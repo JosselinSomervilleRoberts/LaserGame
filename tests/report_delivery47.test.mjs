@@ -81,9 +81,9 @@ int main(){
  for(uint8_t mode=0;mode<2;++mode){d.mode=mode;assert(creditScope49(d,1,15,7,7,true));}
  for(uint32_t at:{100u,UINT32_MAX-1000u}){CreditDelivery47 c;
    assert(!c.maySend(false,7,at));assert(c.maySend(true,7,at));
-   assert(c.maySend(false,7,at+4999));assert(!c.maySend(false,7,at+5000));
-   assert(!c.maySend(false,8,at+5001));assert(c.maySend(true,8,at+5002));
-   c.reset();assert(!c.maySend(false,8,at+5003));
+   assert(c.maySend(false,7,at+11999));assert(!c.maySend(false,7,at+12000));
+   assert(!c.maySend(false,8,at+12001));assert(c.maySend(true,8,at+12002));
+   c.reset();assert(!c.maySend(false,8,at+12003));
  }
  CreditDelivery47 c;RadioReport47 out;unsigned warnings=0;
  for(uint32_t now=0;now<24000;now+=150){c.next(7,15,1,100,1,now,out);if(c.takeFailures())warnings++;}
@@ -92,4 +92,25 @@ int main(){
  assert(warnings==2);
 }
 `});execFileSync('.build/test_credit_scope49');
+});
+test('settled-credit proofs are monotonic at one event revision and do not declare a winner while final credits are pending',()=>{
+ mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_credit_settlement49','-'],{input:`
+#include <cassert>
+#include "report_delivery.h"
+#include "game_validation.h"
+using namespace lasergame;
+int main(){
+ CreditDelivery47 c;ScoreLedger ledger;GameRules rules;ledger.reset(7);assert(ledger.award(1,1,true,false,rules));
+ assert(!c.pending(ledger,2));c.maySend(true,7,1000);assert(c.pending(ledger,2));RadioReport47 report;
+ assert(c.next(7,1,1,100,1,1000,report));assert(c.acknowledge(gunMac(1),creditAck47(2,report),2,report));assert(!c.pending(ledger,2));
+ Fleet f;f.receive(gunMac(2),Packet(Telemetry,0).inSession(7),1000);
+ auto pending=statsReport47(7,0,0,1,0,1,true,8,true);assert(f.receiveStats47(gunMac(2),pending,1000));
+ assert(f.creditPending49(7,2));auto settled=pending;profileWrite32(settled.extra+4,profileRead32(settled.extra+4)&~0x2000000u);
+ assert(f.receiveStats47(gunMac(2),settled,1001)&&!f.creditPending49(7,2));
+ assert(f.receiveStats47(gunMac(2),pending,1002)&&!f.creditPending49(7,2)); // Old pending cannot undo durable settlement.
+ profileWrite32(pending.extra+8,9);assert(f.receiveStats47(gunMac(2),pending,1003)&&f.creditPending49(7,2));
+ assert(!f.receiveStats47(gunMac(2),settled,1004)&&f.creditPending49(7,2)); // Old settled cannot hide a new event.
+ assert(!f.creditPending49(8,2)&&!f.creditPending49(7,1));
+}
+`});execFileSync('.build/test_credit_settlement49');
 });

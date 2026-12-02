@@ -14,9 +14,9 @@ struct GunData {
   uint16_t kills=0,deaths=0,rulesMatch=0;
   uint8_t cheats=0,health=0,capacity=0,actionFlags=0,clockEpoch=0;
   bool hasClock:1,hasRules:1,friendlyFire:1,disabled:1,adminPaused:1,globalPaused:1,
-       shotsKnown:1,hasAction:1,hasScore:1,hasStats:1,hasRuleMode:1,livesMode:1;
+       shotsKnown:1,hasAction:1,hasScore:1,hasStats:1,hasRuleMode:1,livesMode:1,creditPending:1;
   constexpr GunData():hasClock(false),hasRules(false),friendlyFire(true),disabled(false),adminPaused(false),
-    globalPaused(false),shotsKnown(false),hasAction(false),hasScore(false),hasStats(false),hasRuleMode(false),livesMode(false){}
+    globalPaused(false),shotsKnown(false),hasAction(false),hasScore(false),hasStats(false),hasRuleMode(false),livesMode(false),creditPending(false){}
 };
 struct Device {
   // All 48 boards need these observations. Only the fifteen guns own GunData.
@@ -211,6 +211,10 @@ class Fleet {
     if(d->gun().hasScore&&d->gun().hasStats&&revision==previous&&
       (d->gun().score!=int32_t(report.packet.value)||d->gun().kills!=uint16_t(report.packet.term)||
        d->gun().deaths!=uint16_t(report.packet.term>>16)||d->gun().shots!=shots||d->gun().shotRevision!=(tag&0xffffff)||d->gun().shotsKnown!=bool(tag&0x1000000)))return false;
+    // A settled proof at the same event revision is durable; an older pending
+    // duplicate cannot undo it. A new event revision can become pending again.
+    d->gun().creditPending=revision==previous&&d->gun().hasStats?
+      d->gun().creditPending&&bool(tag&0x2000000):bool(tag&0x2000000);
     previous=revision;d->gun().score=int32_t(report.packet.value);d->gun().kills=report.packet.term;d->gun().deaths=report.packet.term>>16;
     d->gun().shots=shots;d->gun().shotRevision=tag&0xffffff;d->gun().shotsKnown=tag&0x1000000;
     d->gun().hasScore=d->gun().hasStats=true;d->gun().scoreAt=d->gun().statsAt=d->gun().shotsAt=now;return true;
@@ -219,6 +223,11 @@ class Fleet {
     for (auto& device : devices)
       if (device.seen && device.mac == mac) return &device;
     return nullptr;
+  }
+  bool creditPending49(uint16_t match,uint16_t participants)const{
+    for(const auto& d:devices)if(isGun(d.mac)&&d.match==match&&
+       (participants&(uint16_t(1)<<(d.mac.bytes[5]-1)))&&d.gun().hasStats&&d.gun().creditPending)return true;
+    return false;
   }
   const Device* find(const Mac& mac) const {
     for (const auto& device : devices)

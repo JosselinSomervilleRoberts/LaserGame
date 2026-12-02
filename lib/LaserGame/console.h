@@ -792,17 +792,21 @@ class Console {
     serviceGap = gap;
   }
   // Called immediately after a terminal descriptor commits, before hot edits.
+  RoundResult49 roundOutcome49(uint8_t player,uint32_t now)const{
+    if(resultDescriptor42.id!=descriptor42.id)return RoundResult49::Unknown;
+    return roundResult49(fleet,resultDescriptor42,player,now,resultTeams42,resultTeamsKnown42);
+  }
   ~Console(){releaseResult42();}
   void captureResult42(uint32_t now) {
     if(!descriptor42.valid()||!descriptor42.allTeams||!descriptor42.ended||resultDescriptor42.id==descriptor42.id)return;
     releaseResult42();resultDescriptor42=descriptor42;resultAt42=now;
+    resultTeamsKnown42=0;memset(resultTeams42,0,sizeof(resultTeams42));
+    for(uint8_t id=1;id<=kPlayers;++id)if(descriptor42.participants&(uint16_t(1)<<(id-1))){
+      const auto* d=fleet.find(gunMac(id));if(d&&d->statusFresh(now)&&d->match==descriptor42.match&&d->gun().hasAction&&(d->gun().actionFlags&ActionTeamConfirmed41)){resultTeams42[id-1]=gunStatusTeam48(d->status);resultTeamsKnown42|=uint16_t(1)<<(id-1);}
+    }
     if(ESP.getFreeHeap()<sizeof(ArenaSettings)+6512){setResultError43(F("Result memory unavailable"));return;}
     resultArena42=new(std::nothrow) ArenaSettings(arena);
     if(!resultArena42){setResultError43(F("Result memory unavailable"));return;}
-    resultTeamsKnown42=0;memset(resultTeams42,0,sizeof(resultTeams42));
-    for(uint8_t id=1;id<=kPlayers;++id)if(descriptor42.participants&(uint16_t(1)<<(id-1))){
-      const auto* d=fleet.find(gunMac(id));if(d&&d->hasStatus){resultTeams42[id-1]=gunStatusTeam48(d->status);resultTeamsKnown42|=uint16_t(1)<<(id-1);}
-    }
     resultPending42=true;setResultError43(F("Result settling"));
   }
   void serviceResult42(uint32_t now) {
@@ -810,7 +814,7 @@ class Console {
     if(descriptor42.valid()&&descriptor42.ended&&resultObservedId42==descriptor42.id)captureResult42(now);
     if(!resultPending42)return;
     if(elapsed(now,resultAt42,30000)){setResultError43(F("Result capture timed out"));releaseResult42();return;}
-    if(!elapsed(now,resultAt42,2000))return;
+    if(!elapsed(now,resultAt42,resultDescriptor42.mode?2000:14000))return;
     if(cache.busy()||relayBusy()||pendingHttpWrite||httpWriteRunning||pendingBlobRequest||SnapshotResponse::largeBusy())return;
     if(!resultSize42){
       if(!cache.mounted){setResultError43(F("Result storage is unavailable"));releaseResult42();return;}
@@ -1447,6 +1451,7 @@ class Console {
     wire.u32(frameArena.rulesRevision());wire.u8(4);wire.u8(homeName.length());wire.u8(arenaName.length());wire.u8(policy);
     wire.u32(frameDescriptor.valid()?uint32_t(frameDescriptor.id):0);wire.u32(frameDescriptor.valid()?uint32_t(frameDescriptor.id>>32):0);
     wire.u16(frameDescriptor.valid()?frameDescriptor.participants:0);wire.u16(setup.mask);wire.u32(setup.requestId);
+    const bool creditsSettled=!frameDescriptor.valid()||!fleet.creditPending49(frameDescriptor.match,frameDescriptor.participants);
     for (const auto& device : fleet.devices)
       if (device.seen) {
         const bool teamKnown=!participantTeams||!isGun(device.mac)||!(frameDescriptor.participants&(uint16_t(1)<<(device.mac.bytes[5]-1)))||(teamKnownMask&(uint16_t(1)<<(device.mac.bytes[5]-1)));
@@ -1462,7 +1467,7 @@ class Console {
                                                                             : 0) |
             (device.hasUptime && fleet.measurementFresh47(reporting47,device,MeasurementKind48::Uptime,now) ? MonitorUptimeFresh : 0) |
             (device.scoreKnown() ? MonitorScoreKnown : 0) |
-            (teamKnown&&device.scoreFresh(now) ? MonitorScoreFresh : 0) | (clock ? MonitorClockFresh : 0) |
+            (teamKnown&&creditsSettled&&device.scoreFresh(now) ? MonitorScoreFresh : 0) | (clock ? MonitorClockFresh : 0) |
             (device.gun().hasRules ? MonitorRulesKnown : 0) | (rules ? MonitorRulesFresh : 0) |
             (device.readyForMain(role.id, role.generation, now) ? MonitorControlReady : 0) |
             ((device.capabilities & 3) == 3 && fleet.capabilitiesFresh47(reporting47,device,now)
@@ -1682,6 +1687,7 @@ class Console {
     const auto setup=currentSetup43(now);json.print(F(",\"setup\":{\"known\":")+String(setup.known?F("true"):F("false"))+F(",\"busy\":"));json.print(!setup.known?F("null"):setup.busy?F("true"):F("false"));json.print(F(",\"failed\":"));json.print(!setup.known?F("null"):setup.failed?F("true"):F("false"));json.print(F(",\"errorCode\":"));json.print(setup.known?String(setup.errorCode):String(F("null")));json.print(F(",\"mask\":"));json.print(setup.known?String(setup.mask):String(F("null")));json.print(F(",\"requestId\":"));json.print(setup.known?String(setup.requestId):String(F("null")));json.print('}');
     json.print(F(",\"uptime\":")+String(now/1000)+F(",\"heap\":")+String(ESP.getFreeHeap())+F(",\"rx\":")+String(rx)+F(",\"queued\":")+String(queued)+F(",\"delivered\":")+String(delivered)+F(",\"sendErrors\":")+String(sendErrors)+F(",\"deliveryErrors\":")+String(deliveryErrors)+F(",\"malformed\":")+String(invalid)+F(",\"overflow\":")+String(overflow)+F(",\"serviceGap\":")+String(serviceGap)+F(",\"registryDrops\":")+String(fleet.dropped)+F(",\"devices\":["));
     bool first=true;uint8_t index=0;
+    const bool creditsSettled=!descriptor42.valid()||!fleet.creditPending49(descriptor42.match,descriptor42.participants);
     for(const auto& device:fleet.devices){
       if(!device.seen||index++/8!=page)continue;if(!first)json.print(',');first=false;
       const bool gun=isGun(device.mac),fresh=device.statusFresh(now),actionFresh=device.gun().hasAction&&!elapsed(now,device.gun().actionAt,4000),score=device.scoreKnown();
@@ -1714,7 +1720,7 @@ class Console {
         const bool sameGame=descriptorKnown&&device.match==descriptor42.match;
         json.print(F(",\"respawns\":"));json.print(fresh&&sameGame&&!descriptor42.mode?String(value>>24):String(F("null")));json.print(F(",\"respawnsUnlimited\":"));json.print(!fresh||!sameGame?F("null"):!descriptor42.mode&&(value>>24)==255?F("true"):F("false"));
         json.print(F(",\"lives\":"));json.print(fresh&&sameGame&&descriptor42.mode?String((value>>24)+uint32_t(bool(value&2048))):String(F("null")));
-        json.print(F(",\"score\":"));json.print(score?String(device.gun().score):String(F("null")));json.print(F(",\"kills\":"));json.print(score?String(device.gun().kills):String(F("null")));json.print(F(",\"deaths\":"));json.print(score?String(device.gun().deaths):String(F("null")));json.print(F(",\"scoreFresh\":")+String(device.scoreFresh(now)?F("true"):F("false")));
+        json.print(F(",\"score\":"));json.print(score?String(device.gun().score):String(F("null")));json.print(F(",\"kills\":"));json.print(score?String(device.gun().kills):String(F("null")));json.print(F(",\"deaths\":"));json.print(score?String(device.gun().deaths):String(F("null")));json.print(F(",\"scoreFresh\":")+String(creditsSettled&&device.scoreFresh(now)?F("true"):F("false")));
         json.print(F(",\"adminRevision\":"));json.print(device.gun().hasAction?String(device.gun().adminRevision):String(F("null")));
         json.print(F(",\"cheats\":"));json.print(device.gun().hasAction?String(device.gun().cheats):String(F("null")));
         json.print(F(",\"disabled\":"));json.print(!device.gun().hasAction?F("null"):device.gun().disabled?F("true"):F("false"));json.print(F(",\"enabled\":"));json.print(!device.gun().hasAction?F("null"):device.gun().disabled?F("false"):F("true"));

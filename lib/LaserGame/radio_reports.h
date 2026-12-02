@@ -57,7 +57,10 @@ inline int8_t targetMetadataSlot47(uint8_t id){
 }
 inline bool validReport47(const RadioReport47& report){
   const auto& p=report.packet;if(p.reserved[0]!=kProtocolVersion)return false;
-  if(ownMetadata47(p.idMessage))return !profileRead32(report.extra)||p.idMessage!=RulesStatus||profileRead32(report.extra+4);
+  if(ownMetadata47(p.idMessage)){
+    if(p.idMessage==RulesStatus&&(p.term&~0xff07u))return false;
+    return !profileRead32(report.extra)||p.idMessage!=RulesStatus||profileRead32(report.extra+4);
+  }
   if(p.idMessage==kSetupReport48)return (p.value&0x80000000u)&&!(p.value&0x7ff00000u)&&p.term&&p.session()==uint16_t(profileRead32(report.extra));
   if(p.idMessage==kKitScope47){const uint8_t front=p.session(),back=p.session()>>8;
     return front!=255&&back!=255&&(!front||!back||front!=back)&&p.term&&profileRead32(report.extra);}
@@ -75,7 +78,7 @@ inline bool validReport47(const RadioReport47& report){
   if(p.idMessage==kHealthReport47)return profileRead32(report.extra)<=UINT32_MAX/1000&&profileRead32(report.extra+4)&&
     (p.session()==0||(p.session()>=1&&p.session()<=254))&&
     (p.session()?bool(profileRead32(report.extra+8)):!profileRead32(report.extra+8));
-  if(p.idMessage==kStatsReport47)return !(profileRead32(report.extra+4)&~0x1ffffffu)&&
+  if(p.idMessage==kStatsReport47)return !(profileRead32(report.extra+4)&~0x3ffffffu)&&
     (profileRead32(report.extra+4)&0xffffff)&&profileRead32(report.extra+8);
   if(p.idMessage==kCreditReport47){const uint32_t tag=profileRead32(report.extra);
     return p.session()&&(tag&65535)&&validPlayer48(uint8_t(tag>>16))&&!(tag>>24);}
@@ -92,10 +95,10 @@ inline bool decodeReport47(const uint8_t* bytes,size_t length,RadioReport47& rep
 }
 inline uint32_t reportCrc47(const RadioReport47& report){uint8_t bytes[24];report.bytes(bytes);return profileCrc41(bytes,report.size());}
 inline RadioReport47 statsReport47(uint16_t match,int32_t points,uint16_t kills,uint16_t deaths,
-                                  uint32_t shots,uint32_t shotRevision,bool known,uint32_t revision){
+                                  uint32_t shots,uint32_t shotRevision,bool known,uint32_t revision,bool creditPending=false){
   RadioReport47 report;report.packet=Packet(kStatsReport47,uint32_t(points)).inSession(match);
   report.packet.term=kills|(uint32_t(deaths)<<16);profileWrite32(report.extra,shots);
-  profileWrite32(report.extra+4,shotRevision|(known?0x1000000u:0));profileWrite32(report.extra+8,revision);return report;
+  profileWrite32(report.extra+4,shotRevision|(known?0x1000000u:0)|(creditPending?0x2000000u:0));profileWrite32(report.extra+8,revision);return report;
 }
 inline RadioReport47 creditReport47(uint16_t match,uint8_t shooter,uint32_t counts,int32_t points,uint16_t revision){
   RadioReport47 report;report.packet=Packet(kCreditReport47,counts).inSession(match);report.packet.term=uint32_t(points);

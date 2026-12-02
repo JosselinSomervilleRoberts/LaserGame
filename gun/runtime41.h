@@ -39,7 +39,8 @@ bool metadataAccepted47(const lasergame::Received& event){
     case lasergame::Firmware:return packet.value==device->firmware;
     case lasergame::FlashResult:return packet.value&&packet.value==device->lastFlashToken;
     case lasergame::MainClaim:return packet.value==fieldConsole.role.id&&packet.term==fieldConsole.role.generation;
-    case lasergame::RulesStatus:return device->gun().hasRules&&packet.value==device->gun().rules&&packet.session()==device->gun().rulesMatch;
+    case lasergame::RulesStatus:return device->gun().hasRules&&!(packet.term&~0xff07u)&&packet.value==device->gun().rules&&packet.session()==device->gun().rulesMatch&&
+      bool(packet.term&1)==device->gun().friendlyFire&&bool(packet.term&4)==device->gun().hasRuleMode&&bool(packet.term&2)==device->gun().livesMode;
     case lasergame::NamesRevision:return packet.value&&packet.value==device->gun().namesRevision;
     case lasergame::TeamsRevision:return packet.value&&packet.value==device->gun().teamsRevision;
     case lasergame::RuleRevision:return packet.value&&packet.value==device->gun().rulesRevision;
@@ -127,7 +128,8 @@ void publishStats47(uint32_t now){
   const uint16_t kills=scores.kills(),deaths=scores.deaths;
   uint8_t data[12];lasergame::profileWrite32(data,uint32_t(scoreLedger41.points()));
   lasergame::profileWrite32(data+4,kills|(uint32_t(deaths)<<16));
-  lasergame::profileWrite32(data+8,game42.shotsKnown?1:0);
+  const bool creditPending=creditDelivery47.pending(scoreLedger41,player);
+  lasergame::profileWrite32(data+8,(game42.shotsKnown?1u:0u)|(creditPending?2u:0u));
   const uint32_t key=lasergame::profileCrc41(data,sizeof(data));
   static uint32_t lastKey=0,lastShots=0,lastAt=0;static uint16_t match=0;static bool seen=false;
   const bool changed=!seen||key!=lastKey||match!=scores.match;
@@ -136,7 +138,7 @@ void publishStats47(uint32_t now){
   const uint64_t total=uint64_t(game42.shotRevision)+kills+deaths+scoreLedger41.observationRevision();
   if(total>UINT32_MAX/2)return;
   const auto report=lasergame::statsReport47(scores.match,scoreLedger41.points(),kills,deaths,
-    game42.shots,game42.shotRevision,game42.shotsKnown,uint32_t(total*2)|(game42.shotsKnown?0:1));
+    game42.shots,game42.shotRevision,game42.shotsKnown,uint32_t(total*2)|(game42.shotsKnown?0:1),creditPending);
   if(!lasergame::validReport47(report))return;
   lasergame::Received event(lasergame::Mac(addressSelf),report.packet);memcpy(event.extra,report.extra,sizeof(event.extra));
   fieldConsole.observe(event,now);radio.broadcastReport(report);

@@ -7,17 +7,18 @@
 #include "settings_wire.h"
 
 namespace lasergame {
-inline RoundResult49 roundResult49(const Fleet& fleet,const GameDescriptor42& descriptor,uint8_t self,uint32_t now){
+inline RoundResult49 roundResult49(const Fleet& fleet,const GameDescriptor42& descriptor,uint8_t self,uint32_t now,
+                                   const uint8_t* endTeams=nullptr,uint16_t teamsKnown=0){
   if(!descriptor.valid()||!descriptor.ended||!descriptor.allTeams||!validPlayer48(self)||
      !(descriptor.participants&(uint16_t(1)<<(self-1))))return RoundResult49::Unknown;
   int64_t totals[kTeams]={};uint16_t teams=0,surviving=0;uint8_t selfTeam=0;bool infinite=false;
   for(uint8_t id=1;id<=kPlayers;++id)if(descriptor.participants&(uint16_t(1)<<(id-1))){
     const auto* d=fleet.find(gunMac(id));
-    if(!d||!d->statusFresh(now)||d->match!=descriptor.match||!d->gun().hasAction||
-       !(d->gun().actionFlags&ActionTeamConfirmed41))return RoundResult49::Unknown;
-    const uint8_t team=gunStatusTeam48(d->status);if(team>=kTeams)return RoundResult49::Unknown;
+    if(!d||!d->statusFresh(now)||d->match!=descriptor.match)return RoundResult49::Unknown;
+    if(endTeams?!(teamsKnown&(uint16_t(1)<<(id-1))):!d->gun().hasAction||!(d->gun().actionFlags&ActionTeamConfirmed41))return RoundResult49::Unknown;
+    const uint8_t team=endTeams?endTeams[id-1]:gunStatusTeam48(d->status);if(team>=kTeams)return RoundResult49::Unknown;
     teams|=uint16_t(1)<<team;if(id==self)selfTeam=team;
-    if(!descriptor.mode){if(!d->scoreFresh(now))return RoundResult49::Unknown;totals[team]+=d->gun().score;}
+    if(!descriptor.mode){if(!d->scoreFresh(now)||d->gun().creditPending)return RoundResult49::Unknown;totals[team]+=d->gun().score;}
     else{const uint16_t budget=d->status>>24;const bool alive=d->status&(1u<<11);
       if(budget||alive)surviving|=uint16_t(1)<<team;
       infinite=infinite||budget==255;totals[team]+=budget+uint16_t(alive);
