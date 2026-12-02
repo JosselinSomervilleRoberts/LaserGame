@@ -2,6 +2,13 @@
 
 ## Current 4.10 additions
 
+The optional gun-only `metadataReconcile410` tier repairs update readiness with
+three MainClaim/154 pairs, 250 ms between frames, in one existing command slot.
+154 uses zero session/value/boot for read-only resync. Targets re-arm scoped
+metadata/health; guns re-arm only the requesting current Main for zero-boot
+queries. Ordinary boot-bound discovery stays quiet. There is no new packet,
+steady traffic, fixed RAM, identity change or synthetic application ACK.
+
 Played Main/gun/front/back kits require 410. IR14, decoder modes, packet/profile
 limits and persistent identity sizes remain unchanged. Bootstrap only an
 explicitly selected Main via `mainLease410`/`lowPowerControl410`; exact build,

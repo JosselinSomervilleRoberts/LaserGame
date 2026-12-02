@@ -110,7 +110,7 @@ void stress(uint32_t start){
   unsigned guns[kPlayers]={},targetPackets[3][2]={};Outgoing out;
   for(uint32_t age=0;age<=3000;age+=5){
     if(!queue.next(start+age,out))continue;
-    assert(out.packet.term==11);
+    assert(out.packet.term==(out.packet.idMessage==kMetadataRequest47?0u:11u));
     if(isGun(out.to)){
       assert(out.packet.idMessage==Game&&out.packet.value==0x181&&out.packet.session()==7);
       ++guns[out.to.bytes[5]-1];
@@ -118,13 +118,13 @@ void stress(uint32_t start){
       assert(isTarget(out.to)&&out.to.bytes[5]>=201&&out.to.bytes[5]<=203);
       const uint8_t row=out.to.bytes[5]-201;
       if(row==0){assert(out.packet.idMessage==BuildProbe&&out.packet.value==17);++targetPackets[row][0];}
-      else if(row==1){assert(out.packet.idMessage==MainClaim&&out.packet.value==9);++targetPackets[row][0];}
+      else if(row==1){if(out.packet.idMessage==MainClaim){assert(out.packet.value==9);++targetPackets[row][0];}else{assert(out.packet.idMessage==kMetadataRequest47&&!out.packet.value&&!out.packet.session());++targetPackets[row][1];}}
       else if(out.packet.idMessage==MainClaim){assert(out.packet.value==9);++targetPackets[row][0];}
       else{assert(out.packet.idMessage==RelayUpdate&&out.packet.value==0xabc123);++targetPackets[row][1];}
     }
   }
   for(unsigned count:guns)assert(count==3);
-  assert(targetPackets[0][0]==3&&targetPackets[1][0]==3&&targetPackets[2][0]==3&&targetPackets[2][1]==3);
+  assert(targetPackets[0][0]==3&&targetPackets[1][0]==3&&targetPackets[1][1]==3&&targetPackets[2][0]==3&&targetPackets[2][1]==3);
   for(const auto& item:queue.items)assert(!item.remaining);
   assert(!queue.next(start+60000,out));
   assert(queue.canAddDevice(target(204))&&queue.addDevice(target(204),probe,start+60001,9));

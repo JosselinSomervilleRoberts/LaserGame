@@ -157,6 +157,11 @@ int main(){
   request.from=gunMac(15);request.packet.term=0;receive(request);assert(radio.sent.size()==4);
   assert(radio.sent[2].packet.idMessage==kKitScope47&&radio.sent[2].packet.value==321&&radio.sent[2].packet.term==123);
   assert(radio.sent[3].packet.idMessage==MainClaim); // A lost initial scope is not a circular ACK dependency.
+  fieldConsole.role.id=7;metadataDelivery47.scope(1u<<6,now);metadataDelivery47.reconnect(7,now,777);
+  RadioReport47 firmware;firmware.packet=Packet(Firmware,410);profileWrite32(firmware.extra,reportBoot47);
+  assert(metadataDelivery47.next(0,firmware,now));assert(metadataDelivery47.acknowledge(gunMac(7),metadataAck47(firmware,reportBoot47,777),reportBoot47));
+  request.from=gunMac(7);request.packet.term=reportBoot47;receive(request);assert(!metadataDelivery47.next(0,firmware,now)); // Ordinary boot-bound discovery stays quiet.
+  request.packet.term=0;receive(request);assert(metadataDelivery47.next(0,firmware,now)); // Explicit current-Main resync re-arms only its metadata proof.
 }
 `});
   execFileSync('.build/test_metadata_main_discovery47');
