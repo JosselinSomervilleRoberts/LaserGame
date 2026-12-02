@@ -55,12 +55,18 @@ using namespace lasergame;
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard g;return g;}bool commitOkay=true;unsigned commits=0;bool commitStorage(){++commits;if(!commitOkay)storageGuard().failed=true;return commitOkay;}}
 struct Received{Mac from;Packet packet;uint8_t extra[12]={};};
 Scores scores;ScoreLedger scoreLedger41;Packet myData;uint8_t player=1;bool needRefreshScore=false;unsigned writes=0,errors=0;
+struct{GameDescriptor42 descriptor42;}fieldConsole;
 void persistScores(){++writes;}void error41(const char*,const char*,bool){++errors;}
 #define F(value) value
 struct{unsigned acks=0;void send(const Mac&,const Packet& p){assert(p.idMessage==kCreditAck47);++acks;}}radio;
 void receive(const Received& event){myData=event.packet;${source.slice(start,end)}}
 int main(){auto report=creditReport47(7,1,1,100,1);Received event;event.from=gunMac(2);event.packet=report.packet;memcpy(event.extra,report.extra,sizeof(event.extra));
- scores.reset(7);scoreLedger41.reset(7);receive(event);assert(writes==1&&commits==1&&radio.acks==1&&scores.kills()==1&&scoreLedger41.points()==100);receive(event);assert(writes==1&&commits==1&&radio.acks==2);
+ auto& d=fieldConsole.descriptor42;d.id=(1ull<<56)|(3ull<<24)|1;d.match=7;d.participants=3;
+ scores.reset(7);scoreLedger41.reset(7);
+ d.participants=1;receive(event);assert(!writes&&!commits&&!radio.acks);d.participants=2;receive(event);assert(!writes&&!commits&&!radio.acks);
+ d.participants=3;d.match=8;receive(event);assert(!writes&&!commits&&!radio.acks);d.match=7;
+ receive(event);assert(writes==1&&commits==1&&radio.acks==1&&scores.kills()==1&&scoreLedger41.points()==100);
+ d.ended=true;receive(event);assert(writes==1&&commits==1&&radio.acks==2); // Old terminal credits still settle after a lobby mode change.
  scores.reset(7);scoreLedger41.reset(7);commitOkay=false;receive(event);assert(commits==2&&radio.acks==2&&errors==1&&storageGuard().failed);receive(event);assert(radio.acks==2);
 }
 `});execFileSync('.build/test_credit_persist47');

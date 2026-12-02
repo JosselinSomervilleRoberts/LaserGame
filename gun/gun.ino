@@ -434,6 +434,8 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     creditDelivery47.acknowledge(event.from,myData,player,current);return;
   }
   if(myData.idMessage==lasergame::kCreditReport47){
+    if(!lasergame::creditScope49(fieldConsole.descriptor42,event.from.bytes[5],player,
+                               scores.match,myData.session(),true))return;
     lasergame::RadioReport47 report;report.packet=myData;memcpy(report.extra,event.extra,sizeof(report.extra));
     auto nextScores=scores;auto nextLedger=scoreLedger41;
     const auto result=lasergame::applyCredit47(event.from,player,report,nextScores,nextLedger);
