@@ -326,7 +326,7 @@ class Console {
     if (!main || !main->online(now) || main->firmware < kFirmwareCode) return false;
     const auto* gun = fleet.find(gunMac(id));
     if(gun&&gun->firmware>=409&&(!gun->gun().hasRules||!gun->gun().hasRuleMode||gun->gun().livesMode!=arena.rules().livesMode()))return false;
-    if (!gun || !gun->statusFresh(now) || gun->firmware < kFirmwareCode || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
+    if (!gun || !gun->statusFresh(now) || gun->firmware < kFirmwareCode || !gun->gun().adminRevision || !gun->gun().globalRevision || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
         !gun->gun().hasAction || elapsed(now, gun->gun().actionAt, 4000) ||
         !(gun->gun().actionFlags & ActionTeamConfirmed41) ||
         gun->gun().namesRevision != arena.namesRevision() ||
@@ -737,14 +737,16 @@ class Console {
     if (running)
       currentMatch = running;
     else if (!currentMatch || elapsed(now, lastStart, 10000)) {
-      uint16_t next;
-      bool used;
-      do {
+      uint16_t next=0;
+      bool used=true;
+      for(uint8_t attempt=0;attempt<8;++attempt) {
         next = uint16_t(os_random());
         used = !next || next == currentMatch;
         for (const auto& device : fleet.devices)
           used = used || (device.seen && device.match == next);
-      } while (used);
+        if(!used)break;
+      }
+      if(used)return 0; // A broken entropy source must not lock serviced networking.
       currentMatch = next;
     }
     lastStart = now;
@@ -2160,6 +2162,7 @@ class Console {
     Packet packet;
     if (start)
       packet = Packet(Game, 1).inSession(matchForStart(millis()));
+      if(!packet.session())return apiError(409,F("Fresh match ID unavailable"));
     else if (action == "stop") {
       const auto* device = fleet.find(gunMac(player));
       packet = Packet(Game, 2).inSession(device ? device->match : 0);
@@ -2225,6 +2228,7 @@ class Console {
     if (!count&&(start||!descriptor42.valid())) return apiError(409, F("No eligible guns"));
     if (start) currentMatch = 0;
     const uint16_t session = start ? matchForStart(millis()) : descriptor42.valid()?descriptor42.match:fleet.runningMatch(millis());
+    if(start&&!session)return apiError(409,F("Fresh match ID unavailable"));
     uint16_t participants=0;for(uint8_t i=0;i<count;++i)participants|=uint16_t(1)<<(selected[i]-1);
     uint32_t minimum=globalRevision42,ticket;for(uint8_t i=0;i<count;++i){const auto* d=fleet.find(gunMac(selected[i]));if(d->gun().adminRevision>minimum)minimum=d->gun().adminRevision;if(d->gun().globalRevision>minimum)minimum=d->gun().globalRevision;}
     if(!reserveTicket43||!reserveTicket43(minimum,ticket))return apiError(409,F("Administration ticket unavailable"));

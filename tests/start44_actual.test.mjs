@@ -122,3 +122,22 @@ int main(){
 }
 `);
 });
+test('fresh match allocation excludes cached rounds and a stuck entropy source cannot lock the loop',()=>{
+ const source=readFileSync('lib/LaserGame/console.h','utf8');
+ compile('test_match_entropy49',`
+#include <cassert>
+#include "fleet.h"
+#include "main_role.h"
+using namespace lasergame;
+uint32_t randomValue=42;unsigned calls=0;uint32_t os_random(){++calls;return randomValue;}
+struct Context{Fleet fleet;MainRole role;uint8_t selfId=1;uint16_t currentMatch=0,lastMatch=0;uint32_t lastStart=0;
+ ${block(source,'uint16_t matchForStart(')}
+};
+int main(){Context c;c.role.id=1;c.fleet.receive(gunMac(2),Packet(Telemetry,0).inSession(42),1000);
+ assert(c.matchForStart(1000)==0&&calls==8&&c.lastMatch==0);
+ randomValue=43;assert(c.matchForStart(1001)==43&&calls==9);
+ c.fleet.receive(gunMac(2),Packet(Telemetry,1u<<10).inSession(42),1002);
+ assert(c.matchForStart(1002)==42&&calls==9); // Original active round remains the authority.
+}
+`);
+});
