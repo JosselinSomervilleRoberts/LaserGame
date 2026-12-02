@@ -1,5 +1,9 @@
 #pragma once
 #include <stdint.h>
+#ifdef ARDUINO
+#include <Arduino.h>
+#include <Ticker.h>
+#endif
 namespace lasergame {
 // Hardware-independent defaults; no flash writes or automatic radio sleep.
 constexpr uint8_t kTargetLedBrightness = 180;
@@ -14,6 +18,33 @@ struct DispatchReadFence49 {
   bool active(uint32_t now)const{return waiting&&uint32_t(now-at)<1000;}
 };
 static_assert(sizeof(DispatchReadFence49)<=8,"Dispatch fence RAM grew");
+inline bool pairingGreen49(uint32_t now,bool finalized,bool connecting){
+  return finalized||(connecting&&((now/140)%2));
+}
+inline bool updateBlue49(uint32_t now,bool receiving,bool joining=false){
+  // Blue never means paired. Fast: image reception; slow: update Wi-Fi join.
+  return receiving?bool((now/100)%2):joining?bool((now/800)%2):false;
+}
+#ifdef ARDUINO
+// OTA blocks the sketch loop; chunk callbacks can alias a timestamp blink.
+// Only this tiny GPIO timer runs during updates, with no radio/flash/UI work.
+class UpdateBlueTicker49 {
+ public:
+  void start(int8_t selected,uint16_t interval){
+    if(selected<0)return;
+    if(pin==selected&&halfPeriod==interval)return;
+    stop();pin=selected;halfPeriod=interval;level=false;digitalWrite(pin,LOW);
+    ticker.attach_ms(interval,[this](){level=!level;digitalWrite(pin,level);});
+  }
+  void stop(){
+    if(pin<0)return;
+    ticker.detach();digitalWrite(pin,LOW);pin=-1;halfPeriod=0;
+  }
+ private:
+  Ticker ticker;int8_t pin=-1;uint16_t halfPeriod=0;bool level=false;
+};
+inline UpdateBlueTicker49& blueUpdate49(){static UpdateBlueTicker49 indicator;return indicator;}
+#endif
 inline bool targetLedFrameDue49(uint32_t now,uint32_t lastFrame,uint32_t lastIr){
   // Normal NEC gaps get priority. Continuous noise cannot freeze a nine-pixel
   // (~270-us) LED frame forever; animation position is computed from time.

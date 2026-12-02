@@ -21,6 +21,7 @@ test('actual A/B configuration journal survives every four-byte power cut and re
 #include <string>
 #include <iostream>
 #include "config_journal.h"
+#include "kit_control49.h"
 using namespace lasergame;
 struct PowerCut{};
 struct Flash {
@@ -50,7 +51,11 @@ int main(){
   for(bool isGun:{false,true}){
     alignas(4) Payload old=isGun?gun():target(),next=old,third=old;
     if(isGun){next[99]=224;next[198]=50;third[99]=64;third[198]=25;}
-    else{next[17]=9;next[26]=1;next[40]=42;third[17]=5;third[26]=0;third[40]=43;}
+    else{next[17]=9;next[26]=1;next[40]=42;third[17]=5;third[26]=0;third[40]=43;
+      TargetResetFence49 receipt;receipt.main=4;receipt.generation=12;receipt.ticket=99;receipt.hue=48;receipt.encode(next.data()+kTargetResetOffset49);
+      MainRole role;role.id=4;role.generation=12;encodeMain(role,next.data()+232);
+      receipt.main=8;receipt.generation=13;receipt.ticket=1;receipt.hue=64;receipt.encode(third.data()+kTargetResetOffset49);role.id=8;role.generation=13;encodeMain(role,third.data()+232);
+    }
     Flash initial;install(initial,old);ConfigJournal<Flash> seed(initial,0x987654);
     assert(seed.begin()&&seed.initialized()&&seed.matches(old.data())&&!seed.mirrorRestored());
     const auto legacy=initial.sectors[3];initial.mutations=0;
@@ -68,6 +73,9 @@ int main(){
         assert(interrupted.sectors[direction?1:0]==baseline.sectors[direction?1:0]);
         interrupted.cut=-1;ConfigJournal<Flash> reboot(interrupted,0x987654);assert(reboot.begin());
         assert(equal(interrupted,before)||equal(interrupted,after));assert(reboot.matches(interrupted.at(kConfigMirror)));
+        if(!isGun&&interrupted.at(kConfigMirror)[kTargetResetOffset49]=='K'){
+          TargetResetFence49 receipt;MainRole role;assert(receipt.decode(interrupted.at(kConfigMirror)+kTargetResetOffset49)&&restoreMain(role,interrupted.at(kConfigMirror)+232));assert(receipt.main==role.id&&receipt.generation==role.generation);
+        }
         assert(interrupted.sectors[3]==legacy);++tested;
       }
     }

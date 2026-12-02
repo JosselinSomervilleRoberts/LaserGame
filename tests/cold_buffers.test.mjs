@@ -165,6 +165,11 @@ int main(){
  api.emptyReply=true;Serial.output.clear();Serial.enqueue("LG1 request 12 70 GET /api/devices -\\n");drain(bridge,api);assert(Serial.output=="LG1 response 12 200 \\n");api.emptyReply=false;
  {lasergame::SerialConsole partial;Serial.enqueue("unfinished");tick(partial,api);assert(liveBytes==512);}assert(liveBytes==0);
  for(unsigned n=0;n<100;++n)tick(bridge,api);assert(api.remoteCalls==1&&liveBytes==0&&peakBytes==512);
+ for(uint8_t operation:{uint8_t(ResetDevice49),uint8_t(SelectMain49)}){
+  Serial.output.clear();const uint8_t reset[]={2,5,48};const auto count=encodeControl48(encoded,sizeof(encoded),88+operation,operation,operation==SelectMain49?1:0,0,operation==ResetDevice49?reset:nullptr,operation==ResetDevice49?3:0,15,42);assert(count);
+  const auto before=api.remoteCalls;Serial.enqueue("LG1 request 13 70 POST /api/command "+hex(encoded,count)+"\\n");for(unsigned i=0;i<10&&!api.pending;++i)tick(bridge,api);
+  assert(api.pending&&api.remoteCalls==before+1&&Serial.output.empty());api.ready=true;drain(bridge,api);assert(Serial.output.find("LG1 response 13 200")!=std::string::npos&&liveBytes==0);
+ }
  std::printf("Serial=%zu; idle0B/peak512B, OOM-before-read/line511/partialTX/finalACK passed\\n",sizeof(bridge));
 }
 `);

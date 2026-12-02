@@ -23,6 +23,8 @@ test('actual Console commands own binary ACKs, fence admission/authority and exe
 #include <vector>
 #include "command_forward.h"
 #include "power_policy.h"
+#include "kit_control49.h"
+#include "game_descriptor42.h"
 using namespace lasergame;using std::min;
 bool failAllocation=false;
 void* operator new(std::size_t size,const std::nothrow_t&) noexcept {return failAllocation?nullptr:std::malloc(size);}
@@ -58,8 +60,8 @@ void AsyncAbstractResponse::_respond(AsyncWebServerRequest* request){started=tru
 struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;Received(const Mac& m,const Packet& p):from(m),packet(p){}};
 struct Sent {Mac to;Packet packet;};
 struct Radio {bool ready=true;std::vector<Sent> sent;bool send(const Mac& to,const Packet& packet){sent.push_back({to,packet});return true;}};
-struct Device {bool live=true;uint16_t firmware=408;bool online(uint32_t)const{return live;}};
-struct Fleet {Device target;bool present=true;const Device* find(const Mac&)const{return present?&target:nullptr;}};
+struct Device {bool live=true;uint16_t firmware=408;uint8_t capabilities=0;struct Gun{uint32_t adminRevision=1,actionAt=0,namesRevision=1,teamsRevision=1,rulesRevision=1,defaultsRevision=1;bool hasAction=true;}data;const Gun& gun()const{return data;}bool statusFresh(uint32_t)const{return live;}bool online(uint32_t)const{return live;}};
+struct Fleet {Device target;bool present=true;const Device* find(const Mac&)const{return present?&target:nullptr;}bool anyPlaying(uint32_t)const{return false;}template<class T>bool capabilitiesFresh47(const T&,const Device&,uint32_t)const{return true;}};
 uint32_t clockNow=0;uint32_t millis(){return clockNow;}
 ${block('struct CommandResult41')};
 struct Context {
@@ -67,6 +69,10 @@ struct Context {
   struct {bool active=false;bool busy()const{return active;}}cache;
   uint8_t selfId=9;bool localEnabled=true,enabled=true,relay=false,httpWriteRunning=false;
   void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;Fleet fleet;
+  GameDescriptor42 descriptor42;
+  ArenaSettings arena;bool profileReady41=true;
+  struct{bool active()const{return false;}}startJob44;int reporting47=0;
+  bool setupBusy43()const{return false;}bool (*reserveTicket43)(uint32_t,uint32_t&)=nullptr;
   CommandResult41 (*commandHandler41)(const ControlView41&)=nullptr;void (*commandError41)(AckCode41)=nullptr;
   bool relayBusy()const{return relay;}
   bool authorize(AsyncWebServerRequest* request){if(commandAccess41(request))return true;request->send(403,"text/plain","Denied");return false;}
@@ -166,6 +172,69 @@ int main(){
     assert(localMain.beginLocalCommand41(bytes,size,0));localMain.serviceCommand41(0);localMain.role.generation++;
     localMain.serviceCommand41(1);CommandResult41 result;uint32_t requestId=0;assert(localMain.takeLocalCommand41(result,requestId)&&result.code==AckNotMain41&&requestId==4321);
     assert(!localMain.takeLocalCommand41(result,requestId));
+  }
+  {
+    const uint8_t reset[]={2,5,32};size=encodeControl48(bytes,sizeof(bytes),9010,ResetDevice49,0,0,reset,3,9,57);
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;
+    main.reserveTicket43=[](uint32_t,uint32_t& ticket){ticket=42;return true;};clockNow=0;
+    AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);assert(main.commandIssued41&&!request.status);
+    main.serviceCommand41(0);assert(radio.sent.size()==1&&radio.sent[0].to==kitControlMac49(2,5));
+    const auto packet=radio.sent[0].packet;assert(kitResetShape49(packet)&&packet.value==((42u<<8)|32));
+    Packet ack=kitResetAck49(packet,AckOk41);ack.term++;main.observeCommand41({kitControlMac49(2,5),ack},1);assert(!request.status);
+    ack=kitResetAck49(packet,AckOk41);main.observeCommand41({kitControlMac49(2,6),ack},2);assert(!request.status);
+    main.observeCommand41({kitControlMac49(2,5),ack},3);assert(request.status==200&&controlRead32(ackBody(request).data()+12)==42);
+    AsyncWebServerRequest duplicate;admit(main,duplicate,bytes,size);main.serviceCommand41(4);assert(duplicate.status==200&&radio.sent.size()==1);
+    main.fleet.target.capabilities=0;size=encodeControl48(bytes,sizeof(bytes),9011,ResetDevice49,0,0,reset,3,9,57);
+    AsyncWebServerRequest old;admit(main,old,bytes,size);main.serviceCommand41(5);assert(old.status==409&&controlRead16(ackBody(old).data()+10)==AckUpgrade41&&radio.sent.size()==1);
+  }
+  for(uint32_t start:{0u,UINT32_MAX-2000}){
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;
+    main.reserveTicket43=[](uint32_t,uint32_t& ticket){ticket=43;return true;};clockNow=start;
+    const uint8_t reset[]={2,5,48};size=encodeControl48(bytes,sizeof(bytes),9012,ResetDevice49,0,0,reset,3,9,57);
+    AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(start);main.serviceCommand41(start);
+    main.observeCommand41({kitControlMac49(2,5),kitResetAck49(radio.sent[0].packet,AckOk41)},start+3000);
+    assert(request.status==504&&!main.commandPending41());
+  }
+  for(bool late:{false,true}){
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;clockNow=UINT32_MAX-2000;
+    size=encodeControl48(bytes,sizeof(bytes),9013,SelectMain49,5,0,nullptr,0,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);
+    main.serviceCommand41(clockNow);assert(main.commandIssued41);main.role.id=5;main.role.generation=58;
+    main.serviceCommand41(clockNow+10);assert(!request.status); // A forwarded role observation alone is not the selected gun's proof.
+    Packet claim(MainClaim,5);claim.term=58;main.observeCommand41({gunMac(3),claim},clockNow+20);assert(!request.status);
+    main.observeCommand41({gunMac(5),claim},clockNow+(late?3000:30));assert(request.status==(late?504:200));
+    if(!late)assert(controlRead32(ackBody(request).data()+12)==58);
+  }
+  {
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;clockNow=0;
+    main.fleet.target.data.hasAction=false;main.reserveTicket43=[](uint32_t,uint32_t&){assert(false);return false;};
+    const uint8_t reset[]={1,5,64};size=encodeControl48(bytes,sizeof(bytes),9014,ResetDevice49,0,0,reset,3,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);assert(request.status==409&&radio.sent.empty());
+  }
+  for(bool profileChanged:{false,true}){
+    Context main;Radio radio;main.commandRadio41(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;clockNow=0;
+    main.descriptor42.id=(uint64_t(9)<<56)|(uint64_t(57)<<24)|5;main.descriptor42.match=7;main.descriptor42.participants=31;main.descriptor42.ended=true;
+    size=encodeControl48(bytes,sizeof(bytes),9015,SelectMain49,5,0,nullptr,0,9,57);AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand41(0);
+    assert(main.handoffDescriptor49&&!request.status);for(uint32_t tick:{0u,25u,50u,75u})main.serviceCommand41(tick);assert(radio.sent.size()==4&&radio.sent[0].packet.idMessage==DescriptorBegin42&&radio.sent[3].packet.idMessage==DescriptorCommit42);
+    if(profileChanged){assert(main.arena.setPlayerName(1,"CHANGE"));main.serviceCommand41(80);assert(request.status==409);}
+    else{Packet ack(DescriptorAck42,uint32_t(main.descriptor42.id));ack.term=57;ack.inSession(7);main.observeCommand41({gunMac(5),ack},80);assert(!main.handoffDescriptor49&&controlRead32(main.commandBytes41+12)==mainHandoffProof49(main.descriptor42,main.arena));}
+  }
+  {
+    Context follower;follower.selfId=1;Radio radio;follower.commandRadio41(radio);clockNow=0;
+    size=encodeControl48(bytes,sizeof(bytes),9016,SelectMain49,5,0,nullptr,0,9,57);AsyncWebServerRequest request;admit(follower,request,bytes,size);follower.serviceCommand41(0);assert(follower.commandDestination41==9);
+    follower.role.id=5;follower.role.generation=58;Packet claim(MainClaim,5);claim.term=58;follower.observeCommand41({gunMac(5),claim},20);assert(request.status==200&&controlRead32(ackBody(request).data()+12)==58);
+  }
+  {
+    Context follower,main;follower.selfId=1;Radio routes[2];follower.commandRadio41(routes[0]);main.commandRadio41(routes[1]);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;
+    main.reserveTicket43=[](uint32_t,uint32_t& ticket){ticket=44;return true;};clockNow=0;
+    const uint8_t reset[]={2,5,48};size=encodeControl48(bytes,sizeof(bytes),9017,ResetDevice49,0,0,reset,3,9,57);AsyncWebServerRequest request;admit(follower,request,bytes,size);
+    for(clockNow=0;clockNow<3000&&!request.status;clockNow+=20){
+      follower.serviceCommand41(clockNow);main.serviceCommand41(clockNow);
+      const auto sent=routes[0].sent;routes[0].sent.clear();for(const auto& event:sent){assert(event.packet.idMessage!=kKitReset49);main.observeCommand41({gunMac(1),event.packet},clockNow);}
+      const auto responses=routes[1].sent;routes[1].sent.clear();for(const auto& event:responses){
+        if(event.packet.idMessage==kKitReset49)main.observeCommand41({kitControlMac49(2,5),kitResetAck49(event.packet,AckOk41)},clockNow);
+        else follower.observeCommand41({gunMac(9),event.packet},clockNow);
+      }
+    }
+    assert(request.status==200&&controlRead32(ackBody(request).data()+12)==44);
   }
 }
 `;

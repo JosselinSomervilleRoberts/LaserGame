@@ -15,11 +15,14 @@ test('actual upload indicator and LCD progress are bounded and suppress duplicat
 #include <cstdio>
 #include <string>
 #include "lcd41.h"
+#include "power_policy.h"
+using lasergame::updateBlue49;
 template<typename T>T min(T a,T b){return a<b?a:b;}
 uint32_t clockNow=250;uint32_t millis(){return clockNow;}constexpr uint8_t led=15;
 void digitalWrite(uint8_t,bool){}
 ${blink}
 namespace lasergame {using ::uploadBlink;}
+namespace lasergame {struct Blue{void start(int,uint16_t){}};Blue& blueUpdate49(){static Blue blue;return blue;}}
 int draws=0;uint8_t units=0;
 lasergame::DisplayState41 display41;lasergame::LcdDiff41 diff;std::string title;
 void drawFrame41(const lasergame::LcdFrame41& frame){
@@ -30,9 +33,8 @@ void drawFrame41(const lasergame::LcdFrame41& frame){
 void drawHold(const char* text,uint8_t value,bool){lasergame::LcdFrame41 frame;lasergame::lcdBar41(frame,text,value);drawFrame41(frame);}
 ${progress}
 int main(){
- assert(!uploadBlink(0)&&uploadBlink(250)&&!uploadBlink(500));
- assert(!uploadBlink(0,true)&&uploadBlink(100,true)&&!uploadBlink(200,true));
- assert(uploadBlink(300,true)&&uploadBlink(500,true)&&!uploadBlink(700,true)&&!uploadBlink(1999,true));
+ assert(!uploadBlink(0)&&uploadBlink(100)&&!uploadBlink(200));
+ for(uint32_t at=0;at<2000;at++)assert(!uploadBlink(at,true));
  showUploadProgress(0,0);assert(draws==1&&units==0&&title=="Updating   0%");
  showUploadProgress(0,1000);assert(draws==1);
  showUploadProgress(500,1000);assert(draws==2&&units==40&&title=="Updating  50%");
@@ -46,7 +48,7 @@ int main(){
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:fixture});
   execFileSync(binary);
   assert.match(receiver,/ESPhttpUpdate\.setLedPin\(-1\)/);
-  assert.match(receiver,/digitalWrite\(activityPin,uploadBlink\(millis\(\)\)\)/);
+  assert.match(receiver,/blueUpdate49\(\)\.start\(activityPin,100\)/);
   assert.match(receiver,/ESPhttpUpdate\.onProgress/);
   assert.match(gun,/Update\.onProgress\(showUploadProgress\)/);
   assert.match(gun,/Update\.begin\(meta\.bytes,\s*U_FLASH\)/);

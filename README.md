@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.9, Android console 1.19 and macOS shell 1.9. Deployment and
+Current code is firmware 4.9, Android console 1.20 and macOS shell 1.10. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -90,6 +90,16 @@ siblings stay grouped even when offline or unassigned; a sibling association is
 not mistaken for a live gun link. Completed gun/kit groups appear together.
 Use the selected player's settings
 icon for team/color/rules; **Game rules** applies rules to online guns.
+Equipment's **Reset all kits** is an explicit confirmed lobby operation: it
+forgets gun–target ownership, restores distinct idle ring colors and returns
+online devices to pairing-ready state without erasing identity/siblings/names
+or history. Unknown/conflicting sibling groups block before any reset; known
+offline siblings are explicitly listed as unchanged, never silently reset later.
+Progress is confirmed per board, bounded to30 seconds, with no automatic repeat
+after an ambiguous reply. **Make Main** in a gun's settings journals that gun's
+new role, then follows its exact new generation. Home Wi-Fi rediscovers it;
+on arena Wi-Fi, join the selected gun's AP if prompted. No game starts or
+silent network switch is part of either action. Both require `kitControls49`.
 Firmware 4.3 keeps editable seven-character player/team names and eight real
 RGB teams, IDs 0–7. Team 0 is PINK, not a special SOLO side. Apply a team before
 starting; team, name, colour and shared-rule edits can change during a round without

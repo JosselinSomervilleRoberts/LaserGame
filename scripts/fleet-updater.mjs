@@ -194,7 +194,7 @@ export class FleetUpdater {
         if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
         const firmwareCode=manifest.firmwareCode??400;
         if(!Number.isInteger(firmwareCode)||firmwareCode<100||firmwareCode>65535)throw new ConnectionError('INVALID_FIRMWARE','Invalid image firmware version');
-        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,buildIdentity:manifest.buildIdentity===true});
+        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,kitControls49:manifest.kitControls49===true,buildIdentity:manifest.buildIdentity===true});
       }
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
       // This is a Main/HTTP capability, not a target decoder marker. A target-
@@ -222,6 +222,7 @@ export class FleetUpdater {
         if(images.some(image=>image.irTiming49)&&report?.irTiming49!==true)buildBootstrap=true;
         if(images.some(image=>image.healthScope49)&&report?.healthScope49!==true)buildBootstrap=true;
         if(dispatchMemory49Required&&report?.dispatchMemory49!==true)buildBootstrap=true;
+        if(images.some(image=>image.kitControls49)&&report?.kitControls49!==true)buildBootstrap=true;
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
@@ -449,6 +450,8 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed post-reboot metadata preservation');
         if(this.job.dispatchMemory49Required&&verified.report.dispatchMemory49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed dispatch memory isolation');
+        if(images.some(image=>image.kitControls49)&&verified.report.kitControls49!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed kit controls and hardware metadata');
         if(images.some(image=>image.buildIdentity)&&this.job.devices.slice(1).some(d=>d.state!=='skipped')){
           const pending=this.job.devices.slice(1).filter(d=>d.state!=='skipped');
           const builds=await this.selectedBuilds(this.job,password,pending,images,verified.data.devices);

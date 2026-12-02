@@ -2,6 +2,19 @@
 
 ## Current 4.9 additions
 
+The `kitControls49` optional tier adds lobby reset157 and receipt158, retaining
+12-byte v5 frames. Reset session is0x4b49; value is persisted revision24<<8 plus
+idle display hue, term is captured Main generation. The receipt echoes exact
+value/term and puts AckCode in session, only after guarded persistence. Gun
+localRevision and targetKR49 fence duplicates/stale requests across reboot.
+Factory sibling/identity/hue remain unchanged; unknown occupied reset storage
+is not formatted. Exact duplicates do not clear a newly paired kit or write.
+LGC4 operations15/16 and capability16 are described in [the API](api.md).
+Before receiver updates, bootstrap only an explicitly selected Main and verify
+its tier and fresh full feed. This tier does not change IR, quiet heartbeats
+or steady radio traffic. Factory metadata now reads verified ESP8266 OTP,
+independent of overridden interface MACs, and assembles either packet order.
+
 `dispatchMemory49` is a gun-only HTTP/update capability, not a radio or IR
 change. Compact scoped status, early release of TCP-copied producer storage
 and a one-second dispatch admission fence avoid repeated full-status allocations

@@ -24,6 +24,7 @@ test('actual runtime settings/team/extension and packed commands persist before 
 #include "fleet.h"
 #include "sound_events.h"
 #include "control_wire.h"
+#include "kit_control49.h"
 #include "report_schedule.h"
 #include "runtime_state42.h"
 #include "game_descriptor42.h"
@@ -67,6 +68,8 @@ struct {void play(uint8_t){}void playFromMP3Folder(uint8_t){}void volume(uint8_t
 void applyArenaRuntime41(){++applies;}void error41(const char*,const char*,bool unsafe=false){++errors;lastUnsafe=unsafe;}
 void sendParametersCibles(){}bool applySoundMap41(uint8_t,const uint8_t*){return true;}
 bool applyCheats41(bool,bool,bool){return commitStorage();}void deconnecter(){}
+bool resetGunState49(uint8_t,uint32_t){return true;}
+void saveRole(MainRole& role){if(commitStorage())role.dirty=false;}
 bool reserveTicket43(uint32_t,uint32_t&);
 CommandResult41 assignTeamCommand43(const ControlView41&);
 CommandResult41 beginFfa43(const ControlView41&);
@@ -117,6 +120,19 @@ int main(){
     if(success){const int count=commits;for(uint32_t tick=10500;tick<11000;++tick){Packet packet;if(sender.next(tick,packet))observeSettings41({gunMac(1),packet},tick);}assert(commits==count);}
   }
   reset();settingsMain41=settingsTerm41=0;for(uint32_t tick=10000;tick<14000;tick+=100)serviceSettings41(tick);assert(commits==0); // Heartbeats and empty sync never write storage.
+  for(bool known:{false,true}){
+    reset();GameDescriptor42 terminal;terminal.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|5;terminal.match=7;terminal.participants=3;terminal.ended=true;
+    const uint32_t proof=mainHandoffProof49(known?terminal:GameDescriptor42(),fieldConsole.arena);
+    fieldConsole.descriptor42=terminal;player=2;admin=false;
+    const auto result=handleCommand41(control(SelectMain49,2,proof,nullptr,0));assert(result.status==200&&result.revision==8&&fieldConsole.role.id==2&&fieldConsole.role.generation==8&&commits==1&&fieldConsole.descriptor42.same(terminal)&&fieldConsole.descriptor42.ended);
+  }
+  reset();const uint32_t emptyProof=mainHandoffProof49(GameDescriptor42(),fieldConsole.arena);auto noop=handleCommand41(control(SelectMain49,1,emptyProof,nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);
+  reset();GameDescriptor42 historical;historical.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|6;historical.match=8;historical.participants=3;historical.ended=true;
+  auto sourceDescriptor=historical;sourceDescriptor.id--;const auto knownProof=mainHandoffProof49(sourceDescriptor,fieldConsole.arena),unknownProof=mainHandoffProof49(GameDescriptor42(),fieldConsole.arena);fieldConsole.descriptor42=historical;player=2;admin=false;
+  player=1;noop=handleCommand41(control(SelectMain49,1,mainHandoffProof49(historical,fieldConsole.arena),nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);player=2;
+  auto conflict=handleCommand41(control(SelectMain49,2,knownProof,nullptr,0));assert(conflict.code==AckConflict41&&commits==0&&fieldConsole.role.id==1);
+  fieldConsole.descriptor42.ended=false;conflict=handleCommand41(control(SelectMain49,2,unknownProof,nullptr,0));assert(conflict.code==AckBusy41&&commits==0);
+  fieldConsole.descriptor42.ended=true;assert(fieldConsole.arena.setPlayerName(1,"CHANGE"));conflict=handleCommand41(control(SelectMain49,2,unknownProof,nullptr,0));assert(conflict.code==AckConflict41&&commits==0);
 }
 `});
   execFileSync(binary);

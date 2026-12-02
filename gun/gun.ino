@@ -34,8 +34,6 @@
 #include <settings_wire.h>
 #include <sound_events.h>
 
-#define ledBlinkWainting 150
-#define ledBlinkOneConnected 500
 
 #define TIME_IMMUNE 200
 static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
@@ -43,7 +41,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6
@@ -58,8 +56,6 @@ const uint8_t df_player = 13;          // D7
 const int lcdColumns = 16;
 const int lcdRows = 2;
 uint8_t volume = lasergame::kDefaultVolume44;
-uint32_t timeLedLastUpdate = 0;
-bool ledState = false;
 
 // Définition des objets
 IRsend irsend(kIrLed);  // Set the GPIO to be used to sending the message.
@@ -306,7 +302,7 @@ void enterRequestedMaintenance() {
   radio.ready = false;
   digitalWrite(laser, LOW);
   maintenanceMode = true;
-  maintenance.begin("gun", player, uint8_t(updateMode.token), fieldConsole.role.id, radio.channel);
+  maintenance.begin("gun", player, uint8_t(updateMode.token), fieldConsole.role.id, radio.channel,led);
   lcd.clear();
   lcd.print("WiFi maintenance");
 }
@@ -425,6 +421,18 @@ void handleGameMessage(const lasergame::Received& event) {
 }
 
 void handleValidatedGameMessage(const lasergame::Received& event) {
+  if(myData.idMessage==lasergame::kKitReset49){
+    if(!lasergame::kitResetShape49(myData)||!fieldConsole.role.controls(event.from,myData))return;
+    const uint32_t ticket=myData.value>>8;uint8_t receipt[lasergame::kTargetResetBytes49];for(size_t i=0;i<sizeof(receipt);++i)receipt[i]=EEPROM.read(lasergame::kGunResetOffset49+i);
+    lasergame::TargetResetFence49 fence;bool duplicate=false;
+    auto status=!lasergame::storageGuard().failed&&fence.decode(receipt)?fence.check(fieldConsole.role.id,myData,duplicate):lasergame::AckStorage41;
+    if(status==lasergame::AckOk41&&!duplicate){
+      if(ticket<=game42.localRevision)status=lasergame::AckConflict41;
+      else if(started||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended))status=lasergame::AckBusy41;
+      else if(!resetGunState49(uint8_t(myData.value),ticket))status=lasergame::AckStorage41;
+    }
+    radio.send(event.from,lasergame::kitResetAck49(myData,status));return;
+  }
   if(myData.idMessage==lasergame::kColorAck47){lasergame::RadioReport47 report;report.packet=myData;memcpy(report.extra,event.extra,sizeof(report.extra));colorDelivery47.acknowledge(event.from,report);return;}
   if(myData.idMessage==lasergame::kCreditAck47){
     const uint8_t shooter=myData.value>>8;
@@ -783,6 +791,7 @@ void define_pins() {
   pinMode(buttons[1], INPUT_PULLUP);
   pinMode(buttons[2], INPUT_PULLUP);
   pinMode(led, OUTPUT);
+  digitalWrite(led, LOW);
 }
 
 void init_player() {
@@ -1142,16 +1151,8 @@ void revivre() {
 }
 
 void gererAttenteDeConnexion() {
-  if (connection.ready())
-    ledState = true;
-  else if (connectedCibleAvant || connectedCibleArriere) {
-    if (lasergame::elapsed(millis(), timeLedLastUpdate, ledBlinkOneConnected)) {
-      ledState = !ledState;
-      timeLedLastUpdate = millis();
-    }
-  } else
-    ledState = false;
-  digitalWrite(led, ledState);
+  // The LCD carries pairing state; this gun's single status LED is blue OTA.
+  digitalWrite(led, LOW);
 }
 
 void affichage() {
@@ -1562,7 +1563,7 @@ void drawHold(const char* title, uint8_t units, bool first) {
   }
 }
 void showUploadProgress(uint32_t done, uint32_t total) {
-  digitalWrite(led, lasergame::uploadBlink(millis()));
+  lasergame::blueUpdate49().start(led,100);
   const uint8_t percent = total ? uint8_t(min(uint64_t(100), uint64_t(done) * 100 / total)) : 0;
   char title[17];
   snprintf(title, sizeof(title), "Updating %3u%%", unsigned(percent));
@@ -1766,16 +1767,16 @@ bool showTransferStatus() {
   const bool active =
       fieldConsole.cache.busy() || (fieldConsole.relayToken && fieldConsole.relayState >= 1 &&
                                     fieldConsole.relayState <= 3 && !fieldConsole.relaySelf);
-  if (!active) return false;
+  if (!active) {lasergame::blueUpdate49().stop();return false;}
   digitalWrite(laser, LOW);
-  digitalWrite(led, lasergame::uploadBlink(millis()));
+  if(fieldConsole.cache.receiving)lasergame::blueUpdate49().start(led,100);else lasergame::blueUpdate49().stop();
   serviceDisplay41();
   return true;
 }
 bool serviceMainFlash() {
   static bool failed = false;
   if (failed) {
-    digitalWrite(led, lasergame::uploadBlink(millis(), true));
+    lasergame::blueUpdate49().stop();
     serviceDisplay41();
     return true;
   }
@@ -1825,7 +1826,7 @@ bool serviceMainFlash() {
   if (!count) {
     image.close();
     if (Update.end(true)) {
-      digitalWrite(led, LOW);
+      lasergame::blueUpdate49().stop();
       if (lasergame::recordFlashResult(fieldConsole.relayToken)) ESP.restart();
       fieldConsole.relayError = "Verified image, but job record failed";
     } else

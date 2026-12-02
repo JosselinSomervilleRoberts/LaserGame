@@ -14,14 +14,31 @@ in the uploader for this firmware.
 | D5 | 14 | aiming laser |
 | D6 | 12 | IR emitter |
 | D7 | 13 | DFPlayer TX, 9600 baud, no RX |
-| D8 | 15 | connection LED |
+| D8 | 15 | blue update LED |
 | A0 | analog | blue button (threshold 100) |
 
 | Target pin | GPIO | Function |
 | --- | --- | --- |
 | D2 | 4 | nine WS2812 LEDs, GRB |
 | D4 | 2 | IR receiver |
-| D5 / D6 / D7 | 14 / 12 / 13 | power / alive / connection LEDs |
+| D5 / D6 / D7 | 14 / 12 / 13 | red boot / green pairing / blue update LEDs |
+
+Green is steady only for a live finalized target pairing, and blinks while
+pairing/reconnecting. It is not an alive/dead light; gameplay remains on the
+RGB ring and gun LCD. Blue is normally off, flashes at100-ms half-periods
+while receiving/programming an update, and slowly at800-ms half-periods while
+joining update Wi-Fi. Serving another board's image does not light Main blue.
+The original gun PCB has one MCU-controlled status LED (D8); kit readiness is
+shown on its LCD, not by leaving this blue LED on.
+
+The original target EasyEDA schematic wires L1 through R_LED1 to D5/GPIO14:
+the red LED is firmware-controlled, not connected directly across power.
+Setup lights it before image hashing/storage inspection. A blocked boot can
+therefore leave red off even with power present. The IR outputs connect to
+D4/GPIO2, which must be high at reset; inspect this level, power, switch and
+connectors when a board intermittently fails to boot. A red LED alone cannot
+distinguish a software stall from power/boot-pin trouble. A slow red fault
+blink indicates a detected storage fault; blue remains reserved for updates.
 
 GPIO 0 and 2 must be high, GPIO 15 low during reset. Buttons/receivers that hold
 boot-strapping pins at the wrong level can prevent boot independently of the
@@ -101,6 +118,7 @@ finish pairing so old validators can read the records.
 | 680..703 | GM42 stable game descriptor and terminal flag |
 | 704..739 | saved default rules and default revision |
 | 740..747 | no-wrap game start serial and CRC |
+| 1076..1095 | KR49 reset receipt: Main/generation/ticket, display hue and CRC |
 
 The first v5 migration replaces the unused secondary-gun MAC at 18..23 with
 the pairing token record. Back up first; self/target MACs and tracks do not move.
@@ -126,6 +144,14 @@ while replacing retired gameplay rules. See [the exact 4.2 layout](core-4.2-wire
 | 24 / 25 | position (1 front / 2 rear) / base hue |
 | 26 | active-round reservation (persists across target reboot) |
 | 32..55 | versioned pairing transaction: phase, proposed/rollback owner, token, states, CRC |
+| 56..75 | KR49 reset receipt: Main/generation/ticket, idle display hue and CRC |
+
+KR49 is written only for an explicit reset and rejects unknown occupied bytes.
+Gun and target receipts commit alongside the current Main role and cleared
+pairing checkpoint; reboot cannot resurrect an earlier reset authority.
+Its display hue overrides the unpaired ring only; factory pairing hue at25,
+physical sibling MAC and identity are unchanged. Exact repeated reset tickets
+ACK without writing or disconnecting a newly paired kit again.
 
 Target record phase 1 is prepared, 2 is commit-ready and 3 is finalized; these
 are storage phases, not the six wire values. The target persists its transition,

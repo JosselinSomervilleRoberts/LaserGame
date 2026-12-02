@@ -1,5 +1,31 @@
 # Game API · 4.9
 
+The `kitControls49` tier keeps LGC4/LGM5 sizes and adds operations15/16.
+Operation15 has target0, expected revision0 and `[kind,id,idleHue]` (kind1 gun,
+2 target; hue0..240 in steps16). Main reserves a persisted ticket and returns
+200 only after the exact receiver reset receipt. Its per-device deadline is
+three seconds; an ambiguous response is never automatically submitted again.
+Reset is lobby-only, clears gun–target ownership and transient gameplay state,
+and preserves factory identities, physical siblings, names and match history.
+Target idle display colors do not change factory pairing hue/channel.
+Operation16 selects target gun1–15 with no payload/expected revision. The
+selected gun persists Main generation+1 before ACK; source/authority changes
+do not upgrade stale intent. The console follows only that exact newMain/term,
+requiring fresh full monitoring within45 seconds. Home Wi-Fi rediscovers it;
+arena Wi-Fi may require the operator to join the selected gun's AP.
+Main derives the downstream proof in expected revision: bit31 means its
+descriptor is known; low31 bits bind the canonical profile and descriptor
+bytes (zero descriptor bytes when unknown). A known terminal descriptor must
+match exactly after persisted transfer. With no known old-Main descriptor,
+the selected gun retains its own terminal history while still requiring the
+same profile; an active candidate never promotes. A zero low CRC is valid.
+
+LGM5 record byte3 bit0 advertises fresh capability bit4 (`16`) for this tier;
+other record-byte3 bits remain zero. New controls require this proof, not the
+409 version label. Explicitly selected Main bootstraps `kitControls49` before
+current images, with verified build/reboot/full-feed recovery. No unselected
+Main is added. Radio discovery/OTA for old assembled equipment remain intact.
+
 4.9 keeps all 4.8 sizes below. Optional normalized `rules.irDecoder` is integer
 0–3 (omitted at zero); wire rules byte15 carries it. Mode3 requires Lives plus
 `unsafeIr:true`. Old presets/history default to Standard, not an implicit opt-in.

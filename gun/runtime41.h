@@ -68,7 +68,7 @@ void serviceMetadata47(uint32_t now){
   // array and sends nothing after the exact scoped acknowledgement.
   static uint8_t own=0;const uint8_t ownSlot=own;own=(own+1)%12;
   switch(ownSlot){
-    case 0:publish(Packet(lasergame::Capabilities,14|uint32_t(lasergame::passwordConfigured())));break;
+    case 0:publish(Packet(lasergame::Capabilities,30|uint32_t(lasergame::passwordConfigured())));break;
     case 1:publish(Packet(lasergame::Firmware,lasergame::kFirmwareCode));break;
     case 2:{Packet rules(lasergame::RulesStatus,r_nbRespawns|(min(uint32_t(r_timeRespawn/1000),uint32_t(255))<<16)|
       (uint32_t(r_timeGameDuration/60000)<<24));rules.term=r_friendlyFire;publish(rules);break;}
@@ -590,9 +590,43 @@ bool setVolume44(uint8_t next) {
   myDFPlayer.volume(next);
   return true;
 }
+bool resetGunState49(uint8_t color,uint32_t ticket){
+  if(started||!ticket||ticket>lasergame::kRevisionMax42||ticket<=game42.localRevision)return false;
+  uint8_t receipt[lasergame::kTargetResetBytes49];for(size_t i=0;i<sizeof(receipt);++i)receipt[i]=EEPROM.read(lasergame::kGunResetOffset49+i);
+  lasergame::TargetResetFence49 fence;if(!fence.decode(receipt))return false;
+  lasergame::Packet request(lasergame::kKitReset49,(ticket<<8)|color);request.term=fieldConsole.role.generation;request.inSession(lasergame::kKitResetScope49);
+  bool duplicate=false;if(fence.check(fieldConsole.role.id,request,duplicate)!=lasergame::AckOk41||duplicate)return false;
+  fence.main=fieldConsole.role.id;fence.generation=fieldConsole.role.generation;fence.ticket=ticket;fence.hue=color;fence.encode(receipt);
+  for(size_t i=0;i<sizeof(receipt);++i)EEPROM.write(lasergame::kGunResetOffset49+i,receipt[i]);
+  uint8_t role[8];lasergame::encodeMain(fieldConsole.role,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
+  game42.localRevision=ticket;game42.stop();game42.disabled=game42.adminPaused=game42.globalPaused=false;
+  game42.alive=vivant=true;vie=kAliveValue42;game42.ammo=munitions=munitionsMax[weapon];game42.cheats=0;
+  game42.budget=respawnsRestants=fieldConsole.arena.rules().livesMode()?fieldConsole.arena.rules().lives-1:255;
+  invincible=munitions_illim=rapidFire=isReloading=false;hue=color;
+  EEPROM.write(99,color);EEPROM.write(190,0);EEPROM.write(191,0);EEPROM.write(192,0);
+  EEPROM.write(198,kAliveValue42);EEPROM.write(199,respawnsRestants);
+  soundQueue41.clear();triggerGate42.block();display41.closeMenu();digitalWrite(laser,LOW);
+  deconnecter();if(lasergame::storageGuard().failed)return false;fieldConsole.role.dirty=false;return true;
+}
 lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
   using namespace lasergame;
   const uint32_t now = millis();
+  if(c.operation==ResetDevice49){
+    if(c.size!=3||c.payload[0]!=1||c.payload[1]!=player||!c.expectedRevision)return {400,AckInvalid41,0};
+    if(started||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended))return {409,AckBusy41,0};
+    if(c.expectedRevision<=game42.localRevision)return {409,AckConflict41,game42.localRevision};
+    return resetGunState49(c.payload[2],c.expectedRevision)?CommandResult41{200,AckOk41,c.expectedRevision}:CommandResult41{500,AckStorage41,0};
+  }
+  if(c.operation==SelectMain49&&c.target==player){
+    if(c.size)return {400,AckInvalid41,0};
+    if(started||fieldConsole.fleet.anyPlaying(now)||(fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended)||setupJob43.state.busy||fieldConsole.startJob44.active())return {409,AckBusy41,0};
+    if(fieldConsole.role.id==player)return {200,AckOk41,fieldConsole.role.generation};
+    const auto& descriptor=fieldConsole.descriptor42;
+    if(!mainHandoffProofMatches49(c.expectedRevision,descriptor,fieldConsole.arena))return {409,AckConflict41,0};
+    const MainRole previous=fieldConsole.role;if(!fieldConsole.role.claim(player))return {409,AckConflict41,0};
+    saveRole(fieldConsole.role);if(fieldConsole.role.dirty){fieldConsole.role=previous;return {500,AckStorage41,0};}
+    admin=true;needRefreshAll=true;return {200,AckOk41,fieldConsole.role.generation};
+  }
   // Sound controls can be delegated by Main to the addressed gun only.
   if (c.operation == EditVolume44 && c.target == player) {
     if (c.size != 1 || c.payload[0] > kMaxVolume44 || c.expectedRevision)

@@ -5,13 +5,14 @@
 #include "settings.h"
 #include "access_point.h"
 #include "update_mode.h"
+#include "power_policy.h"
 
 namespace lasergame {
 class Maintenance {
  public:
   bool enabled = false;
   AsyncWebServer web{80};
-  bool begin(const char* role, uint8_t id = 0, uint8_t address = 0, uint8_t main = LASERGAME_HOST_PLAYER, uint8_t channel = 1) {
+  bool begin(const char* role, uint8_t id = 0, uint8_t address = 0, uint8_t main = LASERGAME_HOST_PLAYER, uint8_t channel = 1,int8_t ledPin=-1) {
     if (!passwordConfigured()) { Serial.println("Set config/secrets.h to enable OTA"); return false; }
     WiFi.persistent(false);
     const String hostname = String("lasergame-") + role + "-" + (id ? String(id) : String(ESP.getChipId(), HEX));
@@ -31,9 +32,9 @@ class Maintenance {
     wifi_set_sleep_type(NONE_SLEEP_T);
     ArduinoOTA.setHostname(hostname.c_str());
     ArduinoOTA.setPassword(LASERGAME_PASSWORD);
-    ArduinoOTA.onStart([this]() { uploading = true; });
-    ArduinoOTA.onEnd([this]() { uploading = false; idleAt = millis(); });
-    ArduinoOTA.onError([this](ota_error_t error) { uploading = false; idleAt = millis(); Serial.printf("OTA error: %u\n", error); });
+    ArduinoOTA.onStart([this,ledPin]() { uploading = true;blueUpdate49().start(ledPin,100); });
+    ArduinoOTA.onEnd([this]() { blueUpdate49().stop();uploading = false; idleAt = millis(); });
+    ArduinoOTA.onError([this](ota_error_t error) { blueUpdate49().stop();uploading = false; idleAt = millis(); Serial.printf("OTA error: %u\n", error); });
     const String roleName(role);
     web.on("/", HTTP_GET, [this, hostname, ap, roleName, id, shared](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
@@ -58,14 +59,14 @@ class Maintenance {
   void handle() {
     if (!enabled) return;
     const bool connected = !sharedClient || WiFi.status() == WL_CONNECTED;
-    if (maintenanceExpired(millis(),waitingAt,idleAt,connected,uploading)) ESP.restart();
+    if (maintenanceExpired(millis(),waitingAt,idleAt,connected,uploading)) {blueUpdate49().stop();ESP.restart();}
     if (!connected) {
       return;
     }
     waitingAt = millis();
     if (!ready) { ArduinoOTA.begin(); web.begin(); ready = true; }
     ArduinoOTA.handle();
-    if (restartRequested && uint32_t(millis() - restartRequested) >= 200) ESP.restart();
+    if (restartRequested && uint32_t(millis() - restartRequested) >= 200) {blueUpdate49().stop();ESP.restart();}
   }
  private:
   uint32_t restartRequested = 0;

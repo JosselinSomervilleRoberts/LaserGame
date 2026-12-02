@@ -26,7 +26,9 @@ enum ControlOp41 : uint8_t {
   SaveDefaults42 = 11,
   ResetRules42 = 12,
   FreeForAll43 = 13,
-  EditVolume44 = 14
+  EditVolume44 = 14,
+  ResetDevice49 = 15,
+  SelectMain49 = 16
 };
 enum AckCode41 : uint16_t {
   AckOk41 = 0,
@@ -201,10 +203,13 @@ inline bool controlShape48(uint8_t operation,uint8_t target,size_t size){
     case EditSoundMap41:return player&&size==29;
     case ResetRules42:return !target&&!size;
     case FreeForAll43:return !target&&size==size_t(kPlayers)+2;
+    case ResetDevice49:return !target&&size==3;
+    case SelectMain49:return player&&!size;
     default:return false;
   }
 }
 inline bool controlValues48(uint8_t operation,const uint8_t* payload){
+  if(operation==ResetDevice49)return payload&&payload[2]%16==0&&(payload[0]==1?validPlayer48(payload[1]):payload[0]==2&&payload[1]&&payload[1]!=255);
   if(operation==AssignTeam41)return payload&&payload[0]<kTeams;
   if(operation==FreeForAll43)return payload&&validTeamAssignments48(controlRead16(payload),payload+2,true);
   return true;

@@ -13,7 +13,8 @@ test('volume is one scoped byte 0–30; old controls and invalid levels cannot e
   assert.throws(()=>namedCommand('volume',{version:2,player:2,volume:22}));
 });
 test('actual volume saves only on Apply, before DFPlayer changes, preserves identity and fails safely',()=>{
-  const source=readFileSync('gun/runtime41.h','utf8'),start=source.indexOf('bool setVolume44('),end=source.indexOf('lasergame::CommandResult41 handleCommand41',start);
+  const source=readFileSync('gun/runtime41.h','utf8'),start=source.indexOf('bool setVolume44(');let depth=0,end=source.indexOf('{',start);
+  for(;end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth){++end;break;}}
   mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-Ilib/LaserGame','-o','.build/test_volume44','-'],{input:`
 #include <cassert>
 #include <cstring>

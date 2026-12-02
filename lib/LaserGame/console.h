@@ -22,6 +22,7 @@
 #include "image_cache.h"
 #include "local_api.h"
 #include "main_role.h"
+#include "kit_control49.h"
 #include "monitor_wire.h"
 #include "radio.h"
 #include "relay_receiver.h"
@@ -113,7 +114,9 @@ class Console {
         elapsed(now, commandStarted41, 3000))
       cancelCommand41();
     if (!commandPending41()) return;
+    if(elapsed(now,commandStarted41,commandDeadline41)){finishCommand41({504,AckTimeout41,0},now);return;}
     if (commandMain41 != role.id || commandTerm41 != role.generation) {
+      if(commandHandoff49()&&role.id==commandBytes41[9]&&role.generation==commandTerm41+1)return; // Wait for the selected gun's own proof, not a forwarded claim.
       finishCommand41({409, AckNotMain41, 0}, now);
       return;
     }
@@ -121,15 +124,28 @@ class Console {
       finishCommand41({503, AckUnavailable41, 0}, now);
       return;
     }
-    if (elapsed(now, commandStarted41, commandDeadline41)) {
-      finishCommand41({504, AckTimeout41, 0}, now);
-      return;
-    }
     if (cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning || pendingBlobRequest) {
       finishCommand41({409, AckBusy41, 0}, now);
       return;
     }
     if (commandIssued41) {
+      if(handoffDescriptor49){
+        if(!descriptor42.valid()||!descriptor42.ended||mainHandoffProof49(descriptor42,arena)!=resetValue49){finishCommand41({409,AckConflict41,0},now);return;}
+        const uint32_t interval=resetCopies49%4?25:250;
+        if(resetCopies49<16&&elapsed(now,resetAt49,interval)){
+          Packet packet;if(descriptorPacket42(descriptor42,resetCopies49%4,commandTerm41,packet))radioForCommands41->send(gunMac(commandDestination41),packet);
+          resetAt49=now;++resetCopies49;
+        }
+        return;
+      }
+      if(commandReset49()&&selfId==commandMain41){
+        if(resetCopies49<8&&elapsed(now,resetAt49,250)){
+          Packet packet(kKitReset49,resetValue49);packet.term=commandTerm41;packet.inSession(kKitResetScope49);
+          radioForCommands41->send(kitControlMac49(commandBytes41[21],commandBytes41[22]),packet);
+          resetAt49=now;++resetCopies49;
+        }
+        return;
+      }
       Packet packet;
       if (commandSender41.next(now, packet))
         radioForCommands41->send(gunMac(commandDestination41), packet);
@@ -153,19 +169,51 @@ class Console {
       commandIssued41 = true;
       return;
     }
+    if(command.operation==ResetDevice49){
+      if(command.expectedRevision||fleet.anyPlaying(now)||(descriptor42.valid()&&!descriptor42.ended)||startJob44.active()||setupBusy43()){
+        finishCommand41({409,AckBusy41,0},now);return;
+      }
+      const uint32_t crc=controlRead32(commandBytes41+commandSize41-4);const uint8_t requester=commandForwarded41?commandRequester41:selfId;
+      const auto* previous=commandHistory41.find(requester,command.request,now);
+      if(previous){finishCommand41(previous->crc==crc?CommandResult41{previous->status,AckCode41(previous->code),previous->revision}:CommandResult41{409,AckConflict41,0},now);return;}
+      const Mac recipient=kitControlMac49(command.payload[0],command.payload[1]);const auto* device=fleet.find(recipient);
+      if(!device||!device->statusFresh(now)){finishCommand41({409,AckUnavailable41,0},now);return;}
+      if(device->firmware<409||!(device->capabilities&16)||!fleet.capabilitiesFresh47(reporting47,*device,now)){finishCommand41({409,AckUpgrade41,0},now);return;}
+      if(command.payload[0]==1&&(!device->gun().hasAction||!device->gun().adminRevision||elapsed(now,device->gun().actionAt,4000))){finishCommand41({409,AckUnavailable41,0},now);return;}
+      uint32_t ticket=0;const uint32_t minimum=command.payload[0]==1?device->gun().adminRevision:0;
+      if(!reserveTicket43||!reserveTicket43(minimum,ticket)||!ticket||ticket>0xffffff){finishCommand41({500,AckStorage41,0},now);return;}
+      if(recipient==gunMac(selfId)){
+        ControlView41 applied=command;applied.expectedRevision=ticket;commandExecuting41=true;
+        const auto result=commandHandler41?commandHandler41(applied):CommandResult41{503,AckUnavailable41,0};commandExecuting41=false;
+        finishCommand41(result,now);return;
+      }
+      resetValue49=(ticket<<8)|command.payload[2];resetAt49=now-250;resetCopies49=0;
+      commandIssued41=true;commandDeadline41=3000;return;
+    }
     if (remoteSound41(command)) {
       const auto* target = fleet.find(gunMac(command.target));
       if (!target || !target->online(now)) {
         finishCommand41({503, AckUnavailable41, 0}, now);
         return;
       }
-      if (target->firmware < (command.operation == EditVolume44 ? 404 : 403)) {
+      if (target->firmware < (command.operation == SelectMain49 ? 409 : command.operation == EditVolume44 ? 404 : 403)) {
         finishCommand41({409, AckUpgrade41, 0}, now);
         return;
       }
+      if(command.operation==SelectMain49&&(!(target->capabilities&16)||!fleet.capabilitiesFresh47(reporting47,*target,now))){finishCommand41({409,AckUpgrade41,0},now);return;}
+      if(command.operation==SelectMain49&&(!profileReady41||target->gun().namesRevision!=arena.namesRevision()||target->gun().teamsRevision!=arena.teamsRevision()||target->gun().rulesRevision!=arena.rulesRevision()||target->gun().defaultsRevision!=arena.defaultsRevision())){finishCommand41({409,AckConflict41,0},now);return;}
+      if(command.operation==SelectMain49&&(command.expectedRevision||fleet.anyPlaying(now)||(descriptor42.valid()&&!descriptor42.ended)||startJob44.active()||setupBusy43())){finishCommand41({409,AckBusy41,0},now);return;}
       commandDestination41 = command.target;
       commandDownstream41 = true;
       commandDeadline41 = 3000;
+      if(command.operation==SelectMain49&&descriptor42.valid()){
+        resetValue49=mainHandoffProof49(descriptor42,arena);
+        resetCopies49=0;resetAt49=now-250;handoffDescriptor49=true;commandIssued41=true;return;
+      }
+      if(command.operation==SelectMain49){
+        controlWrite32(commandBytes41+12,mainHandoffProof49(descriptor42,arena));
+        controlWrite32(commandBytes41+commandSize41-4,controlCrc41(commandBytes41,commandSize41-4));
+      }
       commandStarted41 = now;
       if (!commandSender41.begin(commandBytes41, commandSize41, commandDestination41, commandTerm41,
                                  now)) {
@@ -183,7 +231,7 @@ class Console {
     if (commandPending41() || commandExecuting41 || localCommandReady41 || !localEnabled ||
         !radioForCommands41 || !radioForCommands41->ready || cache.busy() ||
         relayBusy() || pendingHttpWrite || httpWriteRunning ||
-        size>sizeof(commandBytes41)||!decodeControl48(bytes, size, command) ||command.expectedMain!=role.id||command.expectedMainTerm!=role.generation|| (!(command.operation==AssignTeam41&&command.target==selfId)&&!remoteSound41(command)))
+        size>sizeof(commandBytes41)||!decodeControl48(bytes, size, command) ||command.expectedMain!=role.id||command.expectedMainTerm!=role.generation|| (!(command.operation==AssignTeam41&&command.target==selfId)&&command.operation!=ResetDevice49&&command.operation!=SelectMain49&&!remoteSound41(command)))
       return false;
     memcpy(commandBytes41, bytes, size);
     commandSize41 = commandUsed41 = size;
@@ -207,15 +255,31 @@ class Console {
   }
   void observeCommand41(const Received& event, uint32_t now) {
     commandReceiver41.authority(role.id, role.generation);
+    if(commandPending41()&&elapsed(now,commandStarted41,commandDeadline41)){finishCommand41({504,AckTimeout41,0},now);return;}
     if (commandPending41() && (commandMain41 != role.id || commandTerm41 != role.generation)) {
+      if(commandHandoff49()&&role.id==commandBytes41[9]&&role.generation==commandTerm41+1){
+        if(event.from==gunMac(commandBytes41[9])&&event.packet.reserved[0]==kProtocolVersion&&event.packet.idMessage==MainClaim&&
+           event.packet.value==commandBytes41[9]&&event.packet.term==commandTerm41+1)finishCommand41({200,AckOk41,role.generation},now);
+        else if(commandSender41.acknowledge(event.from,event.packet,commandDestination41,commandTerm41,now))
+          finishCommand41({commandSender41.responseStatus(),AckCode41(commandSender41.responseCode()),commandSender41.responseRevision()},now);
+        return;
+      }
       finishCommand41({409, AckNotMain41, 0}, now);
       return;
     }
-    // RX processing precedes serviceCommand41. Enforce the whole request's
-    // deadline here too: a late ACK must not revive a job after a stalled loop.
-    if (commandPending41() && elapsed(now, commandStarted41, commandDeadline41)) {
-      finishCommand41({504, AckTimeout41, 0}, now);
+    if(handoffDescriptor49&&commandPending41()&&commandIssued41&&event.from==gunMac(commandDestination41)&&
+       event.packet.reserved[0]==kProtocolVersion&&event.packet.idMessage==DescriptorAck42&&event.packet.term==commandTerm41&&
+       event.packet.value==uint32_t(descriptor42.id)&&event.packet.session()==descriptor42.match){
+      if(mainHandoffProof49(descriptor42,arena)!=resetValue49){finishCommand41({409,AckConflict41,0},now);return;}
+      handoffDescriptor49=false;controlWrite32(commandBytes41+12,resetValue49);
+      controlWrite32(commandBytes41+commandSize41-4,controlCrc41(commandBytes41,commandSize41-4));
+      if(!commandSender41.begin(commandBytes41,commandSize41,commandDestination41,commandTerm41,now,3000))finishCommand41({400,AckInvalid41,0},now);
       return;
+    }
+    if(commandReset49()&&selfId==commandMain41&&commandIssued41&&event.from==kitControlMac49(commandBytes41[21],commandBytes41[22])&&
+       event.packet.reserved[0]==kProtocolVersion&&event.packet.idMessage==kKitResetAck49&&event.packet.term==commandTerm41&&
+       event.packet.value==resetValue49&&event.packet.session()<=AckUpgrade41){
+      const auto code=AckCode41(event.packet.session());finishCommand41({uint16_t(code==AckOk41?200:code==AckStorage41?500:409),code,resetValue49>>8},now);return;
     }
     if (commandPending41() && commandIssued41 &&
         commandSender41.acknowledge(event.from, event.packet, commandDestination41, commandTerm41,
@@ -244,7 +308,7 @@ class Console {
       return;
     }
     if (selfId != role.id) {
-      if ((command.operation != TestSound41 && command.operation != EditSoundMap41 && command.operation != EditVolume44) ||
+      if ((command.operation != TestSound41 && command.operation != EditSoundMap41 && command.operation != EditVolume44 && command.operation != SelectMain49) ||
           command.target != selfId) {
         sendCommandResult41(source, request, {409, AckNotMain41, 0}, role.generation);
         commandReceiver41.cancel();
@@ -252,7 +316,7 @@ class Console {
       }
       const CommandResult41 result = executeCommand41(source.bytes[5], commandReceiver41.data(),
                                                       commandReceiver41.size(), now);
-      sendCommandResult41(source, request, result, role.generation);
+      sendCommandResult41(source, request, result, command.expectedMainTerm);
       commandReceiver41.cancel();
       return;
     }
@@ -274,7 +338,7 @@ class Console {
       commandReceiver41.cancel();
       return;
     }
-    if (remoteSound41(command)) {
+    if (remoteSound41(command)||command.operation==ResetDevice49) {
       commandSize41 = commandUsed41 = commandReceiver41.size();
       memcpy(commandBytes41, commandReceiver41.data(), commandSize41);
       commandRequest41 = request;
@@ -1017,6 +1081,10 @@ class Console {
   uint32_t commandRequest41 = 0, commandStarted41 = 0, commandTerm41 = 0, commandCrc41 = 0,
            commandDeadline41 = 6000;
   uint8_t commandMain41 = 0, commandDestination41 = 0, commandRequester41 = 0;
+  uint32_t resetValue49=0,resetAt49=0;uint8_t resetCopies49=0;
+  bool handoffDescriptor49=false;
+  bool commandReset49()const{return commandPending41()&&commandSize41>=28&&commandBytes41[8]==ResetDevice49;}
+  bool commandHandoff49()const{return commandPending41()&&commandIssued41&&!handoffDescriptor49&&commandSize41==25&&commandBytes41[8]==SelectMain49&&commandTerm41!=UINT32_MAX;}
   bool commandIssued41 = false, commandBodyValid41 = false, commandDownstream41 = false,
        commandForwarded41 = false, commandLocal41 = false, commandExecuting41 = false;
   bool localCommandReady41 = false;
@@ -1029,7 +1097,7 @@ class Console {
     return commandOwner41 || commandResponse41 || commandForwarded41 || commandLocal41;
   }
   bool remoteSound41(const ControlView41& command) const {
-    return (command.operation == TestSound41 || command.operation == EditSoundMap41 || command.operation == EditVolume44) &&
+    return (command.operation == TestSound41 || command.operation == EditSoundMap41 || command.operation == EditVolume44 || command.operation == SelectMain49) &&
            command.target != selfId;
   }
   void cancelCommand41() {
@@ -1039,6 +1107,7 @@ class Console {
     commandResponse41 = nullptr;
     commandSize41 = commandUsed41 = 0;
     commandRequest41 = commandCrc41 = 0;
+    handoffDescriptor49=false;
     commandIssued41 = commandBodyValid41 = commandDownstream41 = commandForwarded41 =
         commandLocal41 = false;
   }
@@ -1083,9 +1152,10 @@ class Console {
   void finishCommand41(const CommandResult41& result, uint32_t now) {
     auto* response = commandResponse41;
     const uint32_t request = commandRequest41, crc = commandCrc41, generation = commandTerm41;
-    const uint8_t requester = commandRequester41, main = commandMain41;
+    const uint8_t requester = commandForwarded41?commandRequester41:selfId, main = commandMain41;
     const bool forwarded = commandForwarded41, local = commandLocal41;
-    if (forwarded && request)
+    const bool handedOff=commandHandoff49()&&role.id==commandBytes41[9]&&role.generation==generation+1&&result.status==200;
+    if ((forwarded||commandReset49()) && request&&(!commandReset49()||!commandHistory41.find(requester,request,now)))
       commandHistory41.remember(requester, request, crc, result.status, result.code,
                                 result.revision, now);
     cancelCommand41();
@@ -1096,7 +1166,7 @@ class Console {
     }
     if (response)
       response->complete(request, result);
-    else if (forwarded && role.id == main && role.generation == generation && selfId == main)
+    else if (forwarded && ((role.id == main && role.generation == generation && selfId == main)||handedOff))
       sendCommandResult41(gunMac(requester), request, result, generation);
     if (result.status >= 400 && commandError41) commandError41(result.code);
   }
@@ -1488,7 +1558,7 @@ class Console {
         wire.u8(isGun(device.mac) ? 1 : 2);
         wire.u8(device.mac.bytes[5]);
         wire.u8(device.protocol);
-        wire.u8(0);
+        wire.u8((device.capabilities&16)&&fleet.capabilitiesFresh47(reporting47,device,now)?1:0);
         wire.u16(flags);
         wire.u16(device.firmware);
         wire.u16(device.match);
@@ -1560,7 +1630,7 @@ class Console {
   String relaySnapshot() const {
     const auto* device = fleet.find(relayDevice);
     const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
-    String result = F("{\"dispatchMemory49\":true,\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
+    String result = F("{\"kitControls49\":true,\"dispatchMemory49\":true,\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
                     String(cache.receiving ? F("true") : F("false")) +
                     F(",\"initializing\":") + String(cache.initializing ? F("true") : F("false")) +
                     F(",\"total\":") + String(cache.expected) +

@@ -4,9 +4,10 @@
 #include <EEPROM.h>
 #include "settings.h"
 #include "storage_commit.h"
+#include "power_policy.h"
 namespace lasergame {
 inline bool uploadBlink(uint32_t now,bool failed=false) {
-  return failed ? now%2000<600 && (now/100)%2 : (now/250)%2;
+  return !failed&&updateBlue49(now,true);
 }
 inline bool recordFlashResult(uint32_t token) {
   if(!token||token>0xffffff)return false;
@@ -28,7 +29,7 @@ class RelayReceiver {
     token=job; strcpy(role,kind); self=id; active=true; started=millis();
     failed=committed=recoverable=false;failureCode=0;failureReports=0;lastFailureReport=0;error="";
     activityPin=ledPin;progressCallback=callback;
-    if(activityPin>=0) {pinMode(activityPin,OUTPUT);digitalWrite(activityPin,HIGH);}
+    if(activityPin>=0) {pinMode(activityPin,OUTPUT);blueUpdate49().start(activityPin,800);}
     WiFi.mode(WIFI_STA); WiFi.persistent(false);
     WiFi.config(IPAddress(192,168,4,uint8_t(job)),IPAddress(192,168,4,1),IPAddress(255,255,255,0));
     WiFi.setAutoReconnect(false);
@@ -36,10 +37,9 @@ class RelayReceiver {
   }
   void service() {
     if (!active) return;
-    if(activityPin>=0)digitalWrite(activityPin,uploadBlink(millis(),failed));
-    if (failed) return;
+    if (failed) {blueUpdate49().stop();return;}
     if (WiFi.status()!=WL_CONNECTED) {
-      if (elapsed(millis(),started,30000)) { failed=true;recoverable=true;failureCode=-200;failureReports=3;error="Main update Wi-Fi unavailable"; }
+      if (elapsed(millis(),started,30000)) { blueUpdate49().stop();failed=true;recoverable=true;failureCode=-200;failureReports=3;error="Main update Wi-Fi unavailable"; }
       return;
     }
     // Only maintenance runs here. HTTPUpdate streams into separate OTA staging;
@@ -49,20 +49,21 @@ class RelayReceiver {
     http.begin(client,url); http.setAuthorization("admin",LASERGAME_PASSWORD); http.setTimeout(10000);
     ESPhttpUpdate.rebootOnUpdate(false); ESPhttpUpdate.setLedPin(-1);
     ESPhttpUpdate.onProgress([this](int done,int size){
-      if(activityPin>=0)digitalWrite(activityPin,uploadBlink(millis()));
+      if(activityPin>=0)blueUpdate49().start(activityPin,100);
       if(progressCallback)progressCallback(uint32_t(done),uint32_t(size));
     });
     const auto result=ESPhttpUpdate.update(http);
     http.end();
     if (result==HTTP_UPDATE_OK) {
       committed=true;
-      if(activityPin>=0)digitalWrite(activityPin,LOW);
+      blueUpdate49().stop();
       if(recordFlashResult(token))ESP.restart();
       failed=true;error="Verified image, but job record failed; inspect through USB";Serial.println(error);return;
     }
     failureCode=ESPhttpUpdate.getLastError();
     if(Update.isRunning()&&Update.hasError())Update.end(false);
     failed=true;recoverable=!Update.isRunning()&&!storageGuard().failed;failureReports=3;
+    blueUpdate49().stop();
     error="Firmware transfer failed; previous firmware retained";
     Serial.printf("Relay failure %d: %s\n",ESPhttpUpdate.getLastError(),ESPhttpUpdate.getLastErrorString().c_str());
   }

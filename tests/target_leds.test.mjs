@@ -15,6 +15,7 @@ test('actual target renderer has front-only pairing indications and idle linked 
 #include <cassert>
 #include "protocol.h"
 #include "power_policy.h"
+#define LOW 0
 struct CHSV { int hue,saturation,value; CHSV(int h,int s,int v):hue(h),saturation(s),value(v){} };
 struct CRGB {
   int hue=0,saturation=0,value=0;
@@ -29,19 +30,22 @@ void fill_solid(CRGB* leds,uint8_t count,CRGB color) { for(uint8_t i=0;i<count;+
 struct { void show(){} } FastLED;
 constexpr uint8_t kLinkLed=13,kAliveLed=12,kLedCount=9;
 int pins[17]={}; void digitalWrite(uint8_t pin,bool value) { pins[pin]=value; }
-struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1;uint32_t state=0,preparedToken=123;lasergame::Mac gun=lasergame::gunMac(3); } connection;
+struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1,transactionPhase=3;uint32_t state=0,preparedToken=123;lasergame::Mac gun=lasergame::gunMac(3); } connection;
+uint8_t resetIdleHue49=160;uint8_t targetIdleHue49(){return resetIdleHue49;}
 lasergame::Mac colorOwner41;uint32_t colorToken41=0,teamColor41=0;
 CRGB leds[kLedCount]; uint32_t lastLedUpdate=0,deathAnimationStarted=0,lastIrActivity=0;
 bool wasAlive=true,deathAnimation=false;
 ${renderer}
 void reset(uint8_t position,bool pending=false) {
   connection=Link();connection.position=position;connection.pending=pending;
+  resetIdleHue49=connection.baseHue;
   colorOwner41=lasergame::Mac();colorToken41=teamColor41=0;
   connection.state=(1u<<9)|(1u<<11);lastLedUpdate=0;wasAlive=true;deathAnimation=false;
   for(auto& pin:pins)pin=0;fill_solid(leds,kLedCount,CRGB::Black);
 }
 int lit() { int count=0;for(auto led:leds)if(led.value)++count;return count; }
 int main() {
+  reset(1);resetIdleHue49=48;showLeds(450);assert(leds[0].hue==48&&connection.baseHue==160);resetIdleHue49=160;
   reset(1);showLeds(450);assert(lit()==9&&pins[kLinkLed]==0);showLeds(850);assert(lit()==0);
   reset(2);showLeds(450);assert(lit()==9&&pins[kLinkLed]==0);showLeds(850);assert(lit()==9);
   reset(1,true);showLeds(150);assert(lit()==9);showLeds(300);assert(lit()==0);
@@ -50,16 +54,19 @@ int main() {
   reset(1);connection.state=1u<<11;showLeds(450);assert(lit()==9); // Stale death state cannot hide pairing indication.
   for(uint8_t position=1;position<=2;++position) {
     reset(position);connection.online=connection.paired=true;
-    showLeds(500);assert(pins[kLinkLed]==1&&pins[kAliveLed]==1);assert(lit()==4&&leds[1].value==0&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0);
+    showLeds(500);assert(pins[kLinkLed]==0&&pins[kAliveLed]==1);assert(lit()==4&&leds[1].value==0&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0);
     showLeds(550);assert(lit()==4&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0&&leds[6].value==0&&leds[1].value==180);
-    connection.state=1u<<9;showLeds(600);assert(lit()==0&&pins[kLinkLed]==1);
-    connection.state=0;showLeds(650);assert(lit()==0&&pins[kAliveLed]==0&&pins[kLinkLed]==1);
+    connection.state=1u<<9;showLeds(600);assert(lit()==0&&pins[kLinkLed]==0);
+    connection.state=0;showLeds(650);assert(lit()==0&&pins[kAliveLed]==1&&pins[kLinkLed]==0);
     reset(position);connection.online=connection.paired=true;connection.state=1u<<11;
-    showLeds(500);assert(lit()==9&&pins[kAliveLed]==0);showLeds(750);assert(lit()==0);
-    showLeds(800);assert(lit()==0&&pins[kLinkLed]==1);
+    showLeds(500);assert(lit()==9&&pins[kAliveLed]==1);showLeds(750);assert(lit()==0);
+    showLeds(800);assert(lit()==0&&pins[kLinkLed]==0);
     reset(position,true);connection.online=true;showLeds(150);assert(pins[kLinkLed]==0);
     reset(position);connection.paired=true;connection.online=false;showLeds(450);assert(pins[kLinkLed]==0);
   }
+  reset(1);connection.paired=connection.online=true;connection.transactionPhase=2;showLeds(300);assert(pins[kAliveLed]==0&&pins[kLinkLed]==0);
+  showLeds(450);assert(pins[kAliveLed]==1); // Commit-ready is blinking, never a finalized link.
+  reset(1);resetIdleHue49=240;showLeds(450);assert(leds[0].hue==240&&connection.baseHue==160);
   reset(1);connection.online=connection.paired=true;colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x123456;
   showLeds(500);assert(lit()==4&&leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56);
   colorToken41=124;showLeds(550);assert(leds[0].value==180&&leds[0].red==0); // Stale token cannot apply another kit's RGB.
