@@ -331,7 +331,7 @@ class Fleet {
         entry->uptimeAt = uint16_t(now);
         break;
       case Capabilities:
-        if (packet.value <= 15) {
+        if (packet.value <= 31) {
           entry->capabilities = packet.value;
           entry->capabilitiesAt = now;
         }

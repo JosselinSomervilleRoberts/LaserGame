@@ -16,7 +16,15 @@ test('factory MAC reads exact ESP8266 OTP data, not a previously overridden SDK 
 #include <initializer_list>
 #include "hardware_metadata42.h"
 using namespace lasergame;
+unsigned otpReads=0;
+uint32_t readOtp(uint32_t address){++otpReads;return address==0x3ff00050?0x3b000000:address==0x3ff00054?0x77af:0x8caab5;}
+#define READ_PERI_REG(address) readOtp(address)
+struct{uint32_t getChipId()const{return 0x77af3b;}}ESP;
+struct Capture{bool factoryCaptured=false,factoryKnown=false;Mac factoryMac;void begin(){${capture}}};
 int main(){
+ Capture capture;capture.begin();assert(capture.factoryCaptured&&capture.factoryKnown&&otpReads==3);
+ const uint8_t target5[]={0x8c,0xaa,0xb5,0x77,0xaf,0x3b};assert(capture.factoryMac==Mac(target5));
+ capture.begin();assert(otpReads==3&&capture.factoryKnown); // Read once, never poll or alter factory state.
  for(uint32_t oui:{0x8caab5u,0xf4cfa2u,0xe8db84u,0x9c9c1fu,0x020304u})for(uint32_t tail:{1u,0x77af3bu,0xf01044u,0xffffffu}){
   const uint32_t mac0=(tail&255u)<<24,mac1=(tail>>8)&65535u;
   Mac decoded;assert(factoryMacFromOtp49(mac0,mac1,oui,tail,decoded));
@@ -24,7 +32,7 @@ int main(){
   assert(decoded==Mac(expected));
   assert(!factoryMacFromOtp49(mac0,mac1,oui,tail^1,decoded)&&decoded==Mac(expected));
  }
- for(uint8_t index=0;index<2;++index){Mac decoded;assert(factoryMacFromOtp49(0x7f000000,0x1122|(uint32_t(index)<<16),0,0x11227f,decoded));
+ for(uint8_t index=0;index<2;++index){Mac decoded;assert(factoryMacFromOtp49(0x7f000000,0x1122|(uint32_t(index)<<16),0,(uint32_t(index)<<24)|0x11227f,decoded));
   const uint8_t expected[]={index?uint8_t(0xac):uint8_t(0x18),index?uint8_t(0xd0):uint8_t(0xfe),index?uint8_t(0x74):uint8_t(0x34),0x11,0x22,0x7f};
   assert(decoded==Mac(expected));}
  Mac unknown;assert(!factoryMacFromOtp49(0x7f000000,0x21122,0,0x11227f,unknown)); // esptool rejects unknown OUI selectors.
@@ -110,6 +118,12 @@ int main(){
  }
  assert(fieldConsole.fleet.find(logical)->metadata.value.known);
  for(;now<120000;now+=250)for(uint8_t part=0;part<2;++part)assert(!delivery.next(part,parts[part],now));
+ fieldConsole.fleet.receive(logical,Packet(Telemetry,0),now);
+ Packet caps(Capabilities,31);caps.inSession(1);caps.term=7;
+ fieldConsole.fleet.receive(logical,caps,now);assert(fieldConsole.fleet.find(logical)->capabilities==31);
+ Received report;report.from=logical;report.packet=caps;assert(metadataAccepted47(report));
+ caps.value=32;fieldConsole.fleet.receive(logical,caps,now+1);report.packet=caps;
+ assert(fieldConsole.fleet.find(logical)->capabilities==31&&!metadataAccepted47(report));
 }
 `});execFileSync('.build/test_metadata_sibling_ack49');
 });
