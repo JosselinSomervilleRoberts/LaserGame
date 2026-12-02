@@ -2,6 +2,13 @@
 
 ## Current 4.9 additions
 
+`dispatchMemory49` is a gun-only HTTP/update capability, not a radio or IR
+change. Compact scoped status, early release of TCP-copied producer storage
+and a one-second dispatch admission fence avoid repeated full-status allocations
+starving receiver updates. All memory reserves, authentication, journal and
+reboot/build proofs remain. Bootstrap only an explicitly selected Main and
+verify the capability/full feed before receivers. See [API recovery](api.md#update-recovery-controls).
+
 The gun-only `healthScope49` hotfix preserves current-boot firmware/capabilities/
 build observations when the first health packet follows an already-proven new
 kit boot. Kit scope remains the gun boot fence; targets/legacy guns retain health

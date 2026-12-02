@@ -7,6 +7,13 @@ constexpr uint16_t kArenaBeaconMs = 250;
 constexpr uint16_t kHttpIdleSeconds = 15;
 static_assert(kArenaBeaconMs >= 100&&kArenaBeaconMs<=60000, "ESP8266 beacon interval range");
 static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeout or team indicators");
+struct DispatchReadFence49 {
+  uint32_t at=0;bool waiting=false;
+  void busy(uint32_t now){at=now;waiting=true;}
+  void clear(){waiting=false;}
+  bool active(uint32_t now)const{return waiting&&uint32_t(now-at)<1000;}
+};
+static_assert(sizeof(DispatchReadFence49)<=8,"Dispatch fence RAM grew");
 inline bool targetLedFrameDue49(uint32_t now,uint32_t lastFrame,uint32_t lastIr){
   // Normal NEC gaps get priority. Continuous noise cannot freeze a nine-pixel
   // (~270-us) LED frame forever; animation position is computed from time.

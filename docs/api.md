@@ -343,6 +343,24 @@ change scoring, winners, game descriptors or firmware communication.
 
 ## Update recovery controls
 
+The gun-only `dispatchMemory49:true` capability isolates dispatch admission from
+monitoring contention. After learning it from the full `/api/relay`, the laptop
+uses `/api/relay?scope=1` for receiver preflight, explicit-busy rechecks and
+progress. This reply is below512 bytes and retains Main/generation, job token,
+receiver identity, progress and reboot evidence; cache/image/capability recovery
+still uses full status and a fresh full feed. An explicitly selected Main must
+bootstrap this tier before newer gun images;409 alone is not proof.
+
+After all response bytes are copied into TCP, producer bodies, retained headers
+and the image's1024-byte workspace release immediately, without waiting for ACK.
+Unaccepted bytes remain retained and the large-response lease stays until socket
+completion, so another queued monitor cannot duplicate that body. An explicit
+RAM-busy dispatch reserves a renewable one-second large-read admission fence;
+existing sockets drain normally. Successful journal/dispatch clears it, otherwise
+it expires without client renewal. The30-second retry bound,12422-byte dispatch
+threshold,512-byte allowance and6000-byte networking reserve are unchanged.
+Lost replies, other errors and partial flashes never trigger automatic replay.
+
 Laptop `/api/ota/stop` pins host, generation and job ID. It stops future devices;
 an active flash is observed to completion, never cut. A supporting Main accepts
 private POST `/api/relay` with the exact token only while waiting for a pull,

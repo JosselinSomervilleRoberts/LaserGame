@@ -4,7 +4,7 @@
 #include "retained_response.h"
 
 namespace lasergame {
-// Keep one checked, request-owned body until TCP releases the response. The
+// Keep one checked, request-owned body until TCP has copied every byte. The
 // pinned AsyncResponseStream consumes its String one byte at a time, shifting
 // the remaining JSON on every read; a cursor makes each fill a single copy.
 class SnapshotResponse : public RetainedResponse, public Print {
@@ -18,6 +18,11 @@ class SnapshotResponse : public RetainedResponse, public Print {
   }
   ~SnapshotResponse() override {if(leased)--largeCount();}
   static bool largeBusy(){return largeCount()!=0;}
+  void bodyAccepted(size_t)override{
+    // Never release offered-but-unaccepted bytes. Once all bytes have been
+    // copied into TCP, only the socket/lease must wait for ACK/disconnect.
+    if(_sentLength==_contentLength){body=String();cursor=_contentLength;}
+  }
   void responseFailed()override{
     // TCP owns copies; release failed snapshots without waiting for FIN/GC.
     body=String();good=false;sealed=false;

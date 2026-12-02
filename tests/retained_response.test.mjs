@@ -16,7 +16,7 @@ int main(){AsyncClient client;char bytes[]="abcdef";assert(__wrap__ZN11AsyncClie
 `});execFileSync('.build/test_tcp_copy');
 });
 test('image response retains headers/body on zero and partial TCP writes, counts accepted bytes and times out safely',()=>{
-  const source=readFileSync('lib/LaserGame/retained_response.h','utf8').replace('#pragma once','').replace('#include <ESPAsyncWebServer.h>','');
+  const source=readFileSync('lib/LaserGame/retained_response.h','utf8').replace('#pragma once','').replace('#include <ESPAsyncWebServer.h>','').replace(' private:\n  String head;',' public:\n  String head;');
   mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_retained_response','-'],{input:`
 #include <cassert>
 #include <stdint.h>
@@ -42,7 +42,26 @@ struct Response:lasergame::RetainedResponse{std::string body=std::string(5000,'x
 int main(){Response response;AsyncWebServerRequest request;response._respond(&request);assert(request.socket.wire.empty()&&response.read==1024&&request.socket.noDelay&&request.socket.idle==15);
  size_t acked=0;for(size_t step=0;step<5000&&response._state!=RESPONSE_END;step++){now++;request.socket.limit=step%5==0?0:step%3==0?7:411;const size_t newAck=request.socket.wire.size()-acked;acked+=newAck;response._ack(&request,newAck,0);assert(response.accepted==response._sentLength);}
  const std::string header="HTTP/1.1 200 OK\\r\\nContent-Length: 5000\\r\\n\\r\\n";
- assert(response._state==RESPONSE_END&&request.socket.wire==header+response.body&&response.accepted==5000&&response.read==5000);
+ assert(response._state==RESPONSE_END&&request.socket.wire==header+response.body&&response.accepted==5000&&response.read==5000&&response.pending==nullptr&&response.head.empty());
+ Response awaiting;AsyncWebServerRequest waiting;waiting.socket.limit=9999;awaiting._respond(&waiting);
+ assert(awaiting.pending&&awaiting.head.empty());
+ while(awaiting._sentLength<5000)awaiting._ack(&waiting,0,0);
+ assert(awaiting._state==RESPONSE_WAIT_ACK&&!awaiting.pending&&awaiting._ackedLength==0&&waiting.socket.wire==header+awaiting.body);
+ awaiting._ack(&waiting,awaiting._writtenLength,0);assert(awaiting._state==RESPONSE_END&&!awaiting.pending);
+ // Real role sizes and the upload ceiling, with changing heap, stalled writes
+ // and delayed ACKs. Every output must be byte-identical, never duplicated.
+ for(size_t size:{size_t(4096),size_t(402304),size_t(593952),size_t(900000)}){
+  Response large;large.body.resize(size);large._contentLength=size;AsyncWebServerRequest socket;now=0;large._respond(&socket);
+  for(size_t step=0;step<20000&&large._sentLength<size;step++){
+   now+=3;ESP.heap=step%7==0?6512:step%3==0?8080:14000;
+   socket.socket.limit=step%5==0?0:step%3==0?7:4096;
+   large._ack(&socket,step%11==0?large._writtenLength-large._ackedLength:0,0);
+  }
+  assert(large._sentLength==size&&large.accepted==size&&large.read==size&&!large.pending&&large.head.empty()&&!socket.socket.closed);
+  const auto expected="HTTP/1.1 200 OK\\r\\nContent-Length: "+std::to_string(size)+"\\r\\n\\r\\n"+large.body;
+  assert(socket.socket.wire==expected);ESP.heap=14000;
+  large._ack(&socket,large._writtenLength-large._ackedLength,0);assert(large._state==RESPONSE_END);
+ }
  Response blocked;AsyncWebServerRequest second;second.socket.limit=9999;now=0;ESP.heap=7000;blocked._respond(&second);assert(second.socket.closed&&second.socket.wire.empty()&&!blocked.read&&blocked.failures==1);ESP.heap=14000;
  Response immediate;AsyncWebServerRequest fourth;fourth.socket.limit=9999;immediate._respond(&fourth);assert(immediate.accepted==1024&&fourth.socket.wire==header+immediate.body.substr(0,1024));
  const auto accepted=immediate.accepted;ESP.heap=6512;immediate._ack(&fourth,0,0);assert(immediate.accepted==accepted);ESP.heap=14000;

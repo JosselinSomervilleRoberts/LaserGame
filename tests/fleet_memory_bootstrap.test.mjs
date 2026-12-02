@@ -45,7 +45,7 @@ test('health-scope hotfix bootstraps only an explicitly selected Main, not a mat
   }
 });
 test('selected 4.9 Main must recover its IR/health decoder proof before any receiver cache or dispatch',async()=>{
-  for(const feature of ['irTiming49','healthScope49'])for(const recovered of [false,true]){
+  for(const feature of ['irTiming49','healthScope49','dispatchMemory49'])for(const recovered of [false,true]){
     const devices=[{kind:'gun',id:9},{kind:'target',id:3}].map(d=>({...d,online:true,protocol:5,playing:false,firmwareCode:409,updateReady:true,sharedUpdateReady:true,controlReady:true}));
     const data={hostPlayer:9,mainPlayer:9,mainTerm:10,devices},report={mainPlayer:9,mainTerm:10,buildIdentity:true,targetBuildIdentity:true,relayFirstBody:true,fleetMemoryV2:true,relayFailureReport:true,runtimeMemoryV3:true,arena15V1:true,scopedTelemetryV2:true};
     const events=[],updater=new FleetUpdater({image:kind=>({path:kind,firmwareCode:409,buildIdentity:true,[feature]:true}),read:()=>Buffer.alloc(4096,233)});

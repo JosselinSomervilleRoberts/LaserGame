@@ -298,6 +298,7 @@ class Console {
   ImageCache cache;
   uint8_t selfId = 0;
   uint32_t relayToken = 0, relayAt = 0;
+  DispatchReadFence49 dispatchReadFence49;
   Mac relayDevice;
   uint8_t relayState = 0;
   uint32_t relayTransferred = 0, relayBytes = 0;
@@ -529,7 +530,7 @@ class Console {
     server.on("/api/relay", HTTP_GET, [this](AsyncWebServerRequest* request) {
       if (!authorize(request)) return;
       ++httpReplies;
-      request->send(200, "application/json", relaySnapshot());
+      request->send(200, "application/json", request->hasParam("scope")&&request->getParam("scope")->value()=="1"?dispatchScopeSnapshot49():relaySnapshot());
     });
     server.on("/api/relay",HTTP_POST,[this](AsyncWebServerRequest* request){httpImage(request,5);});
     server.on("/api/builds",HTTP_GET,[this](AsyncWebServerRequest* request){httpBuilds(request);});
@@ -903,7 +904,7 @@ class Console {
   bool largeReadBusy()const {
     // Flash/cache handlers yield while serviced in the loop. Do not admit a
     // fleet-sized read between dispatch's memory check and its journal commit.
-    return pendingHttpWrite||httpWriteRunning||pendingBlobRequest||resultSize42||SnapshotResponse::largeBusy();
+    return pendingHttpWrite||httpWriteRunning||pendingBlobRequest||resultSize42||SnapshotResponse::largeBusy()||dispatchReadFence49.active(millis());
   }
   void httpResult42(AsyncWebServerRequest* request){
     if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/relay"));return;}
@@ -1559,7 +1560,7 @@ class Console {
   String relaySnapshot() const {
     const auto* device = fleet.find(relayDevice);
     const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
-    String result = F("{\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
+    String result = F("{\"dispatchMemory49\":true,\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
                     String(cache.receiving ? F("true") : F("false")) +
                     F(",\"initializing\":") + String(cache.initializing ? F("true") : F("false")) +
                     F(",\"total\":") + String(cache.expected) +
@@ -1580,6 +1581,16 @@ class Console {
               F(",\"firmwareCode\":") + String(device->firmware) + F(",\"lastFlashToken\":") +
               String(relayDevice == host ? lastFlashResult() : device->lastFlashToken) + F("}}");
     return result;
+  }
+  String dispatchScopeSnapshot49()const{
+    const auto* device=fleet.find(relayDevice);
+    String result=F("{\"dispatchMemory49\":true,\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+
+      F(",\"lastFlashToken\":")+String(lastFlashResult())+F(",\"relay\":{\"token\":")+String(relayToken)+F(",\"state\":")+String(relayState)+
+      F(",\"sent\":")+String(relayTransferred)+F(",\"bytes\":")+String(relayBytes)+F(",\"error\":\"")+String(relayError)+F("\"},\"device\":");
+    if(!device)return result+F("null}");
+    return result+F("{\"kind\":\"")+String(isGun(relayDevice)?F("gun"):F("target"))+F("\",\"id\":")+String(relayDevice.bytes[5])+
+      F(",\"online\":")+String(device->online(millis())?F("true"):F("false"))+F(",\"firmwareCode\":")+String(device->firmware)+
+      F(",\"lastFlashToken\":")+String(relayDevice==host?lastFlashResult():device->lastFlashToken)+F("}}");
   }
   String cachedManifest43(const char* kind)const{
     ImageMeta meta;if(!cache.metadata(kind,meta))return String(F("null"));for(uint8_t i=0;i<32;++i)if(hexDigit(meta.md5[i])<0)return String(F("null"));
@@ -2030,7 +2041,10 @@ class Console {
     if (selfId != role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy())
       return apiError(409, F("Firmware dispatch is unavailable"));
     if(descriptor42.valid()&&!descriptor42.ended)return apiError(409,F("Stop the game before updating"));
-    if(ESP.getFreeHeap()<kMonitorMaxBytes48+6512||SnapshotResponse::largeBusy())return apiError(503,F("Relay memory busy; wait for status response"));
+    if(ESP.getFreeHeap()<kMonitorMaxBytes48+6512||SnapshotResponse::largeBusy()){
+      dispatchReadFence49.busy(millis());
+      return apiError(503,F("Relay memory busy; wait for status response"));
+    }
     uint8_t id;
     ImageMeta image;
     if (!ImageCache::kindValid(kind) || !parseDeviceId(idText, id) ||
@@ -2093,6 +2107,7 @@ class Console {
     relayTransferred = 0;
     relayBytes = image.bytes;
     relayFailureCode = 0;
+    dispatchReadFence49.clear();
     return {202, "{\"token\":" + String(token) + ",\"kind\":\"" + kind + "\",\"id\":" + String(id) +
                      "}"};
   }

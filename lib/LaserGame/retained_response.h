@@ -48,6 +48,7 @@ class RetainedResponse : public AsyncWebServerResponse {
       if(accepted>offered){fail(request);return 0;}
       headSent+=accepted;_writtenLength+=accepted;if(accepted)lastProgress=millis();
       if(headSent==head.length()){
+        head=String(); // All header bytes are TCP-owned copies now.
         _state=_contentLength?RESPONSE_CONTENT:RESPONSE_WAIT_ACK;
         if(_contentLength)return accepted+_ack(request,0,0); // Do not wait for a header-only ACK.
       }
@@ -59,7 +60,7 @@ class RetainedResponse : public AsyncWebServerResponse {
       const size_t accepted=request->client()->write(data+_sentLength,offered,ASYNC_WRITE_FLAG_COPY);
       if(accepted>offered){fail(request);return 0;}
       _sentLength+=accepted;_writtenLength+=accepted;if(accepted){lastProgress=millis();bodyAccepted(accepted);}
-      if(_sentLength==_contentLength)_state=RESPONSE_WAIT_ACK;return accepted;
+      if(_sentLength==_contentLength)finishBody();return accepted;
     }
     if(pendingAt==pendingSize){
       if(!pending){if(ESP.getFreeHeap()<8080)return 0;pending=new(std::nothrow) uint8_t[1024];if(!pending)return 0;}
@@ -73,7 +74,7 @@ class RetainedResponse : public AsyncWebServerResponse {
     if(accepted>offered){fail(request);return 0;}
     pendingAt+=accepted;_sentLength+=accepted;_writtenLength+=accepted;
     if(accepted){lastProgress=millis();bodyAccepted(accepted);}
-    if(_sentLength==_contentLength)_state=RESPONSE_WAIT_ACK;
+    if(_sentLength==_contentLength)finishBody();
     return accepted;
   }
  private:
@@ -81,6 +82,10 @@ class RetainedResponse : public AsyncWebServerResponse {
   uint8_t* pending=nullptr;
   size_t headSent=0,pendingAt=0,pendingSize=0;
   uint32_t lastProgress=0;
+  void finishBody(){
+    _state=RESPONSE_WAIT_ACK;
+    delete[] pending;pending=nullptr;
+  }
   void fail(AsyncWebServerRequest* request){
     if(_state!=RESPONSE_FAILED){
       _state=RESPONSE_FAILED;

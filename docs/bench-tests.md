@@ -379,6 +379,14 @@ Only physical checks completed here justify calling a build field-tested.
 - [ ] Verify cache workspace is acquired only while copying and released after
       finish, abort and failure. Memory-short dispatch must refuse before the
       receiver enters update mode; explicit memory waits expire within 30 s.
+      On a `dispatchMemory49` Main, overlap monitor readers with a selected
+      dispatch: busy admission must fence new large reads before allocation,
+      drain the existing socket, then dispatch exactly once. Compact
+      `/api/relay?scope=1` must preserve Main/generation/token/receiver evidence
+      and stay below512 bytes. Stop polling: the fence must expire in one second.
+      Delayed ACKs retain the large lease but not a fully TCP-copied body;
+      zero/short writes still retain every unaccepted byte. Scope changes after
+      a busy rejection must halt without a second dispatch.
 - [ ] Verify team/state changes remain immediate, both targets re-confirm after
       reboot and the complete pairing token participates in colour freshness.
       Check lobby handoff, lost prepare/finalization echoes and live-round links.

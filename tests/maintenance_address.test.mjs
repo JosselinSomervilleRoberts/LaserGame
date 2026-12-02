@@ -27,6 +27,7 @@ test('actual maintenance allocator excludes associated and failed clients and re
 #include "update_mode.h"
 #include "local_api.h"
 #include "start_job.h"
+#include "power_policy.h"
 using namespace lasergame;
 struct String:std::string {
   using std::string::string;String(const std::string& text):std::string(text){}
@@ -62,6 +63,7 @@ struct Context {
   bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}
   Fleet fleet;ReportState47 reporting47;StartJob44 startJob44;uint8_t selfId=9;Mac host=gunMac(9);
   GameDescriptor42 descriptor42;
+  DispatchReadFence49 dispatchReadFence49;
   struct{uint8_t id=9;uint32_t generation=1;}role;
   struct{bool busy()const{return false;}bool metadata(const char*,ImageMeta&){return true;}}cache;
   uint32_t relayToken=0,relayAt=0,relayTransferred=0,relayBytes=0;Mac relayDevice;uint8_t relayState=0;bool relaySelf=false;const char* relayError="";int32_t relayFailureCode=0;
@@ -86,8 +88,10 @@ int main(){
     const auto result=context.dispatchAction("target","18");
     assert(result.status==503&&result.body=="Relay memory busy; wait for status response");
     assert(opens==0&&writes==0&&context.commands==0&&sdkReads==0&&!context.relayToken);
+    assert(context.dispatchReadFence49.active(10000));
     ESP.heap=14000;snapshotBusy=false;
     assert(context.dispatchAction("target","18").status==202&&opens==1&&writes==1&&context.commands==1);
+    assert(!context.dispatchReadFence49.active(10000));
   }
   for(int mismatch=0;mismatch<3;++mismatch){reset();opens=writes=0;Context context;
     const auto result=context.dispatchAction("target","18",false,mismatch==1?"fedcba9876543210fedcba9876543210":"0123456789abcdef0123456789abcdef",mismatch==0?"8192":mismatch==2?nullptr:"4096");

@@ -31,7 +31,7 @@ export class FleetUpdater {
     this.request=request;this.image=image;this.read=read;this.wait=wait;
     this.job=null;this.starting=false;this.closed=false;
     this.binary=binary;this.binaryChunks=false;this.cacheReports=false;this.cacheStarted=false;
-    this.onVerifiedMain=onVerifiedMain;this.dispatchManifest=false;
+    this.onVerifiedMain=onVerifiedMain;this.dispatchManifest=false;this.dispatchMemory49=false;
     this.now=now;
     this.lastBuildNonce=0;
     this.stopRequested=false;this.password='';this.lastOutcome=null;
@@ -75,12 +75,14 @@ export class FleetUpdater {
       catch(error){if(attempt===4||!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))throw error;await this.wait(200);this.checkOpen();}
     }
   }
-  async readRelay(){
-    const r=await this.request({},'/api/relay');
+  async readRelay(scopeOnly=false){
+    const compact=scopeOnly&&this.dispatchMemory49;
+    const r=await this.request({},compact?'/api/relay?scope=1':'/api/relay');
     if(r.status===404)throw new ConnectionError('OTA_STATUS_REQUIRED','Update Main firmware first: this gun does not provide the small /api/relay update-status endpoint');
     if(r.status===503)throw new ConnectionError('HOST_BUSY','Main update status is temporarily busy');
     if(r.status!==200)throw new ConnectionError('HTTP_ERROR','Main rejected update status (HTTP '+r.status+')');
     let report;try{report=JSON.parse(r.text);}catch{throw new ConnectionError('INVALID_RELAY_RESPONSE','Main returned malformed update status');}
+    if(compact&&report?.dispatchMemory49!==true)throw new ConnectionError('INVALID_RELAY_RESPONSE','Main did not confirm compact dispatch status');
     const uint=(value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
     if(!report||!Number.isInteger(report.mainPlayer)||report.mainPlayer<1||report.mainPlayer>15||!Number.isInteger(report.mainTerm)||report.mainTerm<1||report.mainTerm>0xffffffff)throw new ConnectionError('SOURCE_CHANGED','Main changed during upload; outcome needs inspection');
     const relay=report.relay,d=report.device;
@@ -126,8 +128,8 @@ export class FleetUpdater {
     }
     return result;
   }
-  async relayReport(device){
-    const report=await this.readRelay(),{relay,device:d}=report;
+  async relayReport(device,scopeOnly=false){
+    const report=await this.readRelay(scopeOnly),{relay,device:d}=report;
     if(report.mainPlayer!==this.job.hostPlayer)throw new ConnectionError('SOURCE_CHANGED','Main changed during upload; outcome needs inspection');
     if(device&&(relay.token!==device.token||relay.state===0||d!==null&&(d.kind!==device.kind||d.id!==device.id)))throw new ConnectionError('UPDATE_JOB_CHANGED','Main lost or replaced this receiver update job; outcome unknown');
     if(report.mainTerm!==this.job.term){
@@ -192,7 +194,7 @@ export class FleetUpdater {
         if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
         const firmwareCode=manifest.firmwareCode??400;
         if(!Number.isInteger(firmwareCode)||firmwareCode<100||firmwareCode>65535)throw new ConnectionError('INVALID_FIRMWARE','Invalid image firmware version');
-        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,buildIdentity:manifest.buildIdentity===true});
+        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,buildIdentity:manifest.buildIdentity===true});
       }
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
       const sourceFirmware=hostFirmware(data),modernImages=images.some(image=>image.firmwareCode>=403);
@@ -215,6 +217,7 @@ export class FleetUpdater {
         if(images.some(image=>image.firmwareCode>=408)&&(report?.arena15V1!==true||report?.scopedTelemetryV2!==true))buildBootstrap=true;
         if(images.some(image=>image.irTiming49)&&report?.irTiming49!==true)buildBootstrap=true;
         if(images.some(image=>image.healthScope49)&&report?.healthScope49!==true)buildBootstrap=true;
+        if(images.some(image=>image.dispatchMemory49)&&report?.dispatchMemory49!==true)buildBootstrap=true;
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
@@ -275,12 +278,13 @@ export class FleetUpdater {
     }
   }
   async capabilities(report){
-    this.binaryChunks=false;this.cacheReports=false;this.dispatchManifest=false;
+    this.binaryChunks=false;this.cacheReports=false;this.dispatchManifest=false;this.dispatchMemory49=false;
     try{
       report=report??await this.relayReport();
       this.cacheReports=report.binaryCache===true;
       this.binaryChunks=this.cacheReports&&this.binary();
       this.dispatchManifest=report.dispatchImageGuard===true;
+      this.dispatchMemory49=report.dispatchMemory49===true;
       if(report.buildNonce!==undefined)this.lastBuildNonce=report.buildNonce;
       return report;
     }catch(error){
@@ -350,7 +354,7 @@ export class FleetUpdater {
     this.job.state=device.state='preparing';
     const main=device.kind==='gun'&&device.id===this.job.hostPlayer;
     this.job.phase=main?'main':'receivers';
-    const current=main&&!this.job.repairMain?await this.snapshot():await this.relayReport();
+    const current=main&&!this.job.repairMain?await this.snapshot():await this.relayReport(undefined,!main);
     if(current.mainPlayer!==this.job.hostPlayer||current.mainTerm!==this.job.term||main&&!this.job.repairMain&&current.hostPlayer!==this.job.hostPlayer)throw new Error('Main changed; update queue halted');
     if(main&&this.job.repairMain){
       const self=current.device;
@@ -369,7 +373,7 @@ export class FleetUpdater {
         lastRejection=error;
         // An explicit rejection is not an ambiguous dispatch. Recheck authority
         // before retrying; lost/invalid dispatch replies are never replayed.
-        const report=await this.relayReport();if([1,2,3].includes(report.relay.state))throw error;
+        const report=await this.relayReport(undefined,true);if([1,2,3].includes(report.relay.state))throw error;
         this.job.waitReason=error.status===503?'Waiting for Main RAM/status response':'Waiting for Main command queue';await this.wait(500);this.checkOpen();
       }
     }
@@ -382,7 +386,7 @@ export class FleetUpdater {
     let recovered=null;
     for(let attempt=0;attempt<180;attempt++) {
       await this.wait(1000);this.checkOpen();
-      let report;try{report=await this.relayReport(device);}catch(error){if(['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE',...(main?['CONNECTION_REFUSED','USB_API_TIMEOUT','USB_DISCONNECTED']:[])].includes(error.code))continue;throw error;}
+      let report;try{report=await this.relayReport(device,!main);}catch(error){if(['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE',...(main?['CONNECTION_REFUSED','USB_API_TIMEOUT','USB_DISCONNECTED']:[])].includes(error.code))continue;throw error;}
       const d=report.device;
       if(report.relay.state===4)throw new Error(report.relay.error||'Receiver did not recover');
       if(main){
@@ -407,7 +411,7 @@ export class FleetUpdater {
         }
         // Reboot telemetry can invalidate the first identity probe. Retry only
         // the read with a new nonce, never the image or dispatch operation.
-        if(!attempt){const still=await this.relayReport(device);
+        if(!attempt){const still=await this.relayReport(device,!main);
           if(still.relay.state!==5||still.device?.lastFlashToken!==device.token||still.device.firmwareCode!==expectedFirmware)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Receiver changed during build verification');}
       }
       if(!exact)throw new ConnectionError('BUILD_REPORT_UNAVAILABLE','Upload and reboot verified, but the build report is unavailable. No firmware was resent');
@@ -438,6 +442,8 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed IR timing and settled-score reports');
         if(images.some(image=>image.healthScope49)&&verified.report.healthScope49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed post-reboot metadata preservation');
+        if(images.some(image=>image.dispatchMemory49)&&verified.report.dispatchMemory49!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed dispatch memory isolation');
         if(images.some(image=>image.buildIdentity)&&this.job.devices.slice(1).some(d=>d.state!=='skipped')){
           const pending=this.job.devices.slice(1).filter(d=>d.state!=='skipped');
           const builds=await this.selectedBuilds(this.job,password,pending,images,verified.data.devices);

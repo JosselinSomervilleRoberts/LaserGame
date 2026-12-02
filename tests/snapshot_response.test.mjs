@@ -37,6 +37,8 @@ const stubs=`
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "power_policy.h"
+uint32_t millis();
 struct String {
   std::string text;size_t reserved=0;
   static bool failReserve;static int failAppend,appendCalls,reserveCalls;static size_t held,lastReserve;
@@ -66,7 +68,7 @@ struct Print {
 struct AsyncWebServerRequest;
 struct AsyncWebServerResponse {
  protected:
-  int _code=0;String _contentType;size_t _contentLength=0;bool _sendContentLength=false,_chunked=true,started=false;
+  int _code=0;String _contentType;size_t _contentLength=0,_sentLength=0;bool _sendContentLength=false,_chunked=true,started=false;
  public:
   virtual ~AsyncWebServerResponse()=default;
   virtual bool _sourceValid()const{return false;}
@@ -81,7 +83,7 @@ struct AsyncAbstractResponse:AsyncWebServerResponse {
   size_t _ack(AsyncWebServerRequest*,size_t,uint32_t)override final{return 0;}
   virtual size_t _fillBuffer(uint8_t*,size_t){return 0;}
 };
-struct RetainedResponse:AsyncAbstractResponse{virtual const char* directData()const{return nullptr;}virtual void responseFailed(){}};
+struct RetainedResponse:AsyncAbstractResponse{virtual const char* directData()const{return nullptr;}virtual void responseFailed(){}virtual void bodyAccepted(size_t){}};
 ${response}
 struct AsyncWebServerRequest {
   int status=0;std::string error;AsyncAbstractResponse* response=nullptr;
@@ -126,6 +128,14 @@ int main(){
   assert(String::held==0);
   {lasergame::SnapshotResponse first(3000);assert(first.valid()&&lasergame::SnapshotResponse::largeBusy());lasergame::SnapshotResponse second(3000);assert(!second.valid()&&String::held==3000);}
   assert(!lasergame::SnapshotResponse::largeBusy()&&String::held==0);
+  for(const size_t size:{size_t(512),size_t(3021),size_t(5910)}){struct Enqueued:lasergame::SnapshotResponse{explicit Enqueued(size_t n):SnapshotResponse(n){}void copy(size_t n){_sentLength+=n;bodyAccepted(n);}} copied(size);
+    assert(copied.write(std::string(size,'x').c_str())==size&&copied.complete());
+    copied.copy(size-1);assert(String::held==size&&copied._sourceValid());
+    copied.copy(1);assert(String::held==0&&copied._sourceValid()&&lasergame::SnapshotResponse::largeBusy()==(size>512));
+    uint8_t byte=0;assert(copied._fillBuffer(&byte,1)==0);
+    if(size>512){lasergame::SnapshotResponse blocked(3000);assert(!blocked.valid());}
+  }
+  assert(!lasergame::SnapshotResponse::largeBusy()&&String::held==0);
   {lasergame::SnapshotResponse failed(3000);assert(failed.valid()&&String::held==3000);failed.responseFailed();assert(!failed.valid()&&!lasergame::SnapshotResponse::largeBusy()&&String::held==0);lasergame::SnapshotResponse next(3000);assert(next.valid());}
   assert(!lasergame::SnapshotResponse::largeBusy()&&String::held==0);
   String::reset();
@@ -169,6 +179,7 @@ struct CollectPrint:Print{std::string text;size_t write(const uint8_t* b,size_t 
 struct Context {
  Fleet fleet;ReportState47 reporting47;ArenaSettings arena;GameDescriptor42 descriptor42;bool globalKnown42=true,globalPaused42=true;uint32_t globalRevision42=0xffffff;
  bool pendingHttpWrite=false,httpWriteRunning=false,pendingBlobRequest=false;
+ DispatchReadFence49 dispatchReadFence49;
  size_t resultSize42=0;
  SetupState43 setup43;uint8_t setupMain43=9;uint32_t setupGeneration43=UINT32_MAX;
  Mac host=gunMac(9);struct{uint8_t id=9;uint32_t generation=UINT32_MAX;}role;
@@ -347,10 +358,12 @@ int main(){
 test('actual HTTP snapshot counts its bounded size, keeps the memory guard and sends 503 on failed preparation',()=>{
   compile('test_snapshot_http',stubs+`
 using lasergame::SnapshotResponse;
+uint32_t clockNow=1000;uint32_t millis(){return clockNow;}
 struct {size_t heap=30000;size_t getFreeHeap()const{return heap;}} ESP;
 struct Context {
   struct {bool receiving=false;bool busy()const{return receiving;}}cache;
   bool pendingHttpWrite=false,httpWriteRunning=false,pendingBlobRequest=false;
+  lasergame::DispatchReadFence49 dispatchReadFence49;
   size_t resultSize42=0;
   uint32_t relayToken=0;uint8_t relayState=0;bool relaySelf=false,allowed=true;uint32_t httpReplies=0;
   size_t bound=10000;mutable int writes=0;bool grow=false;
@@ -387,7 +400,7 @@ int main(){
   String::reset();
   {Context context;AsyncWebServerRequest request;ESP.heap=context.json.size()+64+6512;context.httpSnapshot(&request,0);assert(request.status==200);ESP.heap=30000;}
   assert(String::held==0);
-  for(int paused=0;paused<6;++paused){
+  for(int paused=0;paused<7;++paused){
     String::reset();Context context;AsyncWebServerRequest request;
     if(paused==0)context.allowed=false;
     if(paused==1)context.cache.receiving=true;
@@ -395,7 +408,19 @@ int main(){
     if(paused==3)context.pendingHttpWrite=true;
     if(paused==4)context.httpWriteRunning=true;
     if(paused==5)context.pendingBlobRequest=true;
+    if(paused==6)context.dispatchReadFence49.busy(clockNow);
     context.httpSnapshot(&request,0);assert(request.status==(paused==0?403:503)&&context.writes==0&&String::reserveCalls==0);
+  }
+  // Continuous competing readers cannot renew their own admission: only an
+  // explicitly rejected dispatch renews the fence. No body/counting allocation.
+  for(uint32_t start:{uint32_t(1000),UINT32_MAX-499}){
+    String::reset();Context context;context.dispatchReadFence49.busy(start);
+    for(uint32_t elapsed=0;elapsed<1000;elapsed+=10){
+      clockNow=start+elapsed;AsyncWebServerRequest request;context.httpSnapshot(&request,0);
+      assert(request.status==503&&!request.response&&context.writes==0&&String::reserveCalls==0);
+    }
+    clockNow=start+1000;AsyncWebServerRequest request;context.httpSnapshot(&request,0);
+    assert(request.status==200&&context.writes==2);
   }
   {Context::SnapshotCount count(4);const uint8_t data=0;assert(count.write(&data,3)==3&&count.size()==3);assert(count.write(&data,std::numeric_limits<size_t>::max())==0&&!count.valid()&&count.size()==3);assert(count.write(uint8_t(0))==0);}
 }

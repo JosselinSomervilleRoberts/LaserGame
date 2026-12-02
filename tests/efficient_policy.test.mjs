@@ -86,3 +86,14 @@ int main(){for(uint32_t start:{0u,UINT32_MAX-100u}){
 }}
 `);
 });
+test('dispatch memory fence blocks new large readers, renews only on busy requests and expires across clock wrap',()=>{
+ compile('test_dispatch_read_fence49',`
+#include <cassert>
+#include <initializer_list>
+#include "power_policy.h"
+using namespace lasergame;
+int main(){for(uint32_t at:{0u,UINT32_MAX-500u}){DispatchReadFence49 f;assert(!f.active(at));f.busy(at);
+ assert(f.active(at+999)&&!f.active(at+1000));f.busy(at+500);assert(f.active(at+1499)&&!f.active(at+1500));
+ f.busy(at+1501);f.clear();assert(!f.active(at+1501));}}
+`);
+});

@@ -29,6 +29,34 @@ test('dispatch waits for explicit command or memory contention, but never retrie
     if(rejection==='ambiguous'){await assert.rejects(update,{code:'TIMEOUT'});assert.equal(posts,1);}else if(rejection==='unrelated'){await assert.rejects(update);assert.equal(posts,1);}else{await update;assert.equal(posts,2);assert.equal(updater.job.devices[0].state,'complete');}
   }
 });
+test('memory retries use compact scope only after Main advertises it; partial or changed scope cannot dispatch again',async()=>{
+  for(const variant of ['valid','wrong-main','unadvertised','changed-after-busy','missing-after-busy','active-after-busy']){
+    const paths=[];let posts=0,token=0;const updater=new FleetUpdater({wait:async()=>{},request:async(config,path)=>{
+      paths.push(path);
+      if(path==='/api/dispatch'){if(++posts===1)return {status:503,text:'{"error":{"message":"Relay memory busy; wait for status response"}}'};token=42;return {status:202,text:'{"kind":"target","id":9,"token":42}'};}
+      assert.equal(path,'/api/relay?scope=1');
+      return {status:200,text:JSON.stringify({dispatchMemory49:variant!=='unadvertised'&&!(posts&&variant==='missing-after-busy'),mainPlayer:variant==='wrong-main'?4:5,mainTerm:posts&&variant==='changed-after-busy'?12:11,lastFlashToken:0,
+        relay:{token,state:posts&&variant==='active-after-busy'?1:token?5:0,sent:token?4096:0,bytes:token?4096:0,error:null},device:token?{kind:'target',id:9,online:true,firmwareCode:400,lastFlashToken:42}:null})};
+    }});
+    updater.dispatchMemory49=true;updater.job={hostPlayer:5,term:11,sourceFirmware:400,devices:[{kind:'target',id:9}],index:0};
+    const task=updater.updateDevice(0,'test',[{kind:'target',firmwareCode:400,bytes:Buffer.alloc(4096),md5:'0'.repeat(32)}]);
+    if(variant==='valid'){await task;assert.equal(posts,2);assert.equal(updater.job.devices[0].state,'complete');}
+    else{await assert.rejects(task);assert.equal(posts,variant.endsWith('after-busy')?1:0);}
+  }
+});
+test('sustained memory contention exhausts one bounded wait without touching a receiver',async()=>{
+  let clock=0,posts=0,reads=0;
+  const updater=new FleetUpdater({now:()=>clock,wait:async ms=>{clock+=ms;},request:async(config,path)=>{
+    if(path==='/api/dispatch'){++posts;return {status:503,text:'{"error":{"message":"Relay memory busy; wait for status response"}}'};}
+    assert.equal(path,reads?'/api/relay?scope=1':'/api/relay');++reads;
+    return {status:200,text:JSON.stringify({dispatchMemory49:true,mainPlayer:5,mainTerm:11,lastFlashToken:0,relay:{token:0,state:0,sent:0,bytes:0,error:null},device:null})};
+  }});
+  updater.dispatchMemory49=true;updater.job={hostPlayer:5,term:11,sourceFirmware:400,devices:[{kind:'target',id:9}],index:0};
+  updater.cacheImages=async()=>{};
+  await updater.run('test',[{kind:'target',firmwareCode:400,bytes:Buffer.alloc(4096),md5:'0'.repeat(32)}]);
+  assert.equal(updater.job.state,'failed');assert.equal(updater.job.errorCode,'UPDATE_MEMORY_BUSY');
+  assert.equal(clock,29500);assert.equal(posts,60);assert.equal(reads,61);assert.equal(updater.job.devices[0].token,undefined);
+});
 test('only fresh active fleet devices have an updating overlay',()=>{
   const active={kind:'target',id:17,state:'uploading'};
   for(const state of ['preparing','uploading','verifying','restarting'])assert.deepEqual(activeUpdateDevices({state,devices:[{...active,state}]},1000,1001),[{...active,state}]);
