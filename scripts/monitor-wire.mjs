@@ -22,36 +22,10 @@ const crc32 = bytes => {
   return (~crc) >>> 0;
 };
 function rules42(bytes) {
-  check(bytes.length === 32, 'Invalid rules size');
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  const r = {
-    mode: bytes[11] === 0 ? 'score' : 'lives',
-    respawnMs: v.getUint32(0, true),
-    reloadMs: v.getUint32(4, true),
-    fireIntervalMs: v.getUint16(8, true),
-    ammoMax: bytes[10],
-    lives: bytes[12],
-    minutes: bytes[14],
-    lights: !!(bytes[13] & 1),
-    friendlyFire: !!(bytes[13] & 2),
-    ammoUnlimited: !!(bytes[13] & 4),
-    holdToFire: !!(bytes[13] & 8),
-    disableShootingSound: !!(bytes[13] & 16),
-    disableKillConfirmationSound: !!(bytes[13] & 32),
-    irCorrection: !!(bytes[13] & 64),
-    unsafeIr: !!(bytes[13] & 128),
-    killFront: v.getInt16(16, true),
-    killBack: v.getInt16(18, true),
-    deathFront: v.getInt16(20, true),
-    deathBack: v.getInt16(22, true)
-  };
-  check(
-      bytes[11] <= 1 && r.respawnMs <= 600000 && r.reloadMs >= 100 && r.reloadMs <= 60000 &&
-          r.fireIntervalMs >= 80 && r.fireIntervalMs <= 5000 && r.ammoMax >= 1 &&
-          r.ammoMax <= 99 && (r.mode === 'score' ? r.minutes >= 1 : r.lives >= 1) &&
-          !(bytes[13] & ~255) && (!r.unsafeIr || r.mode === 'lives') && !bytes[15] && bytes.slice(24).every(byte => byte === 0),
-      'Invalid 4.2 rules');
-  return r;
+  // Monitoring and Apply must interpret the same 32-byte rules, including the
+  // 4.9 decoder byte. Keep monitor failures in the existing response error type.
+  try { return controls.rulesFromBytes(bytes); }
+  catch { throw new MonitorWireError('Invalid game rules in monitor'); }
 }
 export function decodeMonitor(value) {
   const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : value;

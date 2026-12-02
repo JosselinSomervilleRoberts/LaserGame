@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {decodeMonitor,MONITOR_V5_MAX_BYTES} from '../scripts/monitor-wire.mjs';
 import {decodeBuilds} from '../scripts/build-wire.mjs';
-import {namedCommand,decodeCommand,decodeAck,crc32,nameBytes,teamBytes} from '../web/control-wire.mjs';
+import {namedCommand,decodeCommand,decodeAck,crc32,nameBytes,teamBytes,rulesBytes,rulesFromBytes} from '../web/control-wire.mjs';
 import {monitor4,monitor5,seal} from './monitor_v4_fixture.mjs';
 import {DEFAULT_TEAMS,DEFAULT_RULES,validArena,scopeGameReports,kitReady42} from '../web/arena.mjs';
 import {createDemoSource} from '../web/demo.mjs';
@@ -20,6 +20,19 @@ test('LGM5 max48 records,15 guns,16 teams and new ammo bitlayout decode without 
   assert.equal(decodeMonitor(monitor4()).controlVersion,3);
   for(const change of [b=>b[8]=0,b=>b[8]=16,b=>b[6]=49,b=>b[148]=3,b=>new DataView(b.buffer).setUint16(160,32768,true),b=>b[168+1]=16]){
     const bad=monitor5();change(bad);seal(bad);assert.throws(()=>decodeMonitor(bad));
+  }
+});
+test('monitor current/default rules roundtrip all IR modes through the same validation as Apply',()=>{
+  for(const field of ['rules','defaults'])for(let irDecoder=0;irDecoder<=3;irDecoder++){
+    const rules={...DEFAULT_RULES,irDecoder,...(irDecoder===3?{mode:'lives',minutes:0,lives:5,unsafeIr:true}:{})};
+    const bytes=monitor5(),at=bytes.length-396+(field==='rules'?312:344);
+    bytes.set(rulesBytes(rules),at);seal(bytes);
+    assert.deepEqual(decodeMonitor(bytes).arena[field],rulesFromBytes(rulesBytes(rules)));
+  }
+  for(const field of ['rules','defaults'])for(const decoder of [3,4,255]){
+    const bytes=monitor5(),at=bytes.length-396+(field==='rules'?312:344);
+    bytes.set(rulesBytes(DEFAULT_RULES),at);bytes[at+15]=decoder;seal(bytes);
+    assert.throws(()=>decodeMonitor(bytes),{code:'INVALID_RESPONSE'});
   }
 });
 test('LGC4 scopes fifteen selected guns and all sixteen teams, but legacy frames keep their old bounds',()=>{
