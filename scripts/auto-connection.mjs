@@ -33,8 +33,10 @@ export class AutoConnection {
   configure(input = {}) {
     if (!CONNECTION_MODES.includes(input.mode ?? 'auto')) throw failure('INVALID_MODE', 'Choose Auto, USB, Gun Wi-Fi or Home Wi-Fi');
     if (this.locked()) throw failure('UPDATE_IN_PROGRESS', 'Finish the current command/update before changing source');
+    if(input.expectedHostPlayer!==undefined&&(!Number.isInteger(input.expectedHostPlayer)||input.expectedHostPlayer<1||input.expectedHostPlayer>15||!Number.isInteger(input.expectedMainTerm)||input.expectedMainTerm<1||input.expectedMainTerm>0xffffffff))throw failure('INVALID_MAIN_SCOPE','Capture the selected Main and its exact generation');
     const next = {mode: input.mode ?? 'auto', origin: input.origin ?? '', port: input.port ?? '',
-      password: input.password ?? '', confirmReset: input.confirmReset === true};
+      password: input.password ?? '', confirmReset: input.confirmReset === true,
+      ...(input.expectedHostPlayer!==undefined?{expectedHostPlayer:input.expectedHostPlayer,expectedMainTerm:input.expectedMainTerm}:{})};
     if (JSON.stringify(next) !== JSON.stringify(this.options)) {
       this.options = next; ++this.generation;
       const route = this.getRoute();
@@ -88,6 +90,7 @@ export class AutoConnection {
   }
   async tryCandidates(generation, valid) {
     const options = {...this.options};
+    const usable=()=>this.healthy()&&(options.expectedHostPlayer===undefined||this.getRoute()?.hostPlayer===options.expectedHostPlayer);
     const current = () => this.active && generation === this.generation && !this.locked() && valid();
     const check = () => { if (!current()) throw failure('CONNECTION_CANCELLED', 'Connection selection changed'); };
     let lastError = null;
@@ -99,7 +102,7 @@ export class AutoConnection {
       catch (error) { check(); lastError = error; return false; }
     };
     this.needsConsent = false;
-    if (accepts(options.mode, 'usb')) {
+    if (accepts(options.mode, 'usb')&&options.expectedHostPlayer===undefined) {
       let available = [];
       try { available = await this.ports(); }
       catch (error) { check(); lastError = error; if (options.mode === 'usb') throw error; }
@@ -122,18 +125,18 @@ export class AutoConnection {
       }
     }
     if (accepts(options.mode, 'gun')) {
-      if (this.getRoute()?.kind === 'gun' && this.healthy()) return;
+      if (this.getRoute()?.kind === 'gun' && usable()) return;
       if (options.mode === 'gun' || this.gunJoined()) {
-        if (await attempt({mode: 'gun', origin: options.mode === 'gun' && options.origin ? options.origin : 'http://192.168.4.1'})) return;
+        if (await attempt({mode: 'gun', origin: options.mode === 'gun' && options.origin ? options.origin : 'http://192.168.4.1',...(options.expectedHostPlayer!==undefined?{expectedHostPlayer:options.expectedHostPlayer,expectedMainTerm:options.expectedMainTerm}:{})})) return;
       }
     }
     if (accepts(options.mode, 'home')) {
-      if (this.getRoute()?.kind === 'home' && this.healthy()) return;
-      if (options.origin && await attempt({mode: 'home', origin: options.origin})) return;
+      if (this.getRoute()?.kind === 'home' && usable()) return;
+      if (options.origin && await attempt({mode: 'home', origin: options.origin,...(options.expectedHostPlayer!==undefined?{expectedHostPlayer:options.expectedHostPlayer,expectedMainTerm:options.expectedMainTerm}:{})})) return;
       const discovered = await this.discover(); check();
-      for (const gun of discovered) if (await attempt({mode: 'home', origin: gun.origin, expectedHostPlayer: gun.player})) return;
+      for (const gun of discovered) if ((options.expectedHostPlayer===undefined||gun.player===options.expectedHostPlayer)&&await attempt({mode: 'home', origin: gun.origin, expectedHostPlayer: gun.player,...(options.expectedMainTerm!==undefined?{expectedMainTerm:options.expectedMainTerm}:{})})) return;
     }
-    if (this.getRoute() && this.healthy()) return;
+    if (this.getRoute() && usable()) return;
     throw lastError ?? failure(this.needsConsent ? 'USB_RESET_CONFIRMATION' : 'NOT_CONNECTED',
       this.needsConsent ? 'USB detected; allow one serial reset in connection settings' : 'No available gun; check power and the selected Wi-Fi');
   }

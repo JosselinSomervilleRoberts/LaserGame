@@ -3,6 +3,10 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 public class ApiPolicyTest {
+  @org.junit.Test public void mainFollowingIsALocalPostOnly(){
+    assertTrue(ApiPolicy.allowed("/api/follow-main","POST"));assertFalse(ApiPolicy.allowed("/api/follow-main","GET"));
+    assertFalse(ApiPolicy.allowedBinary("/api/follow-main","POST"));
+  }
   @Test
   public void bundledRosterModuleLoadsWithoutAllowingRemoteOrUnlistedAssets() {
     assertEquals("text/html", ApiPolicy.assetType("/"));

@@ -61,6 +61,19 @@ public class Arena48WireTest {
     byte[] ack=new byte[20];ack[0]='L';ack[1]='G';ack[2]='A';ack[3]=4;u32(ack,4,42);u16(ack,8,200);seal(ack);
     assertEquals(4,ControlWire.ack(ack,200,42,4).get("version"));assertThrows(IllegalArgumentException.class,()->ControlWire.ack(ack,200,42,3));
   }
+  @Test public void maintenanceControlsHaveExactCurrentShapesAndLegalHues(){
+    byte[] reset=new byte[28];reset[0]='L';reset[1]='G';reset[2]='C';reset[3]=4;u32(reset,4,42);reset[8]=15;u16(reset,10,3);reset[16]=15;u32(reset,17,123);reset[21]=2;reset[22]=(byte)254;reset[23]=(byte)240;seal(reset);
+    assertEquals(15,ControlWire.decode(reset).operation);
+    for(int[] invalid:new int[][]{{21,3},{22,0},{22,255},{23,1},{12,1},{3,3}}){byte[] b=reset.clone();b[invalid[0]]=(byte)invalid[1];seal(b);assertThrows(IllegalArgumentException.class,()->ControlWire.decode(b));}
+    byte[] main=Arrays.copyOf(reset,25);main[8]=16;main[9]=15;u16(main,10,0);seal(main);assertEquals(16,ControlWire.decode(main).operation);
+    for(int id:new int[]{0,16}){byte[] b=main.clone();b[9]=(byte)id;seal(b);assertThrows(IllegalArgumentException.class,()->ControlWire.decode(b));}
+  }
+  @Test public void maintenanceCapabilityIsCurrentOnlyAndCannotReuseOtherReservedBits()throws Exception{
+    byte[] current=monitor5();current[168+14*96+3]=1;seal(current);Map<String,Object> data=MonitorWire.decode(current);
+    assertEquals(true,data.get("kitControls49"));assertEquals(true,((Map<?,?>)((List<?>)data.get("devices")).get(14)).get("kitControls49"));
+    byte[] invalid=current.clone();invalid[168+14*96+3]=2;seal(invalid);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(invalid));
+    byte[] legacy=oldMonitor();legacy[168+3]=1;seal(legacy);assertThrows(IllegalArgumentException.class,()->MonitorWire.decode(legacy));
+  }
   @Test public void currentHistoryHasSixteenTeamsAndARealPlayer15()throws Exception{
     JSONObject result=GameHistoryTest.result("expanded");result.put("version",3).put("teamPolicy","all-teams");
     JSONArray teams=result.getJSONArray("teams");for(int i=8;i<16;i++)teams.put(new JSONObject().put("id",i).put("name","TEAM"+i).put("color","#112233").put("lightsOff",false));

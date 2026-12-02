@@ -185,6 +185,14 @@ final class ControlWire {
         if (u8(bytes, header) > 30 || u32(bytes, 12) != 0)
           throw invalid("volume");
         break;
+      case 15:
+        int kind=u8(bytes,header),id=u8(bytes,header+1);
+        if((kind!=1&&kind!=2)||id<1||id>(kind==1?15:254)||u8(bytes,header+2)%16!=0||u32(bytes,12)!=0)
+          throw invalid("kit reset");
+        break;
+      case 16:
+        if(u32(bytes,12)!=0)throw invalid("Main selection");
+        break;
       default:
         break;
     }
@@ -240,6 +248,10 @@ final class ControlWire {
         return version>=3&&target == 0 && size == (version>=4?17:11);
       case 14:
         return version>=3&&player && size == 1;
+      case 15:
+        return version==4&&target==0&&size==3;
+      case 16:
+        return version==4&&player&&size==0;
       default:
         return false;
     }

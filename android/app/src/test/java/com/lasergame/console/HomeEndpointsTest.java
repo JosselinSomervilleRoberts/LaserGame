@@ -3,6 +3,13 @@ import static org.junit.Assert.*;
 
 import org.junit.Test;
 public class HomeEndpointsTest {
+  @Test public void handoffDiscoverySelectsOnlyTheRequestedGunOnTheCurrentNetwork(){
+    HomeEndpoints<String> state=new HomeEndpoints<>();long epoch=state.follow("wifi");
+    state.put("wifi",epoch,"lasergame-gun-1","_lasergame._tcp.","192.168.1.10",80);
+    state.put("wifi",epoch,"lasergame-gun-15","_lasergame._tcp.","192.168.1.15",80);
+    assertEquals("http://192.168.1.10",state.first("wifi"));assertEquals("http://192.168.1.15",state.first("wifi",15));assertNull(state.first("wifi",2));
+    state.follow("rejoined");assertNull(state.first("wifi",15));assertNull(state.first("rejoined",15));
+  }
   @Test
   public void pausedDiscoveryCannotBeRestartedByLateFollow() {
     HomeEndpoints<String> state = new HomeEndpoints<>();

@@ -244,7 +244,7 @@ export function decodeMonitor(value) {
         'Invalid/duplicate monitor device');
     seen.add(kind + ':' + id);
     check(
-        !u8(at + 3) && !u8(at + 11) && (latest || !(bits & 0x8000)) && (!fresh || known) &&
+        (expanded?u8(at+3)<=1:!u8(at+3)) && !u8(at + 11) && (latest || !(bits & 0x8000)) && (!fresh || known) &&
             (!(bits & 64) || (bits & 32)) && (!(bits & 512) || (bits & 256)),
         'Invalid device flags');
     if (known)
@@ -273,6 +273,7 @@ export function decodeMonitor(value) {
       heap: bits & 8 ? u32(at + 32) : null,
       gap: bits & 8 ? u32(at + 36) : null
     };
+    if(expanded&&(u8(at+3)&1))d.kitControls49=true;
     if (kind === 1) {
       Object.assign(d, {
         team: latest && !known ? null : (status >>> 13) & (expanded?15:7),
@@ -413,5 +414,6 @@ export function decodeMonitor(value) {
       ap: 'lasergame-' + kind + '-' + updateId
     };
   }
+  if(data.devices.some(d=>d.kind==='gun'&&d.id===data.mainPlayer&&d.online&&d.statusFresh&&d.kitControls49))data.kitControls49=true;
   return data;
 }

@@ -41,9 +41,21 @@ public class MainActivity extends Activity {
   private static final class ConnectionOptions {
     final ConnectionMode mode;
     final String origin;
+    final int expectedMain;
+    final int expectedHost;
+    final long expectedTerm;
     ConnectionOptions(ConnectionMode mode, String origin) {
+      this(mode,origin,0,0);
+    }
+    ConnectionOptions(ConnectionMode mode,String origin,int expectedMain,long expectedTerm) {
+      this(mode,origin,expectedMain,expectedMain,expectedTerm);
+    }
+    ConnectionOptions(ConnectionMode mode,String origin,int expectedHost,int expectedMain,long expectedTerm) {
       this.mode = mode;
       this.origin = origin;
+      this.expectedMain=expectedMain;
+      this.expectedHost=expectedHost;
+      this.expectedTerm=expectedTerm;
     }
   }
   private volatile ConnectionOptions connection = new ConnectionOptions(ConnectionMode.AUTO, null);
@@ -199,7 +211,7 @@ public class MainActivity extends Activity {
         if (!localEndpoint(network, ApiPolicy.originAddress(origin), 80))
           continue;
         home.pause();
-        return link.select(network, origin, 0, "gun");
+        return link.select(network, origin, options.expectedHost, "gun");
       }
     }
     for (Network network : connectivity.getAllNetworks())
@@ -207,7 +219,7 @@ public class MainActivity extends Activity {
           && !arena(connectivity.getLinkProperties(network))) {
         if (options.origin != null) {
           if (localEndpoint(network, ApiPolicy.originAddress(options.origin), 80))
-            return link.select(network, options.origin, 0, "home");
+            return link.select(network, options.origin, options.expectedHost, "home");
           continue;
         }
         home.resume();
@@ -216,7 +228,7 @@ public class MainActivity extends Activity {
           refreshDiscovery = false;
         }
         home.follow(network);
-        String origin = home.origin(network);
+        String origin = home.origin(network,options.expectedMain);
         if (origin != null && localEndpoint(network, ApiPolicy.originAddress(origin), 80))
           return link.select(network, origin, home.host(network, origin), "home");
         home.refresh(network);
@@ -270,7 +282,7 @@ public class MainActivity extends Activity {
       throw new ApiFailure("BUSY", "Refresh is already pending.");
     if (mode != connection.mode || !java.util.Objects.equals(origin, connection.origin) || refresh
         || !enabled) {
-      connection = new ConnectionOptions(mode, origin);
+      connection = new ConnectionOptions(mode, origin,options.has("mode")?0:connection.expectedHost,options.has("mode")?0:connection.expectedMain,options.has("mode")?0:connection.expectedTerm);
       connectionEpoch++;
       link.clear();
       controlProof = new ControlWire.Proof(-1, false);
@@ -281,6 +293,23 @@ public class MainActivity extends Activity {
       lastManualRefresh = now;
     connectionError = null;
     enabled = true;
+  }
+  private synchronized void configureMainFollow(String body) throws Exception {
+    JSONObject input=new JSONObject(body);
+    Object previous=input.opt("previousMain"),next=input.opt("mainPlayer"),oldTerm=input.opt("previousTerm"),newTerm=input.opt("mainTerm");
+    ControlWire.Proof old=ControlWire.Proof.snapshot(0,true,previous,oldTerm),wanted=ControlWire.Proof.snapshot(0,true,next,newTerm);
+    if(!old.enabled||!wanted.enabled||old.mainId==wanted.mainId||old.mainTerm==0xffffffffL||wanted.mainTerm!=old.mainTerm+1)
+      throw new ApiFailure("INVALID_MAIN_SCOPE","Invalid selected Main generation");
+    CachedReport cached=lastReport;
+    if(cached==null||!enabled||destroyed)throw new ApiFailure("NOT_CONNECTED","No prior Main report to scope rediscovery");
+    JSONObject report=new JSONObject(cached.json);
+    int observed=report.optInt("mainPlayer");long term=report.optLong("mainTerm");
+    if(!((observed==old.mainId&&term==old.mainTerm)||(observed==wanted.mainId&&term==wanted.mainTerm)))
+      throw new ApiFailure("MAIN_CHANGED","Main changed before rediscovery; selection was not repeated");
+    boolean gun="gun".equals(cached.route);
+    ConnectionMode mode=gun?ConnectionMode.GUN:ConnectionMode.HOME;
+    connection=new ConnectionOptions(mode,gun?cached.origin:null,gun?cached.host:wanted.mainId,wanted.mainId,wanted.mainTerm);connectionEpoch++;
+    link.clear();controlProof=new ControlWire.Proof(-1,false);home.pause();refreshDiscovery=true;connectionError=null;
   }
   private static String reportedSsid(JSONObject data, String route) {
     JSONObject wifi = data.optJSONObject("home".equals(route) ? "home" : "ap");
@@ -381,6 +410,12 @@ public class MainActivity extends Activity {
         link.clear();
         home.pause();
         reply(id, 200, "{}");
+        return;
+      }
+      if("/api/follow-main".equals(path)){
+        try{configureMainFollow(body);reply(id,200,"{\"queued\":true}");}
+        catch(ApiFailure failure){error(id,failure.code,failure.getMessage());}
+        catch(Exception failure){error(id,"INVALID_REQUEST","Invalid Main rediscovery scope");}
         return;
       }
       boolean connecting = "/api/connect".equals(path) || "/api/refresh".equals(path);
@@ -520,6 +555,9 @@ public class MainActivity extends Activity {
       if ("/api/devices".equals(endpoint)) {
         int host = validate(result);
         JSONObject data = new JSONObject(result.text);
+        ConnectionOptions selected=connection;
+        if(selected.expectedMain!=0&&(host!=selected.expectedHost||data.optInt("mainPlayer")!=selected.expectedMain||data.optLong("mainTerm")!=selected.expectedTerm))
+          throw new ApiFailure("MAIN_FOLLOW_PENDING","Waiting for the exact selected Main. Join its Gun Wi-Fi or check home Wi-Fi.");
         data.put("origin", ticket.origin);
         int pages = data.optInt("pages", 1);
         if (!MonitorWire.validJsonPages(pages) || data.optInt("page", 0) != 0)

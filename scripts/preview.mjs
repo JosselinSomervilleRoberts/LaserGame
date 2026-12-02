@@ -105,6 +105,8 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         return route();
       }
       check();
+      if(input.expectedHostPlayer!==undefined&&data.hostPlayer!==input.expectedHostPlayer)throw new ConnectionError('SOURCE_CHANGED','Discovered gun does not match the selected identity');
+      if(input.expectedMainTerm!==undefined&&(data.mainPlayer!==input.expectedHostPlayer||data.mainTerm!==input.expectedMainTerm))throw new ConnectionError('MAIN_FOLLOW_PENDING','Waiting for the exact selected Main generation');
       if(modern&&(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>15))throw new ConnectionError('INVALID_RESPONSE','Source did not report a valid gun identity');
       if(candidate.usb&&!candidate.claimedMain){
         data=await waitForUsbMain(candidate.usb,data,{active,timeoutMs:modern?8000:15000});check();
@@ -113,6 +115,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         candidate.claimedMain=true;
       }
       candidate.player=data.hostPlayer??hostPlayer;check();
+      candidate.expectedMainTerm=input.expectedMainTerm;candidate.expectedMainPlayer=input.expectedHostPlayer;
       if(candidate!==real){real?.usb?.close();real=candidate;++connectionGeneration;clearPoll();}
       candidate.diagnosticOnly=false;candidate.monitoringError=null;learn(data,candidate);return route();
     }catch(error){if(!reused)candidate?.usb?.close();throw error;}
@@ -163,7 +166,11 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
       job.promise=(source.usb?source.usb.request('/api/devices'):requestHost(source,'/api/devices')).then(result=>{
         if(real!==source||connectionGeneration!==epoch)throw new ConnectionError('SOURCE_CHANGED','Connection changed while reading reports');
         if(source.usb?.closed)throw new ConnectionError('USB_DISCONNECTED','USB connection closed; reconnect the gun');
-        learn(JSON.parse(result.text),source);
+        const data=JSON.parse(result.text);
+        if(source.expectedMainTerm!==undefined&&(data.hostPlayer!==source.player||data.mainPlayer!==source.expectedMainPlayer||data.mainTerm!==source.expectedMainTerm)){
+          source.controlReady43=false;throw new ConnectionError('MAIN_FOLLOW_PENDING','Waiting for the exact selected Main generation; controls remain unavailable');
+        }
+        learn(data,source);
         const paused=monitorPause();
         if(job.revision!==pollGeneration&&!paused)throw new ConnectionError('SOURCE_CHANGED','Game state changed while reading reports; wait for a fresh snapshot');
         if(job.revision===pollGeneration&&!paused){const at=now();pollCache={source,epoch,result,at,until:at+750};}
@@ -246,6 +253,19 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(path==='/api/ota/stop'&&modifying){try{reply(200,JSON.stringify(await updater.stop(JSON.parse(body))),'application/json');}catch(error){failure(409,error);}return;}
     if(path==='/api/ota/clear'&&modifying){try{reply(200,JSON.stringify(updater.clearFailures()),'application/json');}catch(error){failure(409,error);}return;}
     if(modifying&&updater.active()){failure(409,new ConnectionError('UPDATE_IN_PROGRESS','Finish the firmware update before changing connections or sending controls'));return;}
+    if(path==='/api/follow-main'&&modifying){
+      try{
+        if(commandBusy)throw new ConnectionError('COMMAND_PENDING','Finish the Main-selection request before rediscovery');
+        const input=JSON.parse(body),validId=id=>Number.isInteger(id)&&id>=1&&id<=15,validTerm=term=>Number.isInteger(term)&&term>=1&&term<=0xffffffff;
+        if(!validId(input.previousMain)||!validId(input.mainPlayer)||input.previousMain===input.mainPlayer||!validTerm(input.previousTerm)||input.previousTerm===0xffffffff||input.mainTerm!==input.previousTerm+1)throw new ConnectionError('INVALID_MAIN_SCOPE','Invalid selected Main generation');
+        if(!real||!((real.mainPlayer===input.previousMain&&real.mainTerm===input.previousTerm)||(real.mainPlayer===input.mainPlayer&&real.mainTerm===input.mainTerm)))throw new ConnectionError('SOURCE_CHANGED','Main changed before rediscovery; selection was not repeated');
+        const kind=real.kind;auto.stop();
+        if(kind==='gun'||kind==='usb'){
+          real.expectedMainPlayer=input.mainPlayer;real.expectedMainTerm=input.mainTerm;real.controlReady43=false;clearPoll();
+          reply(200,JSON.stringify(sourceInfo()),'application/json');
+        }else{disconnect();reply(200,JSON.stringify(auto.configure({mode:'home',origin:'',confirmReset:false,expectedHostPlayer:input.mainPlayer,expectedMainTerm:input.mainTerm,refresh:true})),'application/json');}
+      }catch(error){failure(409,error);}return;
+    }
     if(path==='/api/refresh'&&modifying){try{const input=body?JSON.parse(body):{};reply(200,JSON.stringify(auto.configure({...auto.options,confirmReset:input.confirmReset??auto.options.confirmReset,refresh:true})),'application/json');}catch(error){failure(409,error);}return;}
     if(commandBusy&&modifying&&['/api/connect','/api/refresh','/api/disconnect','/api/control','/api/match'].includes(path)){failure(409,new ConnectionError('COMMAND_PENDING','Finish the pending command before changing source'));return;}
     if(path==='/api/connect'&&modifying){

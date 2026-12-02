@@ -37,7 +37,7 @@ final class ApiPolicy {
         || ("POST".equals(method)
             && ("/api/connect".equals(path) || "/api/disconnect".equals(path)
                 || "/api/refresh".equals(path) || "/api/history".equals(path)
-                || "/api/presets".equals(path)));
+                || "/api/presets".equals(path) || "/api/follow-main".equals(path)));
   }
   static boolean allowedBinary(String path, String method) {
     return "POST".equals(method) && "/api/command".equals(path);

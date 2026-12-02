@@ -142,6 +142,12 @@ final class MonitorWire {
       reports.add(report);
     }
     result.put("devices", reports);
+    if(reports.stream().anyMatch(value->{
+      @SuppressWarnings("unchecked") Map<String,Object> device=(Map<String,Object>)value;
+      return "gun".equals(device.get("kind"))&&device.get("id").equals(result.get("mainPlayer"))
+          &&Boolean.TRUE.equals(device.get("online"))&&Boolean.TRUE.equals(device.get("statusFresh"))
+          &&Boolean.TRUE.equals(device.get("kitControls49"));
+    }))result.put("kitControls49",true);
     if (latest)
       validateSiblings(reports);
     List<Object> trace = new ArrayList<>(events);
@@ -157,7 +163,7 @@ final class MonitorWire {
   private static Map<String, Object> device(Frame f, int at, boolean modern, boolean latest) {
     boolean expanded=f.u8(3)==5;int players=expanded?15:9;
     int kind = f.u8(at), id = f.u8(at + 1), flags = f.u16(at + 4);
-    if (!identity(kind, id,players) || f.u8(at + 3) != 0 || f.u8(at + 11) != 0
+    if (!identity(kind, id,players) || (expanded?f.u8(at+3)>1:f.u8(at + 3) != 0) || f.u8(at + 11) != 0
         || !latest && (flags & 0x8000) != 0 || (bit(flags, 1) && !bit(flags, 14))
         || (bit(flags, 6) && !bit(flags, 5)) || (bit(flags, 9) && !bit(flags, 8)))
       throw invalid("device flags/identity");
@@ -177,6 +183,7 @@ final class MonitorWire {
         bit(flags, 2) ? f.u32(at + 24) : null, "drops", bit(flags, 2) ? f.u32(at + 28) : null,
         "heap", bit(flags, 3) ? f.u32(at + 32) : null, "gap",
         bit(flags, 3) ? f.u32(at + 36) : null);
+    if(expanded&&(f.u8(at+3)&1)!=0)result.put("kitControls49",true);
     if (gun) {
       result.put("team", latest && !known ? null : (status >>> 13) & (expanded?15:7));
       result.put("remainingMs", bit(flags, 7) ? f.u32(at + 40) : null);

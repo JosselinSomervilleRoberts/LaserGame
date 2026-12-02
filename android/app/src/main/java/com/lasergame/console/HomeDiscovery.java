@@ -60,6 +60,9 @@ final class HomeDiscovery {
   String origin(Network candidate) {
     return endpoints.first(candidate);
   }
+  String origin(Network candidate,int expectedHost) {
+    return endpoints.first(candidate,expectedHost);
+  }
   int host(Network candidate, String origin) {
     return endpoints.host(candidate, origin);
   }

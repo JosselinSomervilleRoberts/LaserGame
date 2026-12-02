@@ -48,6 +48,9 @@ final class HomeEndpoints<T> {
         ? endpoints.firstEntry().getValue()
         : null;
   }
+  synchronized String first(T candidate,int expectedHost) {
+    return expectedHost==0?first(candidate):Objects.equals(candidate,network)?endpoints.get(expectedHost):null;
+  }
   synchronized int host(T candidate, String origin) {
     if (!Objects.equals(candidate, network))
       return 0;
