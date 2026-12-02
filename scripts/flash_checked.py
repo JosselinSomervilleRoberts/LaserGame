@@ -69,7 +69,7 @@ def inspect_config(data, role):
             token = int.from_bytes(pair[6:10], "little")
             if pair[2] and (not pair[3] or not token):
                 raise ValueError("Incomplete target pairing transaction")
-            if any(int.from_bytes(pair[start:start + 4], "little") > (0x1ffff if legacy_pair else 0xfffff) for start in (10, 14)):
+            if any(int.from_bytes(pair[start:start + 4], "little") > (0x1ffff if legacy_pair else 0x1fffff) for start in (10, 14)):
                 raise ValueError("Invalid saved target state")
             if not pair[2] and any(pair[3:18]):
                 raise ValueError("Invalid empty target transaction")
@@ -134,18 +134,21 @@ def boot_check(output, identity, version):
         raise ValueError("Firmware reported a startup/storage error")
 
 
-def inspect_board(device, before, role, factory, bank_checkpoint):
-    def immutable(data):
-        if len(data) < 256:
-            return None
-        device_id = data[5]
-        if data[:5] == bytes([50] * 5) and 1 <= device_id <= 15 and data[30] == device_id:
-            return {"kind": "gun", "id": device_id}
-        prefix = bytes([50, 50, 50, 50, 80])
-        if (data[:5] == prefix and 1 <= device_id <= 254 and data[6:11] == prefix
-                and 1 <= data[11] <= 254 and data[11] != device_id and data[24] in (1, 2) and not data[25] % 16):
-            return {"kind": "target", "id": device_id, "position": "Front" if data[24] == 1 else "Back", "sibling": data[11]}
+def immutable_identity(data):
+    if len(data) < 256:
         return None
+    device_id = data[5]
+    if data[:5] == bytes([50] * 5) and 1 <= device_id <= 15 and data[30] == device_id:
+        return {"kind": "gun", "id": device_id}
+    prefix = bytes([50, 50, 50, 50, 80])
+    if (data[:5] == prefix and 1 <= device_id <= 254 and data[6:11] == prefix
+            and 1 <= data[11] <= 254 and data[11] != device_id and data[24] in (1, 2) and not data[25] % 16):
+        return {"kind": "target", "id": device_id, "position": "Front" if data[24] == 1 else "Back", "sibling": data[11]}
+    return None
+
+
+def inspect_board(device, before, role, factory, bank_checkpoint):
+    immutable = immutable_identity
     def identity(data):
         for kind in (role, "gun" if role == "target" else "target"):
             try:
@@ -201,7 +204,7 @@ def inspect_board(device, before, role, factory, bank_checkpoint):
     legacy = []
     if canonical is None:
         for address in (0xfb000, 0x1fb000, 0x7b000, 0x3b000):
-            block = bytes(device.read_flash(address, EEPROM_BYTES)); candidate = identity(block)
+            block = bytes(device.read_flash(address, EEPROM_BYTES)); candidate = immutable(block)
             bank_checkpoint(block, factory, f"legacy-{address:x}")
             if candidate:
                 legacy.append({"address": hex(address), **candidate, "factoryHue": block[25] if candidate["kind"] == "target" else None})
@@ -217,7 +220,103 @@ def inspect_board(device, before, role, factory, bank_checkpoint):
             "savedGun": canonical[17] if canonical is not None and actual_role == "target" and canonical[12:17] == bytes([50] * 5) and 1 <= canonical[17] <= 15 else None}
 
 
-def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800, expected_id=None, inspect_only=False, bank_checkpoint=lambda *_: None):
+def target_provision_config(plan):
+    keys = {"factory", "id", "sibling", "position", "hue", "main", "term", "channel"}
+    if not isinstance(plan, dict) or set(plan) != keys:
+        raise ValueError("Explicit target provisioning plan is incomplete")
+    limits = {"id": (1, 254), "sibling": (1, 254), "hue": (0, 240), "main": (1, 15), "term": (1, 0xffffffff), "channel": (1, 13)}
+    if any(type(plan[key]) is not int or not low <= plan[key] <= high for key, (low, high) in limits.items()):
+        raise ValueError("Invalid provisioning field range")
+    if plan["id"] == plan["sibling"] or plan["hue"] % 16 or plan["position"] not in ("Front", "Back") or not isinstance(plan["factory"], str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", plan["factory"]):
+        raise ValueError("Invalid target provisioning identity")
+    data = bytearray(256); prefix = bytes([50, 50, 50, 50, 80])
+    data[:6] = prefix + bytes([plan["id"]]); data[6:12] = prefix + bytes([plan["sibling"]])
+    data[24] = 1 if plan["position"] == "Front" else 2; data[25] = plan["hue"]
+    data[32:34] = bytes([80, 2]); data[54] = checksum(data[32:54]); data[55] = data[54] ^ 0xa7
+    data[232:239] = bytes([76, 1, plan["main"]]) + plan["term"].to_bytes(4, "little")
+    check = 0x5a
+    for value in data[232:239]: check ^= value
+    data[239] = check
+    data[240:247] = bytes([76, 71, 1, data[24] + 1, plan["id"], 80, 0])
+    check = 0xa7
+    for value in data[240:247]: check ^= value
+    data[247] = check; data[248] = plan["channel"]
+    inspect_config(bytes(data) + bytes([255]) * (4096 - len(data)), "target")
+    return bytes(data)
+
+
+def spi_wait(device, timeout=2):
+    deadline = time.monotonic() + timeout
+    while device.run_spiflash_command(0x05, read_bits=8) & 1:
+        if time.monotonic() >= deadline:
+            raise ValueError("SPI flash operation timed out; no automatic retry")
+        time.sleep(.002)
+
+
+def spi_write_enable(device):
+    spi_wait(device); device.run_spiflash_command(0x06)
+    if not device.run_spiflash_command(0x05, read_bits=8) & 2:
+        raise ValueError("SPI flash write enable failed")
+
+
+def spi_program(device, address, data):
+    offset = 0
+    while offset < len(data):
+        count = min(60, 256 - ((address + offset) % 256), len(data) - offset)
+        chunk = data[offset:offset + count]
+        if any(value != 255 for value in chunk):
+            spi_write_enable(device)
+            device.run_spiflash_command(0x02, (address + offset).to_bytes(3, "big") + chunk)
+            spi_wait(device)
+        offset += count
+    if bytes(device.read_flash(address, len(data))) != data:
+        raise ValueError("Provisioning write did not verify; no automatic retry")
+
+
+def provision_blank_target(device, before, factory, plan, bank_checkpoint):
+    payload = target_provision_config(plan)
+    if len(before) != EEPROM_BYTES:
+        raise ValueError("Incomplete blank-board checkpoint")
+    if factory.lower() != plan["factory"].lower():
+        raise ValueError("Provisioning factory MAC mismatch; no configuration written")
+    if not (all(value == 0 for value in before[:256]) or all(value == 255 for value in before[:256])):
+        raise ValueError("Provisioning requires a blank identity, not an existing configuration")
+    state = inspect_board(device, before, "target", factory, bank_checkpoint)
+    if not all(bank["erased"] for bank in state["banks"].values()) or state["legacyCandidates"] or state["identity"]:
+        raise ValueError("Existing or unknown configuration must be recovered, not provisioned")
+    legacy = bytes(device.read_flash(0x3f9000, 4096)); bank_checkpoint(legacy, factory, "preserved-legacy")
+    if immutable_identity(legacy):
+        raise ValueError("Preserved legacy sector contains an existing identity requiring recovery")
+    if legacy[:4] == b"LGCF":
+        raise ValueError("Preserved legacy journal requires inspection before provisioning")
+    chip = device.chip_id()
+    header = bytearray([255] * 32); header[:8] = b"LGCF" + bytes([1, payload[24] + 1, 0, 0])
+    header[8:12] = chip.to_bytes(4, "little"); header[12:16] = (1).to_bytes(4, "little")
+    header[16:20] = zlib.crc32(payload).to_bytes(4, "little")
+    header[20:24] = zlib.crc32(header[:20]).to_bytes(4, "little")
+    header[24:28] = (0x314e574f).to_bytes(4, "little")
+    device.flash_begin(0, 0)  # Stub SPI unlock with erase size zero, never sector erase.
+    spi_program(device, 0x3f8000, bytes(header[:28])); spi_program(device, 0x3f8020, payload)
+    expected_bank = bytes(header) + payload + bytes([255]) * (4096 - 32 - len(payload))
+    if bytes(device.read_flash(0x3f8000, 4096)) != expected_bank:
+        raise ValueError("Inactive journal did not verify before completion")
+    spi_program(device, 0x3f801c, (0x31544957).to_bytes(4, "little"))
+    expected_bank = expected_bank[:28] + (0x31544957).to_bytes(4, "little") + expected_bank[32:]
+    if bytes(device.read_flash(0x3f8000, 4096)) != expected_bank:
+        raise ValueError("Completed journal did not verify; mirror unchanged")
+    bank_checkpoint(expected_bank, factory, "provisioned-A")
+    spi_write_enable(device)
+    device.run_spiflash_command(0x20, EEPROM_ADDRESS.to_bytes(3, "big")); spi_wait(device, 5)
+    if bytes(device.read_flash(EEPROM_ADDRESS, 4096)) != bytes([255]) * 4096:
+        raise ValueError("Mirror erase did not verify; verified journal retained")
+    after = payload + before[256:]; spi_program(device, EEPROM_ADDRESS, after)
+    if bytes(device.read_flash(0x3f8000, 4096)) != expected_bank or bytes(device.read_flash(0x3fa000, 4096)) != bytes([255]) * 4096 or bytes(device.read_flash(0x3f9000, 4096)) != legacy:
+        raise ValueError("Preserved configuration sector changed")
+    bank_checkpoint(after, factory, "provisioned-mirror")
+    return after, legacy
+
+
+def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800, expected_id=None, inspect_only=False, bank_checkpoint=lambda *_: None, provision=None):
     version = validate_image(image, role)
     device = tool.ESP8266ROM(connection, 115200)
     device.connect()
@@ -228,6 +327,16 @@ def flash_session(tool, connection, role, image, checkpoint, capture, notify=lam
         raise ValueError("This layout requires a verified 4-MB ESP8266")
     device.flash_set_parameters(0x400000)
     before = bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES))
+    preserved_legacy = provisioned_bank = None
+    if provision is not None:
+        if role != "target" or inspect_only:
+            raise ValueError("Provisioning is target-only and cannot be read-only inspection")
+        if expected_id is not None and expected_id != provision["id"]:
+            raise ValueError("Provisioning and expected identity disagree; no configuration written")
+        checkpoint(before, factory, None)
+        if baud != 115200: device.change_baud(baud)
+        before, preserved_legacy = provision_blank_target(device, before, factory, provision, bank_checkpoint)
+        provisioned_bank = bytes(device.read_flash(0x3f8000, 4096))
     if inspect_only:
         checkpoint(before, factory, None)
         report = inspect_board(device, before, role, factory, bank_checkpoint)
@@ -239,8 +348,9 @@ def flash_session(tool, connection, role, image, checkpoint, capture, notify=lam
     identity = inspect_config(before, role)
     if expected_id is not None and identity["id"] != expected_id:
         raise ValueError(f"Expected {role} {expected_id}, found {identity['id']}; no firmware written")
-    checkpoint(before, factory, identity)
-    state = inspect_board(device, before, role, factory, bank_checkpoint)
+    if provision is None:
+        checkpoint(before, factory, identity)
+    state = inspect_board(device, before, role, factory, bank_checkpoint if provision is None else lambda *_: None)
     if not state["configurationValid"] or state["identity"] != identity:
         raise ValueError("Unknown or inconsistent configuration journals; no firmware written")
     print(json.dumps({"stage": "identified", "factory": factory, **identity}), flush=True)
@@ -259,6 +369,8 @@ def flash_session(tool, connection, role, image, checkpoint, capture, notify=lam
     after = bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES))
     if before != after:
         raise ValueError("Configuration changed in bootloader; no normal boot attempted")
+    if preserved_legacy is not None and (bytes(device.read_flash(0x3f8000, 4096)) != provisioned_bank or bytes(device.read_flash(0x3f9000, 4096)) != preserved_legacy or bytes(device.read_flash(0x3fa000, 4096)) != bytes([255]) * 4096):
+        raise ValueError("Preserved sectors changed before boot")
     print(json.dumps({"stage": "configuration_verified_before_boot", **identity}), flush=True)
     device.hard_reset()  # The only transition from bootloader to normal firmware.
     connection.baudrate = 115200
@@ -276,7 +388,16 @@ def main():
     parser.add_argument("--role", choices=("gun", "target"), required=True)
     parser.add_argument("--expected-id", type=int, help="Refuse to program a different stored device ID")
     parser.add_argument("--inspect-only", action="store_true", help="Read identity/configuration journals without writing flash; leave the board in the bootloader")
+    parser.add_argument("--provision-target", type=Path, help="Explicit JSON identity plan for a verified blank target")
+    parser.add_argument("--confirm-provision", action="store_true", help="Confirm first-time target identity creation")
     args = parser.parse_args()
+    provision = None
+    if args.provision_target:
+        if not args.confirm_provision or args.role != "target" or args.inspect_only:
+            raise ValueError("Target provisioning requires explicit confirmation")
+        provision = json.loads(args.provision_target.read_text()); target_provision_config(provision)
+        if args.expected_id is not None and args.expected_id != provision["id"]:
+            raise ValueError("Provisioning and expected identity disagree")
     if args.expected_id is not None and not 1 <= args.expected_id <= (15 if args.role == "gun" else 254):
         raise ValueError("Invalid expected device ID")
     import serial
@@ -341,7 +462,7 @@ def main():
 
     try:
         flash_session(esptool, connection, args.role, image, checkpoint, capture, notify,
-                      expected_id=args.expected_id, inspect_only=args.inspect_only, bank_checkpoint=bank_checkpoint)
+                      expected_id=args.expected_id, inspect_only=args.inspect_only, bank_checkpoint=bank_checkpoint, provision=provision)
     finally:
         connection.close()
 

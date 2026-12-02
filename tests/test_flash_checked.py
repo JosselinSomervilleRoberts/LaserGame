@@ -126,6 +126,20 @@ class FakeTool:
 
 
 class FlashCheckedTests(unittest.TestCase):
+    def test_target_pair_state_accepts_low_power_but_rejects_unknown_bits(self):
+        plan = {"factory": "e8:db:84:98:6e:40", "id": 21, "sibling": 22,
+                "position": "Front", "hue": 224, "main": 7, "term": 13, "channel": 11}
+        data = bytearray(uploader.target_provision_config(plan)) + bytearray([255] * 3840)
+        data[34:36] = bytes([1, 7])
+        data[38:42] = (123).to_bytes(4, "little")
+        for state, allowed in ((1 << 20, True), (1 << 21, False)):
+            data[42:46] = state.to_bytes(4, "little")
+            data[54] = uploader.checksum(data[32:54]); data[55] = data[54] ^ 0xa7
+            if allowed:
+                self.assertEqual(uploader.inspect_config(data, "target")["id"], 21)
+            else:
+                with self.assertRaises(ValueError): uploader.inspect_config(data, "target")
+
     def test_current_feature_markers_do_not_hide_or_fabricate_a_normal_boot(self):
         identity = {"kind": "target", "id": 21, "position": "Front", "sibling": 22}
         marker = b"LaserGame target 4.9 protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 ID=21 position=1 sibling=22 gun=0\n"
