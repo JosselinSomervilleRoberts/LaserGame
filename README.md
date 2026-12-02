@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.9, Android console 1.20 and macOS shell 1.10. Deployment and
+Current code is firmware 4.10, Android console 1.21 and macOS shell 1.11. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -48,6 +48,14 @@ Main and Admin are the same role. Any gun can become Main; the initial
 `LASERGAME_HOST_PLAYER` setting is only a migration default.
 Charging or flashing a gun does not promote it.
 
+4.10 returning guns listen for Main before claiming their cached role. Fresh
+application reports renew a ten-second lease; idle guns attempt a paced election
+after ten seconds without Main. Claims tell other guns to follow. Active-game
+ownership is frozen, including after reports expire; only a validated terminal
+descriptor clears that fence. OTA also freezes election. Radio partitions can
+still isolate two established Mains; this is not global consensus across an
+unreachable network.
+
 The ESP8266 has one radio. Idle equipment discovers the game channel;
 an active game keeps its channel if home Wi-Fi becomes unavailable.
 Internet on the laptop works through the home-network route, USB debug,
@@ -55,10 +63,10 @@ Ethernet or a second Wi-Fi adapter. Gun Wi-Fi itself has no internet.
 
 ## Pair and play
 
-4.9 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
+4.10 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
 teams, IDs 0–15. Existing physical IDs/names are not renumbered. IR remains
 14 bits with the same 68-ms command and 80-ms minimum firing interval.
-Main, every participating gun and both targets must run 409. Use an explicitly
+Main, every participating gun and both targets must run 410. Use an explicitly
 selected Main in IDs 1–9 for the first upgrade of old assembled equipment;
 old boards cannot accept Main IDs 10–15. Afterwards any of the 15 guns can
 be Main and still play. The registry holds 48 boards (45 kit devices + 3 spares).
@@ -100,6 +108,15 @@ after an ambiguous reply. **Make Main** in a gun's settings journals that gun's
 new role, then follows its exact new generation. Home Wi-Fi rediscovers it;
 on arena Wi-Fi, join the selected gun's AP if prompted. No game starts or
 silent network switch is part of either action. Both require `kitControls49`.
+
+The header's **Low power on/off** is a confirmed lobby operation. It turns off
+every controlled target LED and IR reception, and quiets gun lighting, display
+backlight and audio. Heartbeats slow to 2.5 seconds, presence to 3 seconds and
+health samples to 30 seconds. Wi-Fi stays awake so OTA remains available; this
+is not deep sleep or a measured battery-life guarantee. Start requires Main and
+every selected gun/front/back to report 4.10 and known low-power Off. If an Off
+operation is partial, explicitly use Off again to repair unavailable reports;
+unknown state never counts as Off.
 Firmware 4.3 keeps editable seven-character player/team names and eight real
 RGB teams, IDs 0–7. Team 0 is PINK, not a special SOLO side. Apply a team before
 starting; team, name, colour and shared-rule edits can change during a round without
@@ -144,7 +161,7 @@ then compare Soft; use Confirmed unsafe to test the sensitivity/ghost-hit tradeo
 The demodulated receiver cannot measure carrier frequency. See the
 [controlled comparison and hardware checks](docs/bench-tests.md#ir49-comparison).
 
-Start requires Main, participant guns and both targets on 4.9 with confirmed
+Start requires Main, participant guns and both targets on 4.10 with confirmed
 settings.
 The laptop/app selects all online guns, including unready ones, and sends that
 exact mask. Main rejects the whole start
@@ -221,6 +238,11 @@ Scans expire in 8 seconds, association attempts in 15, with 20-second retries.
 A changed router channel still requires stopping the game before retuning.
 
 ## Update equipment
+
+For 4.10, include Main explicitly to bootstrap `mainLease410` and
+`lowPowerControl410`, then require its exact reboot/build and fresh full feed
+before receivers. All played kits need 410; IR14, decoder modes and persistent
+identity/profile sizes are unchanged. Old discovery/OTA remains available.
 
 For 4.9, explicitly include Main once to bootstrap `irTiming49`, verify its
 exact image/reboot and fresh full feed, then update the selected receivers.

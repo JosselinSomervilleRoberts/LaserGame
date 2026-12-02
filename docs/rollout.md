@@ -1,5 +1,53 @@
 # Deployment checks
 
+## 4.10 console release · 2026-12-02
+
+Android 1.21/code 22 passed unit tests (103, no failures), lint and assembly.
+All 14 packaged dashboard assets are byte-identical to this checkout and the
+import-closure check passed. The header contains Reset all kits and Low power
+on/off; idle reset gating has no persistent per-gun report warning. This is
+packaged-source verification, not a physical phone or low-power hardware test.
+
+[LaserGame-1.21.apk](https://drive.google.com/file/d/171ogxX5OBZzaP-AuNHf26kZH1ijp3HMS/view?usp=drivesdk)
+was uploaded to Drive and downloaded bytes were verified exactly: 247,446 bytes,
+SHA256 `f7587ba070136f677e395bf86b7fd862a3410906c1eef4296a6bec4cd5d81124`.
+Its signing certificate matches the previous 1.20 release:
+`2e9d6c2ca3b8ddc2094e030f673b6fe95d282c2cab1ae31caf5163f5214d2bb7`.
+The previous shared APK remains unchanged.
+
+macOS 1.11/code 11 was built, installed at the existing user Applications
+shortcut and passed strict signature verification. The running app/backend
+was not restarted during firmware rollout. Firmware deployment and actual
+USB recovery proofs are recorded separately; these app checks do not imply
+that all boards have received 4.10 or prove RF/IR range or wiring.
+
+## 4.10 USB recovery inspection · 2026-12-02
+
+The operator approved provisioning the connected board as Front Target21,
+sibling Back22. Its verified factory MAC is `E8:DB:84:98:6E:40`; the existing
+mirror has no valid target/gun identity, owner, token or typed record. Earlier
+inspection found erased A/B banks and no recoverable legacy identity. Two
+nonzero bytes in unused target padding (167/177, value64) meant the complete
+first256 bytes were not blank; the original guard rejected before programming.
+
+The scoped preservation path requires the exact factory and full mirror SHA256,
+preserves bytes96..231 and256..4095, and still rejects nonblank meaningful fields,
+occupied journals or recoverable legacy identity. Its new host tests cover
+padding preservation in the verified bank/mirror, checkpoint changes and
+nonblank identity/pairing/power/Main/update fields.
+
+The actual board then failed the exact checkpoint guard. Three repeated mirror
+reads on the same handle at115200 were inconsistent, even though each read's
+MD5 matched the stub's corresponding bytes. Programming was stopped: no target
+configuration or firmware was written, no normal application boot was attempted,
+and Target21 is not claimed recovered/provisioned. This is evidence of unstable
+board power/flash access, not proof of a particular broken component. Stable
+reads and a new inspection are required before attempting recovery again.
+
+Host verification passed552 JavaScript regressions and45 Python tests, including
+unstable-read rejection before programming/reset. These checks do not establish
+USB board health, IR/RF range, battery stability or complete fleet deployment.
+
 ## Thirteen-board update / dispatch-memory isolation · 2026-12-02
 
 The operator authorized the general upload fix, selected Main4 bootstrap and

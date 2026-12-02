@@ -29,6 +29,24 @@ validate the configuration journals before programming. Boot verification
 accepts bounded feature tokens while still requiring exact role/version/ID,
 target position/sibling and one normal boot.
 
+A genuinely blank target can be provisioned only with an explicit factory-bound
+JSON plan and `--provision-target PLAN --confirm-provision --expected-id ID`.
+The plan records factory MAC, ID, sibling, Front/Back, factory hue and current
+Main/generation/channel. Preflight requires real 4-MB flash, blank identity,
+erased A/B and no recoverable legacy identity. Bank A header/payload is verified
+before its final WIT1 marker; only then is the mirror replaced, preserving its
+bytes 256..4095. Bank B, 0x3f9000 and SDK sectors remain untouched. Programming,
+configuration checks and one normal boot reuse the same handle. This is not a
+recovery shortcut for a configured/unknown board and never uploads an initializer.
+
+An inspected blank target with nonblank unused bytes96..231 additionally needs
+`checkpointSha256`, the exact SHA256 of its complete4096-byte mirror, in that
+factory-bound plan. Those unused bytes are preserved in both the new bank and
+mirror; current target fields0..95 and232..255 must still be uniformly zero or
+erased. This does not relax erased-bank or legacy-recovery checks. Inconsistent
+repeated reads, including on the same serial handle, stop provisioning before
+any write: stabilize power/flash access and inspect again rather than force it.
+
 Stop games; connect exactly one board's NodeMCU **data USB**, not just its
 charger. Close USB debug and serial monitors. Keep power stable; avoid shooting
 or changing settings while equipment is being flashed.

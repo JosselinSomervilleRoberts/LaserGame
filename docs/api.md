@@ -1,4 +1,21 @@
-# Game API · 4.9
+# Game API · 4.10
+
+4.10 adds LGC4 operation 17: global target 0, expected revision 0, one boolean
+payload byte (On 1/Off 0). It is a Main-owned lobby transaction with a 6-second
+bound and exact persisted per-device ACKs. Partial/unknown replies never mean
+the whole fleet changed; a new explicit Off action can repair it. No automatic
+mutation replay occurs. Start requires Main and all selected gun/front/back
+boards on 410 with known low-power Off; unknown power state blocks readiness.
+OTA remains available while all controlled target LEDs/IR and gun backlight/
+audio/laser are off. Radios remain awake; this is not deep sleep.
+
+Current 410 LGM5 record byte 3 uses bit 0 kitControls49, bit 1 LP On and bit 2 LP Known.
+Readable `lowPower` is null until known/fresh, otherwise boolean. Old frames
+retain their previous fields/limits. Relay/image markers `mainLease410` and
+`lowPowerControl410` require an explicitly selected Main bootstrap and fresh
+exact image/reboot/full-feed recovery before receiver updates. No unselected
+Main is added. Active-game/OTA ownership cannot elect a replacement; idle
+ten-second lease/election details are in [the radio contract](protocol.md).
 
 The `kitControls49` tier keeps LGC4/LGM5 sizes and adds operations15/16.
 Operation15 has target0, expected revision0 and `[kind,id,idleHue]` (kind1 gun,
@@ -21,7 +38,7 @@ the selected gun retains its own terminal history while still requiring the
 same profile; an active candidate never promotes. A zero low CRC is valid.
 
 LGM5 record byte3 bit0 advertises fresh capability bit4 (`16`) for this tier;
-other record-byte3 bits remain zero. New controls require this proof, not the
+other record-byte3 bits remain zero before 410. New controls require this proof, not the
 409 version label. Explicitly selected Main bootstraps `kitControls49` before
 current images, with verified build/reboot/full-feed recovery. No unselected
 Main is added. Radio discovery/OTA for old assembled equipment remain intact.

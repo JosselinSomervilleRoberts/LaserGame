@@ -1,4 +1,38 @@
-# Radio contract v5 update envelope / firmware 4.9
+# Radio contract v5 update envelope / firmware 4.10
+
+## Current 4.10 additions
+
+Played Main/gun/front/back kits require 410. IR14, decoder modes, packet/profile
+limits and persistent identity sizes remain unchanged. Bootstrap only an
+explicitly selected Main via `mainLease410`/`lowPowerControl410`; exact build,
+reboot and fresh full feed precede receivers. Bounded plain 12-byte discovery/
+OTA replies remain for old assembled boards, not old-game fallbacks.
+
+Actual accepted Main Kit reports renew a ten-second lease. Returning cached
+Mains listen first; idle candidates are paced 125 ms per ID after ten seconds
+without Main. A stale higher saved counter requests a same-owner renewal via
+read-only probe 159 (session 0x4e10), rather than immediately becoming Main.
+MainClaim session 0x4c10 uses mature/busy/explicit flags 1/2/4. Active descriptors,
+observed playing state and OTA freeze owner/generation. The observed-round fence
+survives report expiry and clears only on validated current-Main terminal intent.
+Explicit lobby handoff remains supported. RF partitions cannot guarantee one
+global owner between unreachable established Mains.
+
+Low-power command 160, persisted ACK 161 and state report 162 retain 12-byte frames.
+Command/state session is 0x5010; value is ticket24<<8 plus On 0/1, term is captured
+Main generation. Role and LP receipt commit together before ACK. The 20-byte
+receipt uses target 76..95/gun 1096..1115; no heartbeat writes. Exact duplicates
+do not replay writes. Main's fleet transaction is bounded to 6 seconds; unresolved
+Off proofs remain visible and block selected Start. State reports do not refresh
+presence, and stale Off reports cannot override the expected ticket.
+
+LP disables target IR and all controlled target LEDs, plus gun backlight/audio/
+laser/blue. Wi-Fi remains awake and OTA accessible. LP heartbeat is 2.5 seconds,
+link deadline 8 seconds, Kit/presence 3 seconds and health 30 seconds. Target state
+bit 20 carries actual LP; ordinary owner pings cannot clear it. Internal registry
+capability bits 6/7 hold On/known without growing 48 records; wire capabilities stay
+within 0..31. LGM5 record byte 3 bits 1/2 carry On/known, bit 0 remains kitControls49.
+Unknown state is null, never Off. Start needs complete 410 kits with known Off.
 
 ## Current 4.9 additions
 
