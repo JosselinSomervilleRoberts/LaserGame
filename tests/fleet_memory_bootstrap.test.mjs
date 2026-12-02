@@ -44,6 +44,18 @@ test('health-scope hotfix bootstraps only an explicitly selected Main, not a mat
     assert.deepEqual(updater.status().devices.map(d=>d.id),supported?[1,9]:[9,1]);
   }
 });
+test('target-only batches require the checked gun uploader tier without changing the target image or adding Main',async()=>{
+  const devices=[{kind:'gun',id:9},{kind:'target',id:3}].map(d=>({...d,online:true,protocol:5,playing:false,firmwareCode:409,updateReady:true,sharedUpdateReady:true,controlReady:true}));
+  for(const supported of [false,true]){
+    const updater=new FleetUpdater({image:kind=>({path:kind,firmwareCode:409,buildIdentity:true,dispatchMemory49:kind==='gun'}),read:()=>Buffer.alloc(4096,233)});
+    updater.snapshot=async()=>({hostPlayer:9,mainPlayer:9,mainTerm:10,devices});
+    updater.readRelay=async()=>({mainPlayer:9,mainTerm:10,buildIdentity:true,targetBuildIdentity:true,relayFirstBody:true,fleetMemoryV2:true,relayFailureReport:true,runtimeMemoryV3:true,arena15V1:true,scopedTelemetryV2:true,dispatchMemory49:supported});
+    updater.selectedBuilds=async()=>({builds:[]});updater.run=async()=>{updater.job.state='complete';};
+    const input={confirmed:true,password:'test-password',keys:['target:3']};
+    if(!supported){await assert.rejects(updater.start(input),{code:'BUILD_IDENTITY_REQUIRED'});assert.equal(updater.job,null);}
+    else{await updater.start(input);assert.equal(updater.job.bootstrapMain,false);assert.equal(updater.job.dispatchMemory49Required,true);assert.deepEqual(updater.job.devices.map(d=>d.kind+':'+d.id),['target:3']);}
+  }
+});
 test('selected 4.9 Main must recover its IR/health decoder proof before any receiver cache or dispatch',async()=>{
   for(const feature of ['irTiming49','healthScope49','dispatchMemory49'])for(const recovered of [false,true]){
     const devices=[{kind:'gun',id:9},{kind:'target',id:3}].map(d=>({...d,online:true,protocol:5,playing:false,firmwareCode:409,updateReady:true,sharedUpdateReady:true,controlReady:true}));

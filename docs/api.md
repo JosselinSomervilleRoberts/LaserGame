@@ -349,7 +349,8 @@ uses `/api/relay?scope=1` for receiver preflight, explicit-busy rechecks and
 progress. This reply is below512 bytes and retains Main/generation, job token,
 receiver identity, progress and reboot evidence; cache/image/capability recovery
 still uses full status and a fresh full feed. An explicitly selected Main must
-bootstrap this tier before newer gun images;409 alone is not proof.
+bootstrap this tier before current images, including target-only batches which
+check the normal gun image's uploader requirement;409 alone is not proof.
 
 After all response bytes are copied into TCP, producer bodies, retained headers
 and the image's1024-byte workspace release immediately, without waiting for ACK.

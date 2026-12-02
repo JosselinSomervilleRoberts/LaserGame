@@ -197,6 +197,10 @@ export class FleetUpdater {
         images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,buildIdentity:manifest.buildIdentity===true});
       }
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
+      // This is a Main/HTTP capability, not a target decoder marker. A target-
+      // only batch still needs the uploader tier from the checked Main image.
+      const dispatchMemory49Required=images.some(image=>image.dispatchMemory49)||
+        images.some(image=>image.kind==='target'&&image.firmwareCode>=409)&&this.image('gun').dispatchMemory49===true;
       const sourceFirmware=hostFirmware(data),modernImages=images.some(image=>image.firmwareCode>=403);
       if(recovery>9&&sourceFirmware<408)
         throw new ConnectionError('UPGRADE_MAIN_FIRST','Upgrade the selected Main before recovering gun IDs above 9; the old decoder rejects them');
@@ -217,7 +221,7 @@ export class FleetUpdater {
         if(images.some(image=>image.firmwareCode>=408)&&(report?.arena15V1!==true||report?.scopedTelemetryV2!==true))buildBootstrap=true;
         if(images.some(image=>image.irTiming49)&&report?.irTiming49!==true)buildBootstrap=true;
         if(images.some(image=>image.healthScope49)&&report?.healthScope49!==true)buildBootstrap=true;
-        if(images.some(image=>image.dispatchMemory49)&&report?.dispatchMemory49!==true)buildBootstrap=true;
+        if(dispatchMemory49Required&&report?.dispatchMemory49!==true)buildBootstrap=true;
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
@@ -225,6 +229,7 @@ export class FleetUpdater {
       const knownBuilds=images.some(image=>image.buildIdentity)&&!buildBootstrap?await this.selectedBuilds({hostPlayer:data.mainPlayer,term:data.mainTerm},password,plan,images,data.devices):null;
       this.job={state:'caching',phase:migrationPending||repair||plan.length===1&&plan[0].kind==='gun'&&plan[0].id===data.mainPlayer?'main':'receivers',bootstrapMain:migrationPending,repairMain:repair,repairFlashToken:data.repairReport?.lastFlashToken,hostPlayer:data.mainPlayer,term:data.mainTerm,sourceFirmware,expectedMainFirmware,migrationPending,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       this.job.bootstrapMain=migrationPending||buildBootstrap;
+      this.job.dispatchMemory49Required=dispatchMemory49Required;
       this.job.jobId=randomInt(1,0xffffffff);
       this.job.probeCache=input.probeCache===true;
       if(knownBuilds&&!repair){
@@ -442,7 +447,7 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed IR timing and settled-score reports');
         if(images.some(image=>image.healthScope49)&&verified.report.healthScope49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed post-reboot metadata preservation');
-        if(images.some(image=>image.dispatchMemory49)&&verified.report.dispatchMemory49!==true)
+        if(this.job.dispatchMemory49Required&&verified.report.dispatchMemory49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed dispatch memory isolation');
         if(images.some(image=>image.buildIdentity)&&this.job.devices.slice(1).some(d=>d.state!=='skipped')){
           const pending=this.job.devices.slice(1).filter(d=>d.state!=='skipped');
