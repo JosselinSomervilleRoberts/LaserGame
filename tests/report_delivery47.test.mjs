@@ -107,8 +107,9 @@ test('settled-credit proofs are monotonic at one event revision and do not decla
 using namespace lasergame;
 int main(){
  CreditDelivery47 c;ScoreLedger ledger;GameRules rules;ledger.reset(7);assert(ledger.award(1,1,true,false,rules));
- assert(!c.pending(ledger,2));c.maySend(true,7,1000);assert(c.pending(ledger,2));RadioReport47 report;
+ assert(c.pending(ledger,2));assert(!c.maySend(false,7,1000)&&c.pending(ledger,2));c.maySend(true,7,1000);assert(c.pending(ledger,2));RadioReport47 report;
  assert(c.next(7,1,1,100,1,1000,report));assert(c.acknowledge(gunMac(1),creditAck47(2,report),2,report));assert(!c.pending(ledger,2));
+ assert(!c.maySend(false,7,13000)&&!c.pending(ledger,2));c.reset();assert(c.pending(ledger,2)); // Reboot loses receipt proof, not the ledger.
  Fleet f;f.receive(gunMac(2),Packet(Telemetry,0).inSession(7),1000);
  auto pending=statsReport47(7,0,0,1,0,1,true,8,true);assert(f.receiveStats47(gunMac(2),pending,1000));
  assert(f.creditPending49(7,2));auto settled=pending;profileWrite32(settled.extra+4,profileRead32(settled.extra+4)&~0x2000000u);

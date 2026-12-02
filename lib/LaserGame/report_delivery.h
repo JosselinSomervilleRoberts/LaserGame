@@ -72,9 +72,10 @@ class CreditDelivery47 {
     return match&&activeSeen&&!elapsed(now,activeAt,12000); // Two bounded bursts, including the cooldown.
   }
   bool pending(const ScoreLedger& ledger,uint8_t self)const{
-    if(!activeSeen||round!=ledger.match())return false;
+    // ACK receipts are RAM-only. A reboot or closed send window is not proof
+    // that another gun persisted our last earned-credit revision.
     for(uint8_t id=1;id<=kPlayers;++id)if(id!=self){const auto revision=ledger.given(id).revision;
-      if(revision&&entries[id-1].acked!=revision)return true;
+      if(revision&&(round!=ledger.match()||entries[id-1].acked!=revision))return true;
     }
     return false;
   }
