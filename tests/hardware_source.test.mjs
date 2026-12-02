@@ -48,9 +48,11 @@ test('4.2 removes return helpers and leaves retired EEPROM bytes untouched',()=>
   assert.doesNotMatch(validation,/baseReturnAllowed|baseReturnIndex/);
   assert.match(gun,/constexpr uint8_t kAliveValue42 = 1/);
 });
-test('factory identity capture is attempted before logical setup, never retried from a configured MAC',()=>{
+test('factory identity capture reads OTP once before logical setup, not a configured interface MAC',()=>{
   const radio=readFileSync(new URL('../lib/LaserGame/radio.h',import.meta.url),'utf8');
+  const metadata=readFileSync(new URL('../lib/LaserGame/hardware_metadata42.h',import.meta.url),'utf8');
   assert.ok(radio.indexOf('if(!factoryCaptured)')<radio.indexOf('wifi_set_macaddr(STATION_IF'));
   assert.match(radio,/factoryCaptured=true/);
-  assert.match(radio,/!isGun\(candidate\)&&!isTarget\(candidate\)/);
+  assert.match(radio,/factoryMacFromOtp49\(READ_PERI_REG/);
+  assert.match(metadata,/isGun\(candidate\)\|\|isTarget\(candidate\)/);
 });
