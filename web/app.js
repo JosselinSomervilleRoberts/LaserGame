@@ -368,7 +368,8 @@ function mainFollowReport(scope,selectedMain,snapshot){
 }
 async function resetAllKits(){
   if(byId('resetKits').disabled)return;
-  const scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm},done=[];
+  const scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,
+    ...(meta.meta?.descriptorKnown===true?{gameId:meta.meta.gameId}:{})},done=[];
   let plan;try{plan=kitResetPlan(devices,scope.mainPlayer,dataMode==='demo'?408:409);}catch(error){byId('resetKitsStatus').textContent=error.message;return;}
   const offline=devices.filter(d=>!d.online&&['gun','target'].includes(d.kind)).map(d=>(d.kind==='gun'?'G':'T')+d.id);
   if(!confirm('Reset '+plan.length+' online devices and forget their gun–target pairings? IDs, physical siblings, names and history stay unchanged.'+(offline.length?' Offline devices stay unchanged: '+offline.join(', '):'')))return;

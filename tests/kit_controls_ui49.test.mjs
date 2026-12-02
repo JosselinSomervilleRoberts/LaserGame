@@ -49,12 +49,13 @@ test('reset confirmation cancels stale intent and never resets a device which jo
   const joined=context();joined.c.confirm=()=>{joined.c.devices.push(gun(3));return true;};await joined.c.resetAllKits();assert.equal(joined.calls.length,4);assert(!joined.calls.some(call=>call.parameters.deviceId===3));assert.equal(joined.calls.at(-1).parameters.deviceId,1);
 });
 test('reset stops on missing/ambiguous ACK, elapsed deadline, source change and late dropout without replay',async()=>{
-  for(const variant of ['timeout','scope','deadline','dropout']){
-    const h=context();let posts=0;h.c.requestPacked=async(kind,parameters)=>{h.calls.push({kind,parameters});posts++;
+  for(const variant of ['timeout','scope','deadline','dropout','game']){
+    const h=context();if(variant==='game')h.c.meta.meta={descriptorKnown:true,gameId:'before',gameEnded:true};let posts=0;h.c.requestPacked=async(kind,parameters)=>{h.calls.push({kind,parameters});posts++;
       if(variant==='timeout'&&posts===2)throw new Error('Lost reply');
       if(variant==='scope'&&posts===1)h.c.meta.mainTerm++;
       if(variant==='deadline'&&posts===1)h.setClock(30000);
       if(variant==='dropout'&&posts===1)h.c.devices.find(d=>d.id===5).online=false;
+      if(variant==='game'&&posts===1)h.c.meta.meta.gameId='after';
       return {status:200,revision:10};};
     await h.c.resetAllKits();assert.equal(posts,variant==='timeout'?2:1);assert.match(h.c.byId('resetKitsStatus').textContent,/Remaining were not retried/);assert.equal(h.c.busy,false);
   }
