@@ -19,6 +19,7 @@ test('image response retains headers/body on zero and partial TCP writes, counts
   const source=readFileSync('lib/LaserGame/retained_response.h','utf8').replace('#pragma once','').replace('#include <ESPAsyncWebServer.h>','');
   mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_retained_response','-'],{input:`
 #include <cassert>
+#include <stdint.h>
 #include <cstring>
 #include <string>
 #include <algorithm>
