@@ -60,13 +60,29 @@ def gun48():
     return data
 
 
+def journal(data, generation=1, chip=0x040506, schema=None, size=256):
+    block = bytearray([255] * 4096)
+    block[:32] = bytes(32)
+    block[:4] = b"LGCF"
+    block[4] = schema if schema is not None else (1 if size == 256 else 2)
+    block[5] = 1 if data[4] == 50 else data[24] + 1
+    if block[4] != 1:
+        struct.pack_into("<H", block, 6, size)
+    block[32:32 + size] = data[:size]
+    struct.pack_into("<III", block, 8, chip, generation, zlib.crc32(block[32:32 + size]))
+    struct.pack_into("<III", block, 20, zlib.crc32(block[:20]), 0x314e574f, 0x31544957)
+    return bytes(block)
+
+
 class FakeTool:
-    def __init__(self, memory=None):
+    def __init__(self, memory=None, banks=None, legacy=None):
         self.events = []
         self.memory = config() if memory is None else memory
         self.bad_hash = self.corrupt_config = False
         self.flash_size = 22
         self.link = SimpleNamespace(baudrate=115200)
+        self.banks = banks or {}
+        self.legacy = legacy or {}
 
     def ESP8266ROM(self, link, baud):
         assert link is self.link and baud == 115200
@@ -76,11 +92,20 @@ class FakeTool:
     def connect(self): self.events.append("enter_bootloader")
     def run_stub(self): self.events.append("ram_stub"); return self
     def read_mac(self): return (1, 2, 3, 4, 5, 6)
+    def chip_id(self): return 0x040506
     def flash_id(self): return self.flash_size << 16
     def flash_set_parameters(self, size): assert size == 0x400000
     def change_baud(self, baud): self.events.append(f"baud_{baud}")
 
     def read_flash(self, address, size):
+        if address in (0x3f8000, 0x3fa000):
+            assert size == 4096
+            self.events.append("journal_read")
+            return self.banks.get(address, bytes([255]) * size)
+        if address in (0xfb000, 0x1fb000, 0x7b000, 0x3b000):
+            assert size == 4096
+            self.events.append("legacy_read")
+            return self.legacy.get(address, bytes([255]) * size)
         assert address == 0x3fb000 and size == 4096
         self.events.append("configuration_read")
         return self.memory
@@ -101,6 +126,136 @@ class FakeTool:
 
 
 class FlashCheckedTests(unittest.TestCase):
+    def test_current_feature_markers_do_not_hide_or_fabricate_a_normal_boot(self):
+        identity = {"kind": "target", "id": 21, "position": "Front", "sibling": 22}
+        marker = b"LaserGame target 4.9 protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 ID=21 position=1 sibling=22 gun=0\n"
+        uploader.boot_check(marker, identity, "4.9")
+        for bad in (marker + marker, marker.replace(b"ID=21", b"ID=210"), marker.replace(b"sibling=22", b"sibling=23"), marker.replace(b"4.9", b"4.8")):
+            with self.assertRaises(ValueError): uploader.boot_check(bad, identity, "4.9")
+        suffix = b" ID=21 position=1 sibling=22 gun=0\r\n"
+        prefix = b"LaserGame target 4.9 protocol5"
+        uploader.boot_check(prefix + (b" f" + b"x" * 31) * 16 + suffix, identity, "4.9")
+        for features in ((b" f" * 17), b" f" + b"x" * 32, b" 123", b" bad=token"):
+            with self.assertRaises(ValueError): uploader.boot_check(prefix + features + suffix, identity, "4.9")
+        gun = {"kind": "gun", "id": 15}
+        gun_marker = b"LaserGame gun 4.9 protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 ID=15\n"
+        uploader.boot_check(gun_marker, gun, "4.9")
+        with self.assertRaises(ValueError): uploader.boot_check(marker + gun_marker, identity, "4.9")
+
+    def test_all_sixteen_factory_hues_are_legal_without_repricing_or_identity_changes(self):
+        for hue in range(0, 256, 16):
+            data = bytearray(config()); data[25] = hue
+            self.assertEqual(uploader.inspect_config(data, "target")["id"], 20)
+        bad = bytearray(config()); bad[25] = 17
+        with self.assertRaises(ValueError): uploader.inspect_config(bad, "target")
+
+    def test_inspection_never_programs_or_resets_and_keeps_all_private_checkpoints(self):
+        tool = FakeTool(); saved = []
+        result = uploader.flash_session(tool, tool.link, "target", image(),
+                                        lambda *args: saved.append("mirror"),
+                                        lambda *args: self.fail("No application boot during inspection"),
+                                        inspect_only=True, bank_checkpoint=lambda *args: saved.append("bank"))
+        self.assertEqual(result["id"], 20)
+        self.assertEqual(saved, ["mirror", "bank", "bank"])
+        self.assertNotIn("program", tool.events); self.assertNotIn("normal_boot", tool.events)
+        self.assertEqual(tool.events.count("journal_read"), 2)
+
+    def inspect(self, tool):
+        saved = []
+        result = uploader.inspect_board(tool, tool.memory, "target", "01:02:03:04:05:06",
+                                       lambda *args: saved.append(args[2]))
+        self.assertNotIn("program", tool.events)
+        self.assertNotIn("normal_boot", tool.events)
+        self.assertTrue(result["leftInBootloader"])
+        self.assertFalse(result["firmwareWritten"])
+        return result, saved
+
+    def test_inspection_uses_the_highest_valid_bank_not_a_stale_mirror(self):
+        mirror = bytearray(config()); mirror[26] = 0; mirror[248] = 1
+        current = bytearray(mirror); current[26] = 1; current[248] = 11
+        current[12:18] = bytes([50, 50, 50, 50, 50, 7])
+        role = bytearray([76, 1, 4, 12, 0, 0, 0, 0]); check = 0x5a
+        for value in role[:7]: check ^= value
+        role[7] = check; current[232:240] = role
+        tool = FakeTool(bytes(mirror), {0x3f8000: journal(mirror, 8), 0x3fa000: journal(current, 9)})
+        before = tool.memory; result, saved = self.inspect(tool)
+        self.assertEqual(result["canonical"], "B")
+        self.assertEqual(result["identity"]["id"], 20)
+        self.assertTrue(result["reservedForRound"])
+        self.assertEqual(result["radioChannel"], 11)
+        self.assertEqual((result["main"], result["mainTerm"], result["savedGun"]), (4, 12, 7))
+        self.assertEqual(saved, ["A", "B"])
+        self.assertEqual(tool.memory, before)
+
+    def test_a_newer_bad_payload_crc_does_not_replace_the_verified_active_bank(self):
+        broken = bytearray(journal(config(), 9)); broken[32 + 26] ^= 1
+        tool = FakeTool(bytes(4096), {0x3f8000: journal(config(), 8), 0x3fa000: bytes(broken)})
+        result, _ = self.inspect(tool)
+        self.assertEqual(result["canonical"], "A")
+        self.assertTrue(result["banks"]["A"]["valid"])
+        self.assertFalse(result["banks"]["B"]["valid"])
+        self.assertFalse(result["mirrorValid"])
+
+    def test_an_incomplete_newer_header_does_not_replace_the_verified_active_bank(self):
+        for offset in (20, 28):
+            broken = bytearray(journal(config(), 9)); broken[offset] ^= 1
+            tool = FakeTool(banks={0x3f8000: journal(config(), 8), 0x3fa000: bytes(broken)})
+            result, _ = self.inspect(tool)
+            self.assertEqual(result["canonical"], "A")
+            self.assertFalse(result["banks"]["B"]["valid"])
+
+    def test_unknown_banks_and_a_blank_identity_never_become_a_canonical_configuration(self):
+        for tool in (FakeTool(banks={0x3f8000: bytes(4096)}), FakeTool(bytes(4096))):
+            result, saved = self.inspect(tool)
+            self.assertIsNone(result["canonical"])
+            self.assertIsNone(result["reservedForRound"])
+            self.assertIsNone(result["radioChannel"])
+            self.assertEqual(saved, ["A", "B", "legacy-fb000", "legacy-1fb000", "legacy-7b000", "legacy-3b000"])
+        tool = FakeTool(banks={0x3f8000: bytes(4096)})
+        with self.assertRaisesRegex(ValueError, "Unknown|inconsistent"):
+            self.run_session(tool)
+        self.assertNotIn("program", tool.events)
+
+    def test_valid_foreign_banks_and_unsupported_owned_layouts_block_before_programming(self):
+        bad_schema1 = bytearray(journal(config(), 9)); bad_schema1[6] = 1
+        struct.pack_into("<I", bad_schema1, 20, zlib.crc32(bad_schema1[:20]))
+        unsupported = (journal(config(), 9, chip=0x050607), journal(config(), 9, schema=3),
+                       journal(config(), 9, schema=2, size=768), bytes(bad_schema1))
+        for bank in unsupported:
+            tool = FakeTool(banks={0x3f8000: journal(config(), 8), 0x3fa000: bank})
+            with self.subTest(header=bank[:32]):
+                with self.assertRaises(ValueError): self.run_session(tool)
+                self.assertNotIn("program", tool.events)
+                self.assertNotIn("normal_boot", tool.events)
+
+    def test_conflicting_bank_identities_generations_or_mirror_factory_hues_are_not_repaired(self):
+        other = bytearray(config()); other[5] = 21; other[11] = 22
+        changed = bytearray(config()); changed[248] = 11
+        mirror_hue = bytearray(config()); mirror_hue[25] = 208
+        tools = (FakeTool(banks={0x3f8000: journal(config(), 8), 0x3fa000: journal(other, 9)}),
+                 FakeTool(banks={0x3f8000: journal(config(), 8), 0x3fa000: journal(changed, 8)}),
+                 FakeTool(banks={0x3f8000: journal(mirror_hue, 9)}))
+        for tool in tools:
+            with self.subTest(banks=tuple(tool.banks)):
+                with self.assertRaises(ValueError): self.run_session(tool)
+                self.assertNotIn("program", tool.events)
+                self.assertNotIn("normal_boot", tool.events)
+
+    def test_legacy_candidates_are_inspection_only_not_automatic_identity_restores(self):
+        tool = FakeTool(bytes(4096), legacy={0xfb000: config()})
+        result, _ = self.inspect(tool)
+        self.assertIsNone(result["canonical"])
+        self.assertIsNone(result["identity"])
+        self.assertEqual(result["legacyCandidates"][0]["id"], 20)
+        self.assertEqual(result["legacyCandidates"][0]["address"], "0xfb000")
+
+    def test_inspection_reports_the_detected_role_not_the_requested_role_metrics(self):
+        data = gun48(); data[100] = 1
+        result, _ = self.inspect(FakeTool(bytes(data)))
+        self.assertEqual(result["identity"], {"kind": "gun", "id": 15})
+        self.assertTrue(result["reservedForRound"])
+        self.assertIsNone(result["factoryHue"])
+        self.assertIsNone(result["savedGun"])
     def test_current_gun15_profile_and_score_suffixes_are_read_only_and_crc_bound(self):
         data = gun48(); before = bytes(data)
         self.assertEqual(uploader.inspect_config(data, "gun")["id"], 15); self.assertEqual(bytes(data), before)
@@ -139,7 +294,7 @@ class FlashCheckedTests(unittest.TestCase):
     def test_one_handle_and_all_checks_before_one_normal_boot(self):
         tool = FakeTool(); self.assertEqual(self.run_session(tool)["id"], 20)
         self.assertEqual(tool.events, ["same_handle", "enter_bootloader", "ram_stub", "configuration_read",
-                                      "backup", "uploading", "baud_460800", "program", "image_hash",
+                                      "backup", "journal_read", "journal_read", "uploading", "baud_460800", "program", "image_hash",
                                       "baud_115200", "configuration_read", "normal_boot", "passive_capture", "complete"])
 
     def test_hash_or_configuration_failure_never_boots_or_repeats(self):

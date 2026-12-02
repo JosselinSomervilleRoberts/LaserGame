@@ -217,7 +217,7 @@ void setup() {
   connection.sibling = lasergame::Mac(sibling);
   if (!lasergame::isTarget(lasergame::Mac(self)) || !lasergame::isTarget(connection.sibling) ||
       lasergame::Mac(self) == connection.sibling ||
-      (connection.position != 1 && connection.position != 2) || connection.baseHue % 32) {
+      (connection.position != 1 && connection.position != 2) || connection.baseHue % 16) {
     Serial.println(
         "Invalid target identity: restore a validated backup; do not reinitialize assembled "
         "equipment");

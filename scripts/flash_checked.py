@@ -42,7 +42,7 @@ def inspect_config(data, role):
         inspect_extensions48(data)
     else:
         if (data[6:11] != prefix or not 1 <= data[11] <= 254
-                or data[11] == device_id or data[24] not in (1, 2) or data[25] % 32):
+                or data[11] == device_id or data[24] not in (1, 2) or data[25] % 16):
             raise ValueError("Invalid sibling, position or base hue")
         kind = data[24] + 1
         result.update(position="Front" if data[24] == 1 else "Back", sibling=data[11])
@@ -123,17 +123,101 @@ def validate_image(image, role):
 
 
 def boot_check(output, identity, version):
-    label = f"LaserGame {identity['kind']} {version} protocol5 ID={identity['id']}"
+    label = rf"LaserGame {identity['kind']} {re.escape(version)} protocol5(?: [A-Za-z][A-Za-z0-9_-]{{0,31}}){{0,16}} ID={identity['id']}"
     if identity["kind"] == "target":
         label += f" position={1 if identity['position'] == 'Front' else 2} sibling={identity['sibling']}"
     text = output.decode("utf-8", "replace")
-    if text.count(label) != 1:
+    boots = re.findall(r"^LaserGame (?:gun|target) \d+\.\d+ protocol5\b", text, re.M)
+    if len(boots) != 1 or not re.search(r"^" + label + r"(?= |\r?$)", text, re.M):
         raise ValueError("Expected one normal boot; absent/repeated boot needs inspection")
     if re.search(r"Storage guard:|Storage error|integrity error|Invalid .*identity|initialization failed|Config/RF error|Pair data error", text, re.I):
         raise ValueError("Firmware reported a startup/storage error")
 
 
-def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800, expected_id=None):
+def inspect_board(device, before, role, factory, bank_checkpoint):
+    def immutable(data):
+        if len(data) < 256:
+            return None
+        device_id = data[5]
+        if data[:5] == bytes([50] * 5) and 1 <= device_id <= 15 and data[30] == device_id:
+            return {"kind": "gun", "id": device_id}
+        prefix = bytes([50, 50, 50, 50, 80])
+        if (data[:5] == prefix and 1 <= device_id <= 254 and data[6:11] == prefix
+                and 1 <= data[11] <= 254 and data[11] != device_id and data[24] in (1, 2) and not data[25] % 16):
+            return {"kind": "target", "id": device_id, "position": "Front" if data[24] == 1 else "Back", "sibling": data[11]}
+        return None
+    def identity(data):
+        for kind in (role, "gun" if role == "target" else "target"):
+            try:
+                return inspect_config(data, kind)
+            except ValueError:
+                pass
+        return None
+    mirror_identity = identity(before)
+    chip = device.chip_id(); banks = {}; records = {}
+    for name, address in (("A", 0x3f8000), ("B", 0x3fa000)):
+        block = bytes(device.read_flash(address, EEPROM_BYTES))
+        if len(block) != EEPROM_BYTES:
+            raise ValueError("Incomplete journal inspection")
+        bank_checkpoint(block, factory, name)
+        u32 = lambda at: int.from_bytes(block[at:at + 4], "little")
+        owned = (block[:4] == b"LGCF" and u32(12) > 0 and zlib.crc32(block[:20]) == u32(20)
+                 and u32(24) == 0x314e574f and u32(28) == 0x31544957)
+        size = 256 if block[4] == 1 else int.from_bytes(block[6:8], "little")
+        if owned and block[4] not in (1, 2):
+            raise ValueError("Unsupported owned configuration schema; no firmware written")
+        if owned and ((block[4] == 1 and any(block[6:8]))
+                      or not (block[5] == 1 and size in (256, 768, 1152) or block[5] in (2, 3) and size == 256)):
+            raise ValueError("Unsupported owned configuration layout; no firmware written")
+        candidate = immutable(block[32:32 + size]) if size in (256, 768, 1152) else None
+        valid = (owned and candidate is not None
+                 and zlib.crc32(block[32:32 + size]) == u32(16)
+                 and block[5] == (1 if candidate["kind"] == "gun" else (2 if candidate["position"] == "Front" else 3)))
+        if valid and u32(8) != chip:
+            raise ValueError("Configuration bank belongs to another board; no firmware written")
+        if valid:
+            records[name] = (candidate, block[32:32 + size])
+        banks[name] = {"erased": all(value == 255 for value in block), "valid": valid,
+                       "generation": u32(12) if valid else None,
+                       "matchesMirror": block[32:32 + size] == before[:size] if valid else None}
+    if len(records) == 2:
+        a, b = records["A"], records["B"]
+        if (a[0] != b[0] or a[0]["kind"] == "target" and a[1][25] != b[1][25]
+                or banks["A"]["generation"] == banks["B"]["generation"] and a[1] != b[1]):
+            raise ValueError("Conflicting configuration journals; no firmware written")
+    selected = max(records, key=lambda name: banks[name]["generation"]) if records else None
+    canonical = records[selected][1] if selected else before if mirror_identity and all(bank["erased"] for bank in banks.values()) else None
+    detected = records[selected][0] if selected else mirror_identity
+    mirror_guard = immutable(before)
+    if selected and mirror_guard is not None and (mirror_guard != detected or detected["kind"] == "target" and before[25] != canonical[25]):
+        raise ValueError("Immutable mirror identity conflicts with its journal; no firmware written")
+    configuration_valid = canonical is not None and identity(canonical + bytes([255]) * (4096 - len(canonical))) is not None
+    actual_role = detected["kind"] if detected else role
+    role_record = canonical[232:240] if canonical is not None else bytes(8)
+    role_check = 0x5a
+    for value in role_record[:7]: role_check ^= value
+    role_valid = (role_record[:2] == bytes([76, 1]) and 1 <= role_record[2] <= 15
+                  and role_record[7] == role_check and any(role_record[3:7]))
+    legacy = []
+    if canonical is None:
+        for address in (0xfb000, 0x1fb000, 0x7b000, 0x3b000):
+            block = bytes(device.read_flash(address, EEPROM_BYTES)); candidate = identity(block)
+            bank_checkpoint(block, factory, f"legacy-{address:x}")
+            if candidate:
+                legacy.append({"address": hex(address), **candidate, "factoryHue": block[25] if candidate["kind"] == "target" else None})
+    return {"stage": "inspected", "firmwareWritten": False, "leftInBootloader": True,
+            "factory": factory, "identity": detected, "mirrorValid": mirror_identity is not None, "configurationValid": configuration_valid,
+            "banks": banks, "canonical": selected or ("mirror" if canonical is not None else None),
+            "legacyCandidates": legacy,
+            "reservedForRound": (canonical[26] == 1 if actual_role == "target" else canonical[100] == 1) if canonical is not None else None,
+            "factoryHue": canonical[25] if canonical is not None and actual_role == "target" else None,
+            "radioChannel": canonical[248] if canonical is not None and 1 <= canonical[248] <= 13 else None,
+            "main": role_record[2] if role_valid else None,
+            "mainTerm": int.from_bytes(role_record[3:7], "little") if role_valid else None,
+            "savedGun": canonical[17] if canonical is not None and actual_role == "target" and canonical[12:17] == bytes([50] * 5) and 1 <= canonical[17] <= 15 else None}
+
+
+def flash_session(tool, connection, role, image, checkpoint, capture, notify=lambda *_: None, baud=460800, expected_id=None, inspect_only=False, bank_checkpoint=lambda *_: None):
     version = validate_image(image, role)
     device = tool.ESP8266ROM(connection, 115200)
     device.connect()
@@ -144,10 +228,21 @@ def flash_session(tool, connection, role, image, checkpoint, capture, notify=lam
         raise ValueError("This layout requires a verified 4-MB ESP8266")
     device.flash_set_parameters(0x400000)
     before = bytes(device.read_flash(EEPROM_ADDRESS, EEPROM_BYTES))
+    if inspect_only:
+        checkpoint(before, factory, None)
+        report = inspect_board(device, before, role, factory, bank_checkpoint)
+        detected = report["identity"]
+        if detected is not None and detected["kind"] == role:
+            notify(detected, "connected", None)
+        print(json.dumps(report), flush=True)
+        return detected or {}
     identity = inspect_config(before, role)
     if expected_id is not None and identity["id"] != expected_id:
         raise ValueError(f"Expected {role} {expected_id}, found {identity['id']}; no firmware written")
     checkpoint(before, factory, identity)
+    state = inspect_board(device, before, role, factory, bank_checkpoint)
+    if not state["configurationValid"] or state["identity"] != identity:
+        raise ValueError("Unknown or inconsistent configuration journals; no firmware written")
     print(json.dumps({"stage": "identified", "factory": factory, **identity}), flush=True)
     notify(identity, "uploading", None)
     if baud != 115200:
@@ -180,8 +275,9 @@ def main():
     parser.add_argument("--port", required=True)
     parser.add_argument("--role", choices=("gun", "target"), required=True)
     parser.add_argument("--expected-id", type=int, help="Refuse to program a different stored device ID")
+    parser.add_argument("--inspect-only", action="store_true", help="Read identity/configuration journals without writing flash; leave the board in the bootloader")
     args = parser.parse_args()
-    if args.expected_id is not None and not 1 <= args.expected_id <= (9 if args.role == "gun" else 254):
+    if args.expected_id is not None and not 1 <= args.expected_id <= (15 if args.role == "gun" else 254):
         raise ValueError("Invalid expected device ID")
     import serial
     from serial.tools import list_ports
@@ -212,6 +308,9 @@ def main():
     def checkpoint(data, factory, identity):
         (root / f"usb-{factory.replace(':', '')}-{stamp}-before.bin").write_bytes(data)
 
+    def bank_checkpoint(data, factory, bank):
+        (root / f"usb-{factory.replace(':', '')}-{stamp}-bank-{bank}.bin").write_bytes(data)
+
     def capture(link, factory, identity):
         link.timeout = .1
         output = bytearray()
@@ -241,7 +340,8 @@ def main():
             pass  # UI observation failure is not permission to repeat a flash.
 
     try:
-        flash_session(esptool, connection, args.role, image, checkpoint, capture, notify, expected_id=args.expected_id)
+        flash_session(esptool, connection, args.role, image, checkpoint, capture, notify,
+                      expected_id=args.expected_id, inspect_only=args.inspect_only, bank_checkpoint=bank_checkpoint)
     finally:
         connection.close()
 

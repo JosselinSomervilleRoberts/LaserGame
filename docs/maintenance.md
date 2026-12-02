@@ -14,6 +14,21 @@ A home subnet overlapping 192.168.4.0/24 is rejected to avoid ambiguous routing.
 
 ## Initial USB install on assembled equipment
 
+For an unrecognized board, first use the checked read-only inspection:
+
+```sh
+uv run python scripts/flash_checked.py --port YOUR_PORT --role target --inspect-only
+```
+
+It saves private mirror/journal checkpoints, validates the highest complete
+factory-bound record and checks older layout locations if no record is known.
+It writes no firmware/configuration and deliberately leaves the board in its
+bootloader. A blank/unknown identity requires an explicit provisioning choice,
+not guessed IDs or an ordinary firmware upload. Normal checked uploads also
+validate the configuration journals before programming. Boot verification
+accepts bounded feature tokens while still requiring exact role/version/ID,
+target position/sibling and one normal boot.
+
 Stop games; connect exactly one board's NodeMCU **data USB**, not just its
 charger. Close USB debug and serial monitors. Keep power stable; avoid shooting
 or changing settings while equipment is being flashed.
