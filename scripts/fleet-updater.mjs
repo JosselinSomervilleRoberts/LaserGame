@@ -1,7 +1,7 @@
 import {setTimeout as pause} from 'node:timers/promises';
 import {readFileSync} from 'node:fs';
 import {createHash,randomInt} from 'node:crypto';
-import {planUpdates} from '../web/updates.mjs';
+import {planUpdates,canUpdate} from '../web/updates.mjs';
 import {requestHost,ConnectionError} from './real-source.mjs';
 import {firmwareImage,configuredPassword} from './ota-source.mjs';
 
@@ -11,6 +11,18 @@ function hostFirmware(data){
   const version=typeof data.firmware==='string'&&/^(\d+)\.(\d{1,2})$/.exec(data.firmware);
   const code=version?Number(version[1])*100+Number(version[2]):null;
   return Number.isInteger(code)&&code>=100&&code<=65535?code:null;
+}
+function validUpdateKeys(keys){
+  return Array.isArray(keys)&&keys.length>0&&keys.length<=40&&new Set(keys).size===keys.length&&Array.from(keys).every(key=>{
+    const match=typeof key==='string'&&/^(gun|target):([1-9]\d{0,2})$/.exec(key);
+    return match&&match[0]===key&&Number(match[2])<=(match[1]==='gun'?15:254);
+  });
+}
+function readyGameScope(data){
+  if(data.meta?.descriptorKnown!==true)return null;
+  if(typeof data.meta.gameId!=='string'||!/^[a-fA-F0-9]{16}$/.test(data.meta.gameId)||/^0{16}$/.test(data.meta.gameId)||typeof data.meta.gameEnded!=='boolean')
+    throw new ConnectionError('INVALID_RESPONSE','Main returned invalid game identity during update readiness');
+  return {id:data.meta.gameId,ended:data.meta.gameEnded};
 }
 
 // Only a verified self-image introducing AP43 may advance the pinned authority.
@@ -62,8 +74,9 @@ export class FleetUpdater {
     if(this.job)this.lastOutcome={hostPlayer:this.job.hostPlayer,term:this.job.term,state:this.job.state,devices:structuredClone(this.job.devices??[]),error:this.job.error};
     this.job=null;return this.status();
   }
-  async snapshot(){
-    for(let attempt=0;attempt<5;++attempt){
+  async snapshot(deadline=Infinity,attempts=5){
+    for(let attempt=0;attempt<attempts;++attempt){
+      if(this.now()>=deadline)throw new ConnectionError('UPDATE_REPORTS_TIMEOUT','Main status did not settle before the readiness deadline');
       try{
         const r=await this.request({},'/api/devices');
         if(r.status===503)throw new ConnectionError('HOST_BUSY','Main full status is temporarily busy');
@@ -72,7 +85,53 @@ export class FleetUpdater {
         if(!Array.isArray(data?.devices)||data.devices.length>40)throw new ConnectionError('INVALID_RESPONSE','Main returned invalid full status');
         return data;
       }
-      catch(error){if(attempt===4||!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))throw error;await this.wait(200);this.checkOpen();}
+      catch(error){if(attempt===attempts-1||!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE'].includes(error.code))throw error;if(this.now()>=deadline)throw error;await this.wait(Math.min(200,deadline-this.now()));this.checkOpen();}
+    }
+  }
+  reportsUnavailable(keys){
+    const labels=keys.map(key=>{const [kind,id]=key.split(':');return (kind==='gun'?'Gun ':'Target ')+id;});
+    return new ConnectionError('UPDATE_REPORTS_UNAVAILABLE','Fresh update reports are unavailable for '+labels.join(', ')+'. No firmware was dispatched to these devices. Wait for their reports, then retry explicitly.');
+  }
+  async readinessSnapshot(budget,keys){
+    for(;;){
+      if(this.stopRequested)throw new ConnectionError('OTA_STOPPED','Update stopped; no firmware was dispatched');
+      if(this.closed)throw new ConnectionError('OTA_CLOSED','Updater closed; no firmware was dispatched');
+      const remaining=budget.deadline-this.now();if(remaining<=0||budget.samples>=60)throw this.reportsUnavailable(keys);
+      ++budget.samples;const timer=new AbortController();
+      try{return await Promise.race([this.snapshot(budget.deadline,1),pause(remaining,undefined,{signal:timer.signal}).then(()=>{throw this.reportsUnavailable(keys);})]);}
+      catch(error){if(this.closed)throw new ConnectionError('OTA_CLOSED','Updater closed; no firmware was dispatched');if(!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE','CONNECTION_REFUSED','UPDATE_REPORTS_TIMEOUT'].includes(error.code))throw error;}
+      finally{timer.abort();}
+      if(this.now()>=budget.deadline||budget.samples>=60)throw this.reportsUnavailable(keys);
+      await this.wait(Math.min(500,budget.deadline-this.now()));
+    }
+  }
+  async readyPlan(data,keys,options={},budget={deadline:this.now()+30000,samples:1}){
+    if(!validUpdateKeys(keys))throw new ConnectionError('INVALID_SELECTION','Select valid, unique gun/target IDs');
+    if(!Number.isInteger(data?.hostPlayer)||data.hostPlayer<1||data.hostPlayer>15||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>15||!Number.isInteger(data.mainTerm)||data.mainTerm<1||data.mainTerm>0xffffffff)
+      throw new ConnectionError('INVALID_HOST','No valid Main identity or generation report');
+    const scope={host:data.hostPlayer,main:data.mainPlayer,term:data.mainTerm};let game=budget.game??readyGameScope(data),pending=keys;budget.game=game;
+    for(;;){
+      if(this.stopRequested)throw new ConnectionError('OTA_STOPPED','Update stopped; no firmware was dispatched');if(this.closed)throw new ConnectionError('OTA_CLOSED','Updater closed; no firmware was dispatched');
+      if(data.hostPlayer!==scope.host||data.mainPlayer!==scope.main||data.mainTerm!==scope.term)
+        throw new ConnectionError('SOURCE_CHANGED','Main or API host changed during update readiness; no firmware was dispatched');
+      const currentGame=readyGameScope(data);
+      if(game&&(!currentGame||currentGame.id!==game.id||currentGame.ended!==game.ended))
+        throw new ConnectionError('SOURCE_CHANGED','Game changed during update readiness; no firmware was dispatched');
+      if(!game&&currentGame)budget.game=game=currentGame;
+      if(!Array.isArray(data.devices)||data.devices.length>40)throw new ConnectionError('INVALID_RESPONSE','Main returned invalid equipment reports');
+      if(currentGame&&!currentGame.ended||data.devices.some(d=>d.kind==='gun'&&d.online&&d.playing))
+        throw new ConnectionError('UPDATE_GAME_ACTIVE','Stop the match before preparing updates; no firmware was dispatched');
+      pending=keys.filter(key=>{
+        const [kind,text]=key.split(':'),id=Number(text),device=data.devices.find(d=>d.kind===kind&&d.id===id);
+        return !device||!canUpdate(device)||!Number.isInteger(device.firmwareCode)||device.firmwareCode<100||device.firmwareCode>65535||
+          !options.allowSynchronization&&device.controlReady===false&&!(options.allowLocalMain&&kind==='gun'&&id===scope.main);
+      });
+      if(this.now()>=budget.deadline)throw this.reportsUnavailable(pending.length?pending:keys);
+      if(!pending.length)return {data,plan:planUpdates(data.devices,keys,scope.main,options)};
+      if(budget.samples>=60)throw this.reportsUnavailable(pending);
+      await this.wait(Math.min(500,budget.deadline-this.now()));
+      try{data=await this.readinessSnapshot(budget,pending);}
+      catch(error){if(!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE','CONNECTION_REFUSED','UPDATE_REPORTS_TIMEOUT'].includes(error.code))throw error;if(budget.samples>=60||this.now()>=budget.deadline)throw this.reportsUnavailable(pending);}
     }
   }
   async readRelay(scopeOnly=false){
@@ -170,12 +229,14 @@ export class FleetUpdater {
     return data;
   }
   async start(input){
-    if(this.closed||this.active())throw new ConnectionError('OTA_BUSY','Updater unavailable or already running');
-    if(input.confirmed!==true||!Array.isArray(input.keys)||!input.keys.length||input.keys.length>40)throw new ConnectionError('INVALID_SELECTION','Confirm stopped games, stable power and selected devices');
+    if(this.closed||this.active()){if(!this.active())this.password='';throw new ConnectionError('OTA_BUSY','Updater unavailable or already running');}
+    this.password='';
+    if(input?.confirmed!==true||!validUpdateKeys(input.keys))throw new ConnectionError('INVALID_SELECTION',input?.recoverGun!==undefined?'Recovery requires one valid known other gun ID':'Confirm stopped games, stable power and valid unique selected devices');
     this.starting=true;this.stopRequested=false;
     try {
       const repair=input.repairMain===true;
-      let data=repair?await this.repairSnapshot(input):await this.snapshot();
+      const readyBudget={deadline:this.now()+30000,samples:0};
+      let data=repair?await this.repairSnapshot(input):input.recoverGun!==undefined?await this.snapshot():await this.readinessSnapshot(readyBudget,input.keys);
       if(!Number.isInteger(data.hostPlayer)||data.hostPlayer<1||data.hostPlayer>15||!Number.isInteger(data.mainPlayer)||data.mainPlayer<1||data.mainPlayer>15||!Number.isInteger(data.mainTerm)||data.mainTerm<1||data.mainTerm>0xffffffff)throw new ConnectionError('INVALID_HOST','No valid Main identity or generation report');
       if(data.mainPlayer!==data.hostPlayer)throw new ConnectionError('MAIN_REQUIRED','Connect to the main gun for updates, or select this gun as main through USB monitoring');
       if((input.expectedMainTerm!==undefined||!repair&&input.expectedHostPlayer!==undefined)&&(input.expectedHostPlayer!==data.mainPlayer||input.expectedMainTerm!==data.mainTerm))throw new ConnectionError('SOURCE_CHANGED','Main changed since the retry selection; review equipment first');
@@ -184,8 +245,12 @@ export class FleetUpdater {
       const password=input.password||configuredPassword();
       this.password=password;
       if(typeof password!=='string'||!password||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Configure the private OTA password on this laptop');
-      let plan=repair?[{kind:'gun',id:data.mainPlayer}]:recovery===undefined?planUpdates(data.devices,input.keys,data.mainPlayer,{allowSynchronization:true}):[{kind:'gun',id:recovery,recovery:true}];
-      if(!repair&&recovery===undefined){data=await this.synchronizeUpdates(data,input.keys,password);plan=planUpdates(data.devices,input.keys,data.mainPlayer,{allowLocalMain:true});}
+      let plan=repair?[{kind:'gun',id:data.mainPlayer}]:recovery!==undefined?[{kind:'gun',id:recovery,recovery:true}]:null;
+      if(!repair&&recovery===undefined){
+        ({data,plan}=await this.readyPlan(data,input.keys,{allowSynchronization:true},readyBudget));
+        data=await this.synchronizeUpdates(data,input.keys,password);
+        ({data,plan}=await this.readyPlan(data,input.keys,{allowLocalMain:true},readyBudget));
+      }
       const images=[];
       for(const kind of new Set(plan.map(d=>d.kind))) {
         const manifest=this.image(kind),bytes=Buffer.from(this.read(manifest.path));
@@ -226,7 +291,7 @@ export class FleetUpdater {
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
-      if(migrationPending||buildBootstrap)plan=planUpdates(data.devices,input.keys,data.mainPlayer,{mainFirst:true,allowLocalMain:true});
+      if(migrationPending||buildBootstrap)({data,plan}=await this.readyPlan(data,input.keys,{mainFirst:true,allowLocalMain:true},readyBudget));
       const knownBuilds=images.some(image=>image.buildIdentity)&&!buildBootstrap?await this.selectedBuilds({hostPlayer:data.mainPlayer,term:data.mainTerm},password,plan,images,data.devices):null;
       this.job={state:'caching',phase:migrationPending||repair||plan.length===1&&plan[0].kind==='gun'&&plan[0].id===data.mainPlayer?'main':'receivers',bootstrapMain:migrationPending,repairMain:repair,repairFlashToken:data.repairReport?.lastFlashToken,hostPlayer:data.mainPlayer,term:data.mainTerm,sourceFirmware,expectedMainFirmware,migrationPending,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       this.job.bootstrapMain=migrationPending||buildBootstrap;
@@ -239,7 +304,7 @@ export class FleetUpdater {
       }
       if(this.job.devices.every(d=>d.state==='skipped')){this.job.state='complete';this.job.cache={progress:100,reused:true,source:'current',copiedBytes:0};return this.status();}
       void this.run(password,images);return this.status();
-    }finally{this.starting=false;}
+    }finally{this.starting=false;if(!this.job||['complete','failed','cancelled','cache-ready'].includes(this.job.state))this.password='';}
   }
   checkOpen(){if(this.closed)throw new Error('Updater closed; remaining devices were not updated');}
   close(){this.closed=true;}
@@ -438,7 +503,7 @@ export class FleetUpdater {
         const remaining=this.job.devices.slice(1).filter(d=>d.state!=='skipped').map(d=>d.kind+':'+d.id);
         // The original selection remains immutable. Missing or now-ineligible
         // receivers fail the batch; no newly observed device is added.
-        if(remaining.length){this.job.index=1;planUpdates(verified.data.devices,remaining,this.job.hostPlayer);}
+        if(remaining.length){this.job.index=1;({data:verified.data}=await this.readyPlan(verified.data,remaining));}
         await this.capabilities(verified.report);
         if(images.some(image=>image.firmwareCode>=408)&&(verified.report.arena15V1!==true||verified.report.scopedTelemetryV2!==true))
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed the fifteen-player decoder');
