@@ -2,7 +2,6 @@
 import {validateHost,requestHost,gameControlReady43} from './real-source.mjs';
 import {CONTROL_MIME,ACK_MIME,namedCommand,decodeCommand,decodeAck} from '../web/control-wire.mjs';
 import {syncEquipment} from './sync-equipment.mjs';
-import {kitReady42} from '../web/arena.mjs';
 
 // Same API/packed encoder as the UI: no hidden device mutations or serial open.
 // Read commands are safe without confirmation; admin commands require --confirm.
@@ -36,8 +35,8 @@ async function admin(kind,parameters={},snapshot){
   requireConfirmation();const data=snapshot??await request('/api/devices');
   if(!gameControlReady43(data))throw new Error('Firmware 4.8 with the fifteen-player policy is required; no command was sent');
   if(kind==='match'&&parameters.action==='start'&&data.devices?.some(d=>d.kind==='gun'&&d.id===data.mainPlayer&&d.firmwareCode>=404)){
-    const participants=data.devices.filter(d=>d.kind==='gun'&&kitReady42(d,data.devices,data)).reduce((mask,d)=>mask|(1<<(d.id-1)),0);
-    if(!participants)throw new Error('No ready participants; no command was sent');
+    const participants=data.devices.filter(d=>d.kind==='gun'&&d.online).reduce((mask,d)=>mask|(1<<(d.id-1)),0);
+    if(!participants)throw new Error('No online participants; no command was sent');
     parameters={...parameters,participants,match:0};
   }
   const bytes=namedCommand(kind,{version:4,mainPlayer:data.mainPlayer,mainTerm:data.mainTerm,match:data.match??0,...parameters}),ticket=decodeCommand(bytes),ack=await request('/api/command','POST',bytes);

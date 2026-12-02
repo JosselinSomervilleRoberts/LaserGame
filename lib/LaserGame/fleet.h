@@ -14,9 +14,9 @@ struct GunData {
   uint16_t kills=0,deaths=0,rulesMatch=0;
   uint8_t cheats=0,health=0,capacity=0,actionFlags=0,clockEpoch=0;
   bool hasClock:1,hasRules:1,friendlyFire:1,disabled:1,adminPaused:1,globalPaused:1,
-       shotsKnown:1,hasAction:1,hasScore:1,hasStats:1;
+       shotsKnown:1,hasAction:1,hasScore:1,hasStats:1,hasRuleMode:1,livesMode:1;
   constexpr GunData():hasClock(false),hasRules(false),friendlyFire(true),disabled(false),adminPaused(false),
-    globalPaused(false),shotsKnown(false),hasAction(false),hasScore(false),hasStats(false){}
+    globalPaused(false),shotsKnown(false),hasAction(false),hasScore(false),hasStats(false),hasRuleMode(false),livesMode(false){}
 };
 struct Device {
   // All 48 boards need these observations. Only the fifteen guns own GunData.
@@ -384,10 +384,12 @@ class Fleet {
         break;
       }
       case RulesStatus:
-        if (isGun(from) && !(packet.term & ~uint32_t(0xff01))) {
+        if (isGun(from) && !(packet.term & ~uint32_t(0xff07))) {
           entry->gun().rules = packet.value;
           entry->gun().hasRules = true;
           entry->gun().friendlyFire = bool(packet.term & 1);
+          entry->gun().hasRuleMode = packet.term & 4;
+          entry->gun().livesMode = packet.term & 2;
           entry->gun().rulesMatch = packet.session();
           entry->gun().rulesAt = now;
         }

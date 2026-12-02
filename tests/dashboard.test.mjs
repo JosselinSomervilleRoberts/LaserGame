@@ -782,9 +782,9 @@ function startFixture44(){
 test('4.4 Start sends the exact UI mask and remains cancellable before descriptor telemetry arrives',async()=>{
   const data=startFixture44(),sent=[];const p=page(async(url,options)=>{if(url==='/api/command'){const c=decodeCommand(options.body);sent.push(c);return {ok:true,json:async()=>({status:202,code:0,requestId:c.requestId,revision:42})};}return {ok:true,json:async()=>data};});
   p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');
-  await p.run('control("start")');assert.deepEqual([...sent[0].payload],[1,0,0,18,0]);assert.equal(p.elements.get('matchButton').textContent,'Cancel start');assert.equal(p.elements.get('matchButton').disabled,false);
+  await p.run('control("start")');assert.deepEqual([...sent[0].payload],[1,0,0,18,1]);assert.equal(p.elements.get('matchButton').textContent,'Cancel start');assert.equal(p.elements.get('matchButton').disabled,false);
   await p.run('control("stop")');assert.deepEqual([...sent[1].payload],[2,42,0]);assert.equal(p.run('pending.cancelledStart'),true);assert.notEqual(p.elements.get('stopConfirm').open,true);
-  assert.equal(p.run('actionConfirmed(pending)'),false);data.match=42;data.meta={descriptorKnown:true,gameEnded:true,participantMask:18};await p.run('poll()');assert.equal(p.run('pending'),null);assert.equal(p.elements.get('notice').textContent,'Start cancelled');
+  assert.equal(p.run('actionConfirmed(pending)'),false);data.match=42;data.meta={descriptorKnown:true,gameEnded:true,participantMask:274};await p.run('poll()');assert.equal(p.run('pending'),null);assert.equal(p.elements.get('notice').textContent,'Start cancelled');
 });
 test('Main readiness rejection identifies the selected missing gun without retry or optimistic start',async()=>{
   const data=startFixture44();let writes=0;const p=page(async(url,options)=>{if(url==='/api/command'){writes++;return {ok:false,status:409,text:async()=>JSON.stringify({version:4,code:7,revision:16,error:{code:'ACK_7',message:'Equipment unavailable'}})};}return {ok:true,json:async()=>data};});

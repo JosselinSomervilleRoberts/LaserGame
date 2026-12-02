@@ -50,6 +50,7 @@ void kit(Context& c,uint8_t gun,uint8_t front){for(uint8_t i=0;i<2;i++){c.fleet.
 int main(){Context c;current=&c;c.role.id=9;c.role.generation=8;addGun(c,9);addGun(c,2);addGun(c,5);kit(c,2,1);kit(c,5,3);
  assert(c.matchAction("start",6).status==409&&c.startRejected44==4&&writes==0&&!c.descriptor42.valid());
  assert(c.matchAction("start",0x4000).status==409&&c.startRejected44==0x4000&&writes==0&&!c.descriptor42.valid());
+ assert(c.matchAction("start").status==409&&c.startRejected44==256&&writes==0&&!c.descriptor42.valid()); // Unpaired online Main cannot be silently skipped.
  c.fleet.find(target(4))->firmware=403;assert(c.matchAction("start",18).status==409&&c.startRejected44==16&&writes==0);c.fleet.find(target(4))->firmware=408;
  const uint32_t oldLoopTime=clockNow;
  assert(c.matchAction("start",18).status==202&&writes==2&&c.startJob44.participants==18&&c.descriptor42.participants==18);
@@ -90,4 +91,34 @@ int main(){memset(EEPROM.bytes,0xa9,768);game42.match=7;game42.localRevision=1;a
  myData.value=0x382;commitOkay=false;stop();assert(!d.ended&&fault&&game42.localRevision==2);
 }`);
   assert.match(gun,/error41\(F\("Storage error"\), F\("Start blocked"\), true\);\s*started=game42.started=false/);
+});
+test('Main repairs equal-revision mode conflicts once in the lobby, and mismatched mode cannot acknowledge preparation',()=>{
+  const runtime=readFileSync('gun/runtime41.h','utf8'),observer=readFileSync('gun/runtime42.h','utf8');
+  assert.match(observer,/if\(!candidate\.ended&&!candidate\.preparedFor\(fieldConsole\.arena\.rules\(\)\)\)return/);
+  compile('test_mode_reconcile49',`
+#include <cassert>
+#include "fleet.h"
+#include "start_job.h"
+using namespace lasergame;
+bool admin=true,started=false;uint8_t player=1;unsigned writes=0;
+struct{Fleet fleet;ArenaSettings arena;GameDescriptor42 descriptor42;StartJob44 startJob44;}fieldConsole;
+bool saveArena41(const ArenaSettings& value){fieldConsole.arena=value;++writes;return true;}
+${block(runtime,'bool reconcileRuleMode49(')}
+int main(){
+ fieldConsole.fleet.receive(gunMac(2),Packet(Telemetry,0),1000);
+ auto* peer=fieldConsole.fleet.find(gunMac(2));peer->firmware=409;
+ peer->gun().hasRules=peer->gun().hasRuleMode=peer->gun().livesMode=true;
+ peer->gun().rulesRevision=fieldConsole.arena.rulesRevision();
+ assert(reconcileRuleMode49(1000)&&writes==1&&fieldConsole.arena.rulesRevision()==2&&!fieldConsole.arena.rules().livesMode());
+ assert(!reconcileRuleMode49(1001)&&writes==1); // No writes on every stale heartbeat.
+ peer->gun().rulesRevision=2;started=true;assert(!reconcileRuleMode49(1001));started=false;
+ admin=false;assert(!reconcileRuleMode49(1001));admin=true;
+ peer->gun().livesMode=false;assert(!reconcileRuleMode49(1001)&&writes==1);
+ GameDescriptor42 d;d.id=(1ull<<56)|(3ull<<24)|1;d.match=7;d.participants=3;d.mode=1;
+ assert(!d.preparedFor(fieldConsole.arena.rules()));d.mode=0;assert(d.preparedFor(fieldConsole.arena.rules()));
+ Packet mode(RulesStatus,255);mode.term=6;mode.inSession(7);fieldConsole.fleet.receive(gunMac(2),mode,1002);
+ assert(peer->gun().hasRuleMode&&peer->gun().livesMode&&!peer->gun().friendlyFire);
+ mode.term=1;fieldConsole.fleet.receive(gunMac(2),mode,1003);assert(!peer->gun().hasRuleMode&&peer->gun().friendlyFire);
+}
+`);
 });

@@ -26,5 +26,7 @@ int main(){Context c;c.role.id=1;uint32_t now=10000;
  for(auto mac:{front,back,gunMac(1)})for(auto old:{403,407}){auto* d=c.fleet.find(mac);d->firmware=old;assert(!c.readyToStart41(1,now));d->firmware=408;assert(c.readyToStart41(1,now));}
  c.fleet.find(back)->status&=~(1u<<11);assert(!c.readyToStart41(1,now));c.fleet.find(back)->status|=1u<<11;
  assert(!c.readyToStart41(1,now+4000));assert(c.arena.rulesRevision()==1&&c.arena.namesRevision()==1);
+ gun->firmware=409;assert(!c.readyToStart41(1,now));gun->gun().hasRules=gun->gun().hasRuleMode=true;
+ assert(c.readyToStart41(1,now));gun->gun().livesMode=true;assert(!c.readyToStart41(1,now));
 }`});execFileSync('.build/test_ir44_readiness');
 });

@@ -15,6 +15,7 @@ struct GameDescriptor42 {
     return id == other.id && match == other.match && participants == other.participants &&
            mode == other.mode && allTeams == other.allTeams;
   }
+  bool preparedFor(const GameRules& rules)const{return valid()&&rules.valid()&&mode==rules.mode;}
   void bytes(uint8_t (&b)[12]) const {
     profileWrite32(b, uint32_t(id));
     profileWrite32(b + 4, uint32_t(id >> 32));

@@ -444,6 +444,22 @@ void observeSettings41(const lasergame::Received& event, uint32_t now) {
     settingsReceiver41.cancel();
   }
 }
+bool reconcileRuleMode49(uint32_t now){
+  if(!admin||started||fieldConsole.fleet.anyPlaying(now)||fieldConsole.startJob44.active()||
+     (fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended))return false;
+  const uint32_t revision=fieldConsole.arena.rulesRevision();if(revision==UINT32_MAX)return false;
+  for(const auto& d:fieldConsole.fleet.devices)
+    if(lasergame::isGun(d.mac)&&d.mac.bytes[5]!=player&&d.statusFresh(now)&&d.firmware>=409&&
+       d.gun().hasRules&&d.gun().hasRuleMode&&d.gun().rulesRevision==revision&&
+       d.gun().livesMode!=fieldConsole.arena.rules().livesMode()){
+      // Equal revisions from independently configured guns can hide a mode
+      // conflict. Reissue Main's complete rules at a new durable revision once.
+      uint8_t bytes[32];fieldConsole.arena.encodeDataset(lasergame::RulesDataset,bytes,sizeof(bytes));
+      auto next=fieldConsole.arena;
+      return next.apply(lasergame::RulesDataset,bytes,sizeof(bytes),revision+1)&&saveArena41(next);
+    }
+  return false;
+}
 void serviceSettings41(uint32_t now) {
   if (settingsMain41 != fieldConsole.role.id || settingsTerm41 != fieldConsole.role.generation) {
     settingsMain41 = fieldConsole.role.id;
@@ -526,6 +542,7 @@ void serviceSettings41(uint32_t now) {
   }
   if (!settingsReady41) return;
   settingsPullPeer41 = settingsPullKind41 = 0;
+  if(reconcileRuleMode49(now))return;
   for (const auto& d : fieldConsole.fleet.devices)
     if (lasergame::isGun(d.mac) && d.mac.bytes[5] != player && d.online(now) && d.firmware >= 403) {
       for (uint8_t dataset = 1; dataset <= 4; ++dataset) {

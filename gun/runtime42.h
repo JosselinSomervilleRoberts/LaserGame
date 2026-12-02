@@ -212,6 +212,9 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
   if (descriptorReceiver42.receive(event.from, packet, fieldConsole.role.id,
                                    fieldConsole.role.generation, now, fieldConsole.descriptor42,
                                    candidate, peerPull ? descriptorPullPeer42 : 0, !started)) {
+    // A durable descriptor ACK is also a mode-readiness proof. Stop must still
+    // pass even when an old local profile is out of sync.
+    if(!candidate.ended&&!candidate.preparedFor(fieldConsole.arena.rules()))return;
     const bool changed = !fieldConsole.descriptor42.same(candidate) ||
                          fieldConsole.descriptor42.ended != candidate.ended;
     if (changed && (!candidate.encode(EEPROM.getDataPtr(), EEPROM.length()) || !commitStorage())) {

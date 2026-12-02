@@ -9,7 +9,7 @@ test('actual runtime settings/team/extension and packed commands persist before 
   const runtime=readFileSync(new URL('../gun/runtime41.h',import.meta.url),'utf8'),gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const setupRuntime=readFileSync(new URL('../gun/runtime43.h',import.meta.url),'utf8');
   const globals=runtime.slice(runtime.indexOf('lasergame::SettingsReceiver'),runtime.indexOf('const char* playerName41'));
-  const methods=['bool saveArena41(','bool setLocalTeam41(','bool loadExtension41(','void observeSettings41(','void serviceSettings41(','bool setVolume44(','lasergame::CommandResult41 handleCommand41('].map(m=>block(runtime,m)).join('\n');
+  const methods=['bool saveArena41(','bool setLocalTeam41(','bool loadExtension41(','void observeSettings41(','bool reconcileRuleMode49(','void serviceSettings41(','bool setVolume44(','lasergame::CommandResult41 handleCommand41('].map(m=>block(runtime,m)).join('\n');
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_runtime41',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:String.raw`

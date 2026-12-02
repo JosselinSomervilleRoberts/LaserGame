@@ -510,7 +510,7 @@ async function control(action,player=null,stopConfirmed=false){
   if(action==='disconnect'&&!confirm('Disconnect this kit and forget its targets?'))return;
   closeStopDialog();const context={mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,generation};
   const cancelMatch=cancelling?pending.match:0;
-  const players=cancelling?[...pending.players]:player===null?devices.filter(d=>d.kind==='gun'&&(action==='start'?kitReady42(d,devices,meta):d.online)).map(d=>d.id):[player],before=devices.find(d=>d.kind==='gun'&&d.id===player);
+  const players=cancelling?[...pending.players]:player===null?devices.filter(d=>d.kind==='gun'&&d.online).map(d=>d.id):[player],before=devices.find(d=>d.kind==='gun'&&d.id===player);
   const participants=player===null&&action==='start'&&devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=408)?players.reduce((mask,id)=>mask|(1<<(id-1)),0):undefined;
   busy=true;render();try{
     const ack=await requestPacked(player===null?'match':'player',{player:player??0,action,participants,mainPlayer:context.mainPlayer,mainTerm:context.mainTerm,match:cancelling?cancelMatch:action==='start'&&!devices.some(d=>d.kind==='gun'&&d.online&&d.playing)?0:meta.match??0});

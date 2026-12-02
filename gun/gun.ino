@@ -343,6 +343,8 @@ extern uint8_t minimumClockEpoch42;
 #include "runtime43.h"
 
 void publish(Packet packet) {
+  if(packet.idMessage==lasergame::RulesStatus)
+    packet.term=uint32_t(r_friendlyFire)|4u|(uint32_t(fieldConsole.arena.rules().mode)<<1);
   packet.inSession(packet.idMessage == lasergame::Capabilities ? fieldConsole.role.id
                                                                : scores.match);
   const auto self = lasergame::Mac(addressSelf);
@@ -619,6 +621,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     }
     if (!started && (myData.value & 255) == 0x81 && fieldConsole.descriptor42.valid() &&
         fieldConsole.descriptor42.allTeams && !fieldConsole.descriptor42.ended &&
+        fieldConsole.descriptor42.preparedFor(fieldConsole.arena.rules()) &&
         fieldConsole.descriptor42.match == myData.session() &&
         (fieldConsole.descriptor42.participants & (1u << (player - 1))) && connection.ready() &&
         equipeChosen && fieldConsole.readyToStart41(player, millis()))

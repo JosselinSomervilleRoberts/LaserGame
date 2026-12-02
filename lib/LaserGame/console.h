@@ -325,6 +325,7 @@ class Console {
     const auto* main = fleet.find(gunMac(role.id));
     if (!main || !main->online(now) || main->firmware < kFirmwareCode) return false;
     const auto* gun = fleet.find(gunMac(id));
+    if(gun&&gun->firmware>=409&&(!gun->gun().hasRules||!gun->gun().hasRuleMode||gun->gun().livesMode!=arena.rules().livesMode()))return false;
     if (!gun || !gun->statusFresh(now) || gun->firmware < kFirmwareCode || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
         !gun->gun().hasAction || elapsed(now, gun->gun().actionAt, 4000) ||
         !(gun->gun().actionFlags & ActionTeamConfirmed41) ||
@@ -2205,6 +2206,10 @@ class Console {
     if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     if (!start && action != "stop") return apiError(400, F("Unknown action"));
     if (start && (fleet.runningMatch(millis())||(descriptor42.valid()&&!descriptor42.ended))) return apiError(409, F("Stop the current match first"));
+    // A default Start means all observed online guns, never only the ready
+    // subset. Explicit masks still select an intentional subset without shrink.
+    if(start&&!requested)for(const auto& device:fleet.devices)
+      if(isGun(device.mac)&&device.online(millis()))requested|=uint16_t(1)<<(device.mac.bytes[5]-1);
     uint8_t selected[kPlayers], count = 0;
     for (uint8_t player = 1; player <= kPlayers; ++player) {
       if(start&&requested&&!(requested&(uint16_t(1)<<(player-1))))continue;
