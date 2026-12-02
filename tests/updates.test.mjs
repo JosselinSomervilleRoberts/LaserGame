@@ -40,6 +40,14 @@ test('only fresh active fleet devices have an updating overlay',()=>{
   assert.deepEqual(activeUpdateDevices({state:'uploading',devices:malformed},1000,1001),[]);
   assert.deepEqual(activeUpdateDevices({state:'uploading',devices:null},1000,1001),[]);
 });
+test('local Main update eligibility never fabricates radio proof or relaxes remote/online/image capability checks',()=>{
+  const main={...base,controlReady:false},remote={...base,id:2,controlReady:false},target={...base,kind:'target',id:5,controlReady:false};
+  assert.throws(()=>planUpdates([main],['gun:5'],5));
+  assert.deepEqual(planUpdates([main],['gun:5'],5,{allowLocalMain:true}),[{kind:'gun',id:5}]);
+  assert.equal(main.controlReady,false);
+  for(const d of [remote,target,{...main,online:false},{...main,statusFresh:false},{...main,updateReady:false},{...main,sharedUpdateReady:false}])
+    assert.throws(()=>planUpdates([d],[d.kind+':'+d.id],5,{allowLocalMain:true}));
+});
 test('cache reception and Main commit pause monitoring only for a fresh matching batch',()=>{
   const cache={state:'caching',hostPlayer:9,devices:[{kind:'gun',id:9,state:'queued'}]};
   assert.deepEqual(activeUpdateDevices(cache,1000,1001),[{kind:'gun',id:9,state:'caching'}]);

@@ -145,7 +145,11 @@ export class FleetUpdater {
     return {hostPlayer:id,mainPlayer:id,mainTerm:report.mainTerm,devices:[d],repairReport:report};
   }
   async synchronizeUpdates(data,keys,password){
-    const wanted=data.devices.filter(d=>keys.includes(d.kind+':'+d.id)&&d.controlReady===false);
+    // The current API Main self-flashes locally, not through a radio command.
+    // Its own radio ACK observation can be stale on older builds; keep every
+    // remote receiver's reconciliation and all HTTP identity/scope checks.
+    const wanted=data.devices.filter(d=>keys.includes(d.kind+':'+d.id)&&d.controlReady===false&&
+      !(data.hostPlayer===data.mainPlayer&&d.kind==='gun'&&d.id===data.hostPlayer));
     if(!wanted.length)return data;
     const capability=await this.readRelay();
     if(capability.reconcileUpdates!==true)throw new ConnectionError('MAIN_SYNC_UPDATE_REQUIRED','Main needs the update-synchronization fix first');
@@ -179,7 +183,7 @@ export class FleetUpdater {
       this.password=password;
       if(typeof password!=='string'||!password||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Configure the private OTA password on this laptop');
       let plan=repair?[{kind:'gun',id:data.mainPlayer}]:recovery===undefined?planUpdates(data.devices,input.keys,data.mainPlayer,{allowSynchronization:true}):[{kind:'gun',id:recovery,recovery:true}];
-      if(!repair&&recovery===undefined){data=await this.synchronizeUpdates(data,input.keys,password);plan=planUpdates(data.devices,input.keys,data.mainPlayer);}
+      if(!repair&&recovery===undefined){data=await this.synchronizeUpdates(data,input.keys,password);plan=planUpdates(data.devices,input.keys,data.mainPlayer,{allowLocalMain:true});}
       const images=[];
       for(const kind of new Set(plan.map(d=>d.kind))) {
         const manifest=this.image(kind),bytes=Buffer.from(this.read(manifest.path));
@@ -213,7 +217,7 @@ export class FleetUpdater {
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
-      if(migrationPending||buildBootstrap)plan=planUpdates(data.devices,input.keys,data.mainPlayer,{mainFirst:true});
+      if(migrationPending||buildBootstrap)plan=planUpdates(data.devices,input.keys,data.mainPlayer,{mainFirst:true,allowLocalMain:true});
       const knownBuilds=images.some(image=>image.buildIdentity)&&!buildBootstrap?await this.selectedBuilds({hostPlayer:data.mainPlayer,term:data.mainTerm},password,plan,images,data.devices):null;
       this.job={state:'caching',phase:migrationPending||repair||plan.length===1&&plan[0].kind==='gun'&&plan[0].id===data.mainPlayer?'main':'receivers',bootstrapMain:migrationPending,repairMain:repair,repairFlashToken:data.repairReport?.lastFlashToken,hostPlayer:data.mainPlayer,term:data.mainTerm,sourceFirmware,expectedMainFirmware,migrationPending,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       this.job.bootstrapMain=migrationPending||buildBootstrap;
@@ -350,7 +354,7 @@ export class FleetUpdater {
     if(main&&this.job.repairMain){
       const self=current.device;
       if(self?.kind!=='gun'||self.id!==this.job.hostPlayer||!self.online||self.firmwareCode!==this.job.sourceFirmware||current.lastFlashToken!==this.job.repairFlashToken||self.lastFlashToken!==this.job.repairFlashToken)throw new ConnectionError('MAIN_REPAIR_UNVERIFIED','Main identity changed before its repair dispatch');
-    }else if(main&&!device.recovery)planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer);
+    }else if(main&&!device.recovery)planUpdates(current.devices,[device.kind+':'+device.id],current.mainPlayer,{allowLocalMain:true});
     // Receiver eligibility is checked authoritatively by /api/dispatch;
     // avoid another full snapshot after the image cache copy.
     // Other receivers must not enter maintenance behind an older Main.

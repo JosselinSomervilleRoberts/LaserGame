@@ -22,6 +22,11 @@ bounded to their original layouts, not silently upgraded to current authority.
 New history records are version3; old winners/names/colours remain unchanged.
 
 Updates bootstrap an explicitly selected Main via arena15V1/scopedTelemetryV2.
+The current API Main self-updates locally: its fresh online/capability and pinned
+HTTP authority/image checks remain required, but its own radio `controlReady`
+observation does not block that update or trigger self-reconciliation. Other
+receivers still require radio readiness. This does not mark Main radio-ready,
+relax gameplay controls, permit follower APIs, or change broken-feed repair guards.
 Initial old-board migration requires Main1–9; old firmware cannot recognize
 Main10–15. Dispatch/full-feed recovery require12422 free bytes and a6166-byte
 block while preserving the6000-byte network reserve. The fixedDRAM caps remain.

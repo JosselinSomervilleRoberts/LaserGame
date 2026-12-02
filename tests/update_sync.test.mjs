@@ -53,3 +53,11 @@ test('update preflight accepts only the owned re-sync generation and fresh recei
  u.snapshot=async()=>({...original,mainPlayer:3,mainTerm:13});await assert.rejects(u.synchronizeUpdates(original,['target:2'],'password'),e=>e.code==='SOURCE_CHANGED');
  u.readRelay=async()=>({});await assert.rejects(u.synchronizeUpdates(original,['target:2'],'password'),e=>e.code==='MAIN_SYNC_UPDATE_REQUIRED');
 });
+test('a fresh API Main does not reconcile itself over radio; other receivers and follower APIs still do',async()=>{
+ const self={kind:'gun',id:2,controlReady:false},data={hostPlayer:2,mainPlayer:2,mainTerm:7,devices:[self]};
+ const u=new FleetUpdater();u.readRelay=async()=>assert.fail('Self update has no radio reconciliation');
+ assert.equal(await u.synchronizeUpdates(data,['gun:2'],'password'),data);assert.equal(self.controlReady,false);
+ u.readRelay=async()=>({});
+ await assert.rejects(u.synchronizeUpdates({...data,hostPlayer:3},['gun:2'],'password'),{code:'MAIN_SYNC_UPDATE_REQUIRED'});
+ await assert.rejects(u.synchronizeUpdates({...data,devices:[{kind:'target',id:2,controlReady:false}]},['target:2'],'password'),{code:'MAIN_SYNC_UPDATE_REQUIRED'});
+});

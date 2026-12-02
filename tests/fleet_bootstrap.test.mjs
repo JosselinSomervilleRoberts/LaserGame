@@ -93,6 +93,14 @@ test('one selection bootstraps Main, verifies its full feed, then updates only t
   assert.equal(h.updater.status().phase,'receivers');assert.deepEqual(h.waits.filter(ms=>ms===45000),[45000]);
   assert.ok(!h.events.some(e=>/usb|reset|open/i.test(e.path??'')),'Self-update must never reopen or reset USB');
 });
+test('bootstrap tolerates only local Main radio-proof loss while retaining fresh HTTP recovery and remote proof gates',async()=>{
+  const h=harness();h.devices[0].controlReady=false;await start(h);
+  assert.equal(h.updater.status().state,'complete');assert.deepEqual(dispatches(h),['gun:5','target:9','gun:2']);
+  assert.equal(h.devices[0].controlReady,false,'Self update must not invent a radio acknowledgement');
+  assert.ok(!h.posts.some(p=>p.path==='/api/reconcile'));assert.equal(h.events.filter(e=>e.kind==='verified-main').length,1);
+  const stale=harness({snapshotTransform:d=>{d.devices[0].online=false;return d;}});stale.devices[0].controlReady=false;await start(stale);
+  assert.equal(stale.updater.status().state,'failed');assert.deepEqual(dispatches(stale),['gun:5']);
+});
 test('an older Main without small status bootstraps that endpoint in the same selected batch',async()=>{
   const h=harness({missingRelay:true});await start(h);
   assert.equal(h.updater.status().state,'complete');assert.deepEqual(dispatches(h),['gun:5','target:9','gun:2']);
