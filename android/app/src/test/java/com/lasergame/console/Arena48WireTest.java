@@ -97,8 +97,8 @@ public class Arena48WireTest {
     byte[] b=new byte[25+payload.length];b[0]='L';b[1]='G';b[2]='C';b[3]=4;b[8]=(byte)operation;u32(b,4,73);u16(b,10,payload.length);b[16]=15;u32(b,17,123);System.arraycopy(payload,0,b,21,payload.length);seal(b);return b;
   }
   @Test public void devicePowerColorAndTestControlsKeepExactScopeAndValidateNewPayloads(){
-    for(byte[] p:new byte[][]{{0},{1},{1,15,0},{2,(byte)254,1}}){ControlWire.Command c=ControlWire.decode(deviceControl(17,p));assertEquals(17,c.operation);assertEquals(0,c.target);assertEquals(15,c.expectedMainId);assertEquals(123,c.expectedMainTerm);}
-    for(byte[] p:new byte[][]{{2},{1,0,1},{1,16,1},{2,(byte)255,1},{3,1,1},{2,3,2},{1,2}})assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(17,p)));
+    for(byte[] p:new byte[][]{{0},{1},{1,15,0},{2,(byte)254,1},{3,1,1},{3,15,0}}){ControlWire.Command c=ControlWire.decode(deviceControl(17,p));assertEquals(17,c.operation);assertEquals(0,c.target);assertEquals(15,c.expectedMainId);assertEquals(123,c.expectedMainTerm);}
+    for(byte[] p:new byte[][]{{2},{1,0,1},{1,16,1},{2,(byte)255,1},{4,1,1},{3,0,1},{3,16,1},{3,1,2},{2,3,2},{1,2}})assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(17,p)));
     assertEquals(18,ControlWire.decode(deviceControl(18,new byte[]{(byte)254,(byte)240})).operation);
     for(byte[] p:new byte[][]{{0,16},{3,17},{3}})assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(18,p)));
     assertEquals(19,ControlWire.decode(deviceControl(19,new byte[]{1})).operation);assertThrows(IllegalArgumentException.class,()->ControlWire.decode(deviceControl(19,new byte[]{2})));
