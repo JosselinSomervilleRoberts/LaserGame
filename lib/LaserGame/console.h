@@ -21,6 +21,7 @@
 #include "http_access.h"
 #include "image_cache.h"
 #include "home_ota.h"
+#include "main_lease410.h"
 #include "local_api.h"
 #include "main_role.h"
 #include "kit_control49.h"
@@ -2317,7 +2318,12 @@ class Console {
     }
     if(homeJobs.dirty&&!saveHomeJournal()){homeJournalValid=false;return;}
     auto* job=homeJobs.next(now);if(!job)return;
-    if(job->device==host){job->attempts=3;job->state=2;homeSelfRequested=job;return;}
+    if(job->device==host){
+      // Announce the existing bounded election hold before Main leaves radio.
+      if(job->attempts<2){Packet hold(MainClaim,role.id);hold.term=role.generation;
+        hold.inSession(kMainLeaseTag410|kMainMature410|kMainFrozen410);radioForCommands41->broadcast(hold);++job->attempts;return;}
+      job->attempts=3;job->state=2;homeSelfRequested=job;return;
+    }
     if(job->announce){Packet claim(MainClaim,role.id);claim.term=role.generation;radioForCommands41->send(job->device,claim);job->announce=false;}
     else{radioForCommands41->sendReport(job->device,job->image);++job->attempts;job->announce=true;job->state=2;}
   }
@@ -2326,7 +2332,8 @@ class Console {
     String body=F("{\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+F(",\"token\":")+String(token)+
       F(",\"state\":")+String(job?job->state:0)+F(",\"kind\":\"")+String(job&&isGun(job->device)?F("gun"):F("target"))+
       F("\",\"id\":")+String(job?job->device.bytes[5]:0)+F(",\"online\":")+String(device&&device->statusFresh(millis())?F("true"):F("false"))+
-      F(",\"firmwareCode\":")+String(device?device->firmware:0)+F(",\"lastFlashToken\":")+String(job&&job->device==host?lastFlashResult():device?device->lastFlashToken:0)+F("}");
+      F(",\"firmwareCode\":")+String(device?device->firmware:0)+F(",\"lastFlashToken\":")+String(job&&job->device==host?lastFlashResult():device?device->lastFlashToken:0)+
+      F(",\"memory\":{\"heap\":")+String(ESP.getFreeHeap())+F(",\"maxBlock\":")+String(ESP.getMaxFreeBlockSize())+F(",\"monitorBytes\":")+String(monitorCapacity())+F("}}");
     return body;
   }
   ApiResult homeAction(const FormFields& fields){
@@ -2348,7 +2355,9 @@ class Console {
     const IPAddress address(image.extra[0],image.extra[1],image.extra[2],image.extra[3]);const uint32_t mask=uint32_t(WiFi.subnetMask()),local=uint32_t(WiFi.localIP());
     if(WiFi.status()!=WL_CONNECTED||!*LASERGAME_HOME_SSID||!mask||(uint32_t(address)&mask)!=(local&mask)||uint32_t(address)==local)
       return apiError(409,F("Connect Main and the updater to the same home LAN"));
-    if(ESP.getFreeHeap()<12422||SnapshotResponse::largeBusy())return apiError(503,F("Home dispatch memory busy; receiver untouched"));
+    const uint32_t heap=ESP.getFreeHeap();const bool large=SnapshotResponse::largeBusy();
+    if(heap<12422||large)return {503,F("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"Home dispatch memory busy; receiver untouched\"},\"memory\":{\"heap\":")+
+      String(heap)+F(",\"required\":12422,\"largeSnapshot\":")+String(large?F("true"):F("false"))+F("}}")};
     Mac receiver=gunMac(id);if(!strcmp(fields.get("kind"),"target"))receiver.bytes[4]=0x50;
     const auto* device=fleet.find(receiver);
     if(!device||!device->statusFresh(millis())||device->firmware<413||!(device->capabilities&8)||

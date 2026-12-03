@@ -112,16 +112,9 @@ test('aborted or unauthorized command bodies send nothing and do not retain the 
   assert.ok(!exports.includes('test-private-key'));assert.ok(!exports.includes('password'));
 });
 
-test('caller authority rejects stale intent and held command bodies never upgrade it to a changed Main',{timeout:30000},async t=>{
-  let term=7,applied=0;
-  const fixture=preview(t,{requestDevice:async({path,options})=>{
-    if(path==='/api/devices')return {status:200,text:JSON.stringify(snapshot({mainTerm:term}))};
-    if(path==='/api/command'){
-      if(decodeCommand(options.body).mainTerm!==term)return {status:409,text:'{"error":{"code":"SOURCE_CHANGED"}}'};
-      ++applied;
-    }
-    return null;
-  }});
+test('caller authority and a Main change during body collection are rejected before dispatch',{timeout:30000},async t=>{
+  let term=7;
+  const fixture=preview(t,{requestDevice:async({path})=>path==='/api/devices'?{status:200,text:JSON.stringify(snapshot({mainTerm:term}))}:null});
   assert.equal((await fixture.connect('A')).status,200);
   const stale=namedCommand('player',{version:4,mainPlayer:1,mainTerm:6,player:1,action:'stop',match:9});
   const rejected=await fixture.exchange('/api/command',{body:stale,headers:{'content-type':CONTROL_MIME}});
@@ -129,12 +122,9 @@ test('caller authority rejects stale intent and held command bodies never upgrad
   const gate=deferred(t),started=deferred(t),bytes=commandBytes();
   async function* chunks(){yield Buffer.from(bytes.slice(0,8));started.resolve();await gate.promise;yield Buffer.from(bytes.slice(8));}
   const pending=fixture.exchange('/api/command',{headers:{'content-type':CONTROL_MIME},chunks:chunks()});
-  await started.promise;term=8;assert.equal((await fixture.exchange('/api/devices',{method:'GET'})).status,503);gate.resolve();
-  const response=await pending;assert.equal(response.status,409);assert.equal(JSON.parse(response.body).error.code,'SOURCE_CHANGED');
-  assert.equal(applied,0);assert.equal(fixture.writes.length,1);assert.equal(fixture.writes[0].command.mainTerm,7);
-  assert.equal((await fixture.exchange('/api/devices',{method:'GET'})).status,200);
-  const again=await fixture.exchange('/api/command',{body:bytes,headers:{'content-type':CONTROL_MIME}});
-  assert.equal(JSON.parse(again.body).error.code,'SOURCE_CHANGED');assert.equal(fixture.writes.length,1);
+  await started.promise;term=8;assert.equal((await fixture.exchange('/api/devices',{method:'GET'})).status,200);gate.resolve();
+  const response=await pending;assert.equal(JSON.parse(response.body).error.code,'SOURCE_CHANGED');
+  assert.equal(fixture.writes.length,0);
 });
 
 test('USB requires explicit reset consent; cancelled discovery cannot later claim Main or promote its source',{timeout:30000},async t=>{

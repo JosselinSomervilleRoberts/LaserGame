@@ -1,5 +1,21 @@
 # Deployment checks
 
+## Direct home OTA prepared · 2026-12-03
+
+Gun/target413 add authenticated laptop-served maintenance images, three-receiver
+waves, persisted Main/laptop job intent and exact reboot/build proof. Main sends
+the existing bounded election hold before its last self-update; consumed tokens
+never auto-replay after a failed pull. The radio/RX/IR/storage sizes and6000-byte
+network reserve are unchanged. Gun/target release labels are independent; their
+gameplay floors remain412. Compatible412 targets can play with413 guns.
+
+Host regressions, all five memory-gated firmware builds, pinned IR library and
+Android unit tests/lint/assembly pass. The Main relay remains explicitly labelled
+one-time migration until the complete physical inventory has verified direct
+support. No board has been flashed by this branch yet: the other firmware session
+is actively updating the same fleet. Direct TCP/DHCP/parallel reboot/physical
+acceptance is pending; these software checks are not fleet or range proof.
+
 ## Update settlement / physical gun wake prepared · 2026-12-03
 
 Job676077429 verified Target4, then failed in power restoration. Ordinary laptop

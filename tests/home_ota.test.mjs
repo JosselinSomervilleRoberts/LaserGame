@@ -65,6 +65,13 @@ test('direct server rejects wrong password, identity, authority, subnet, arbitra
     ['/etc/passwd',{},404],[path+'&url=http://evil',{},409],[path+'&manifest=2',{},400],[path,{method:'POST'},404]])assert.equal((await request(server,url,options)).status,status);
   assert.throws(()=>server.add({token:124},{bytes:Buffer.alloc(20),md5:'bad'}),/digest changed/);
 });
+test('a prematurely disconnected image fails only its captured job and cannot be downloaded twice',async()=>{
+  const {server,image}=fixture();server.add({kind:'target',id:22,token:124,main:9,term:7},image);
+  const res=new Writable({write(_chunk,_enc,done){this.destroy();done();}});res.writeHead=()=>{};
+  const closed=once(res,'close');server.serve({url:path,method:'GET',headers:{authorization},socket:{remoteAddress:'192.168.1.21',setTimeout(){}}},res);await closed;
+  assert.equal(server.jobs.get(123).state,'failed');assert.equal(server.jobs.get(124).state,'waiting');
+  assert.equal((await request(server,path)).status,409);
+});
 test('home route uses only an existing same-subnet interface and never arena/loopback',()=>{
   const interfaces={en0:[{family:'IPv4',address:'192.168.1.8',netmask:'255.255.255.0',internal:false}]};
   assert.equal(homeInterface('192.168.1.9',interfaces).address,'192.168.1.8');
@@ -81,9 +88,9 @@ test('home Stop is batch-scoped and never closes an already dispatched image ser
   await updater.stop({expectedHostPlayer:9,expectedMainTerm:7,expectedJobId:10});assert.equal(updater.stopRequested,true);assert.equal(updater.job.state,'uploading');
 });
 
-function updaterFixture({lostReply=false,failedId=0,testMode=false}={}){
+function updaterFixture({lostReply=false,failedId=0,testMode=false,migrated=true}={}){
   const bytes=Buffer.alloc(4096,42);bytes[0]=0xe9;const md5=createHash('md5').update(bytes).digest('hex'),sha256=createHash('sha256').update(bytes).digest('hex');
-  const devices=[{kind:'gun',id:9},...[1,2,3,4].map(id=>({kind:'target',id}))].map(d=>({...d,online:true,statusFresh:true,protocol:5,firmwareCode:413,updateReady:true,sharedUpdateReady:true,controlReady:true,lastFlashToken:1,playing:0}));
+  const devices=[{kind:'gun',id:9},...[1,2,3,4].map(id=>({kind:'target',id}))].map(d=>({...d,online:true,statusFresh:true,protocol:5,firmwareCode:migrated?413:412,updateReady:true,sharedUpdateReady:true,controlReady:true,lastFlashToken:1,playing:0}));
   const records=new Map(),calls=[],image=kind=>({kind,path:kind,bytes:bytes.length,firmwareCode:413,md5,sha256,homeOtaV1:true,buildIdentity:true});
   const snapshot=()=>({hostPlayer:9,mainPlayer:9,mainTerm:7,testMode,home:{connected:true,ip:'192.168.1.99'},devices:devices.map(d=>({...d,lastFlashToken:[...records.values()].find(r=>r.kind===d.kind&&r.id===d.id)?.token??1})),lastFlashToken:[...records.values()].find(r=>r.kind==='gun')?.token??1});
   const homeServer={jobs:new Map(),closed:false,async start(){return {address:'192.168.1.8',port:8767};},add(job,selected){const t={job,image:selected,state:'waiting',sent:0};this.jobs.set(job.token,t);return t;},async close(){this.closed=true;}};
@@ -114,6 +121,13 @@ test('a lost home dispatch reply is never resent; its exact journal/reboot/build
   const {u,calls}=updaterFixture({lostReply:true});await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
   assert.equal(calls.length,1);assert.equal(u.job.state,'complete',u.job.error);assert.equal(u.job.devices[0].dispatchUnknown,true);
 });
+test('a missing dispatch record remains unknown for its bound without closing the server or repeating the POST',async()=>{
+  const {u,calls,homeServer}=updaterFixture({lostReply:true});let clock=0;
+  const request=u.request;u.now=()=>clock;u.wait=async()=>{assert.equal(homeServer.closed,false);clock+=180000;};
+  u.request=async(config,path,options)=>path.startsWith('/api/home?t=')?{status:200,text:JSON.stringify({mainPlayer:9,mainTerm:7,token:Number(path.split('=')[1]),state:0,id:0,kind:'target'})}:request(config,path,options);
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  assert.equal(calls.length,1);assert.equal(u.job.state,'failed');assert.match(u.job.error,/No exact post-reboot proof/);assert.equal(homeServer.closed,true);
+});
 test('parallel failure settles its wave and never dispatches another wave or Main',async()=>{
   const {u,calls}=updaterFixture({failedId:2});await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','target:4','gun:9']});await finish(u);
   assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(c=>c.id),[1,2,3]);assert.equal(u.job.devices.find(d=>d.id===4).state,'cancelled');assert.equal(u.job.devices.find(d=>d.kind==='gun').state,'cancelled');
@@ -123,4 +137,6 @@ test('direct preflight rejects stale Main scope and active testing before openin
   assert.equal(calls.length,0);assert.equal(homeServer.jobs.size,0);
   const testing=updaterFixture({testMode:true});await assert.rejects(testing.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/Stop independent testing/);
   assert.equal(testing.calls.length,0);
+  const old=updaterFixture({migrated:false});await assert.rejects(old.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/relay migration first/);
+  assert.equal(old.calls.length,0);assert.equal(old.homeServer.jobs.size,0);
 });

@@ -68,7 +68,8 @@ Ethernet or a second Wi-Fi adapter. Gun Wi-Fi itself has no internet.
 4.12 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
 teams, IDs 0–15. Existing physical IDs/names are not renumbered. IR remains
 14 bits with the same 68-ms command and 80-ms minimum firing interval.
-Main, every participating gun and both targets must run 412. Use an explicitly
+Main and guns need the gun compatibility floor; targets need their separate
+target floor (both currently412), not a matching release label. Use an explicitly
 selected Main in IDs 1–9 for the first upgrade of old assembled equipment;
 old boards cannot accept Main IDs 10–15. Afterwards any of the 15 guns can
 be Main and still play. The registry holds 48 boards (45 kit devices + 3 spares).
@@ -198,7 +199,7 @@ then compare Soft; use Confirmed unsafe to test the sensitivity/ghost-hit tradeo
 The demodulated receiver cannot measure carrier frequency. See the
 [controlled comparison and hardware checks](docs/bench-tests.md#ir49-comparison).
 
-Start requires Main, participant guns and both targets on 4.12 with confirmed
+Start requires Main, participant guns and both targets to meet their compatibility floors with confirmed
 settings.
 The laptop/app selects all online guns, including unready ones, and sends that
 exact mask. Main rejects the whole start

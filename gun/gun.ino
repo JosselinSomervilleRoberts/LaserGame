@@ -1597,6 +1597,7 @@ void verifierConnexion() {
     }
     radio.flush(connection.out);
     handleGameMessage(event);
+    if(relayReceiver.active){servicingNetwork=false;return;} // Do not process queued gameplay after leaving radio.
     if (lasergame::storageGuard().failed) {
       radio.ready = false;
       connection.out.count = 0;
@@ -2027,7 +2028,12 @@ bool serviceMainFlash() {
 
 void serviceHomeSelfUpdate(){
   if(fieldConsole.homeSelfRequested&&!relayReceiver.active){
-    const auto image=fieldConsole.homeSelfRequested->image;fieldConsole.homeSelfRequested=nullptr;
+    auto* job=fieldConsole.homeSelfRequested;fieldConsole.homeSelfRequested=nullptr;
+    if(fieldConsole.role.id!=player||job->image.packet.term!=fieldConsole.role.generation||started||connection.pairing||
+       (fieldConsole.descriptor42.valid()&&!fieldConsole.descriptor42.ended)||fieldConsole.test411.mode.state.on()){
+      fieldConsole.homeJobs.fail(*job);return;
+    }
+    const auto image=job->image;
     fieldConsole.end();esp_now_deinit();radio.ready=false;digitalWrite(laser,LOW);
     relayReceiver.beginHome(fieldConsole.role.id,image,"gun",player,led,showUploadProgress);
   }

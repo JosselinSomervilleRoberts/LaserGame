@@ -12,6 +12,8 @@ The sender MAC and generation must match current Main. Targets retain owner,
 sibling/full pairing token; an authenticated explicit stop assertion clears only
 the old round reservation. A consumed token cannot re-enter after a failed pull.
 Main paces bounded command copies, not image transfers; at most three jobs exist.
+Before self-update, Main sends two paced existing frozen-lease claims so followers
+retain its bounded180-second election hold while it flashes; no new heartbeat.
 Images/manifest use the private password and bind role/ID/token/Main/generation.
 Only exact full-MD5/size staging plus persisted87 token after reboot confirms
 receipt. New jobs still need a fresh build probe; link delivery is not success.

@@ -61,6 +61,10 @@ export class HomeFleetUpdater extends FleetUpdater {
     if(r.kind!==device.kind||r.id!==device.id)throw new ConnectionError('SOURCE_CHANGED','Home receiver identity changed');
     if(![1,2,4,5].includes(r.state)||typeof r.online!=='boolean'||!Number.isInteger(r.firmwareCode)||!Number.isInteger(r.lastFlashToken))
       throw new ConnectionError('HOME_OTA_STATUS','Invalid home job proof');
+    if(r.memory!==undefined){const m=r.memory;
+      if(!m||!Number.isInteger(m.heap)||m.heap<0||m.heap>81920||!Number.isInteger(m.maxBlock)||m.maxBlock<0||m.maxBlock>m.heap||!Number.isInteger(m.monitorBytes)||m.monitorBytes<0||m.monitorBytes>5910)
+        throw new ConnectionError('HOME_OTA_STATUS','Invalid home RAM observation');
+    }
     return r;
   }
   async dispatchHome(device,image,endpoint){
@@ -69,6 +73,7 @@ export class HomeFleetUpdater extends FleetUpdater {
     if(data.hostPlayer!==this.job.hostPlayer||data.mainPlayer!==this.job.hostPlayer||data.mainTerm!==this.job.term||data.testMode!==false||
        data.meta?.gameEnded===false||data.devices.some(d=>d.kind==='gun'&&d.online&&d.playing))throw new ConnectionError('SOURCE_CHANGED','Main/game changed before home dispatch');
     const observed=data.devices.find(d=>d.kind===device.kind&&d.id===device.id);
+    device.mainMemoryBefore={heap:Number.isInteger(data.heap)?data.heap:null,maxBlock:null,monitorBytes:null};
     if(!observed?.online||observed.statusFresh===false||observed.firmwareCode<413||observed.controlReady===false&&!(device.kind==='gun'&&device.id===this.job.hostPlayer))
       throw new ConnectionError('HOME_OTA_OFFLINE','Selected home receiver is no longer ready');
     do{device.token=randomInt(1,0x1000000);}while(device.token===observed.lastFlashToken||this.homeServer.jobs.has(device.token));
@@ -81,7 +86,10 @@ export class HomeFleetUpdater extends FleetUpdater {
     try{reply=await this.request({password:this.password},'/api/home',{method:'POST',body:new URLSearchParams({kind:device.kind,id:device.id,token:device.token,
       job:spec,scope:this.job.hostPlayer+','+this.job.term}).toString()});}
     catch(error){device.dispatchUnknown=true;device.dispatchError=error.message;}
-    if(reply&&reply.status!==202){transfer.state='cancelled';throw new ConnectionError('HOME_OTA_DISPATCH','Main rejected home dispatch (HTTP '+reply.status+'): '+reply.text);}
+    if(reply&&reply.status!==202){
+      transfer.state='cancelled';try{const rejected=JSON.parse(reply.text);if(reply.status===503&&Number.isInteger(rejected.memory?.heap)&&rejected.memory.required===12422&&typeof rejected.memory.largeSnapshot==='boolean')device.mainMemoryRejection=rejected.memory;}catch{}
+      throw new ConnectionError('HOME_OTA_DISPATCH','Main rejected home dispatch (HTTP '+reply.status+'): '+reply.text);
+    }
     if(reply){let accepted;try{accepted=JSON.parse(reply.text);}catch{}
       if(accepted?.token!==device.token||accepted.mainPlayer!==this.job.hostPlayer||accepted.mainTerm!==this.job.term||accepted.kind!==device.kind||accepted.id!==device.id){
         device.dispatchUnknown=true;device.dispatchError='Home dispatch receipt was not confirmed';
@@ -97,7 +105,7 @@ export class HomeFleetUpdater extends FleetUpdater {
       if(transfer.state==='uploading')device.state='uploading';else if(transfer.state==='verifying')device.state='verifying';
       device.progress=transfer.sent?100:0;
       try{const r=await this.homeStatus(device);
-        if(r.state===5&&r.online&&r.firmwareCode===image.firmwareCode&&r.lastFlashToken===device.token){device.state='verifying';return;}
+        if(r.state===5&&r.online&&r.firmwareCode===image.firmwareCode&&r.lastFlashToken===device.token){device.mainMemoryAfter=r.memory??{heap:null,maxBlock:null,monitorBytes:null};device.state='verifying';return;}
         if(r.state===4)throw new ConnectionError('HOME_OTA_FAILED','Receiver failed/interrupted; firmware outcome needs inspection');
       }catch(error){lastError=error;
         if(error.code==='SOURCE_CHANGED'){this.stopRequested=true;device.dispatchUnknown=true;}
@@ -141,7 +149,7 @@ export class HomeFleetUpdater extends FleetUpdater {
            self.firmwareCode!==image.firmwareCode||data.lastFlashToken!==main.token||report.runningImage?.md5!==image.md5||report.runningImage?.size!==image.bytes.length||
            report.homeOtaV1!==true||!report.memory||report.memory.heap<12422||report.memory.maxBlock<6166)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main needs exact image/reboot and fresh full feed with memory reserve');
-        await this.onVerifiedMain(data);main.state='complete';
+        main.mainMemoryAfter={...report.memory};await this.onVerifiedMain(data);main.state='complete';
       }
       this.job.state=this.stopRequested?'cancelled':'complete';
     }catch(error){
