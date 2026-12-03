@@ -1,4 +1,4 @@
-# Game API · gun 4.16 / target 4.14
+# Game API · gun 4.17 / target 4.15
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -23,6 +23,9 @@ self identity, journal readiness and heap/maxBlock/monitorBytes, below512 bytes.
 The read-only `/api/relay` compatibility name contains empty legacy slots; it
 cannot cache, dispatch or serve an image. All old image/chunk/blob/dispatch/pull
 routes are removed. Packed LGM5's historical cache/relay slots remain zero.
+ArduinoOTA and its separate maintenance AP/server are removed too. LGM5's old
+entry slots117..123 remain zero and readable `update` is null; lengths are unchanged.
+Checked USB installation remains available for every older assembled board.
 
 Laptop `/api/ota/fleet` uses home transport only. It serves authenticated immutable
 images on a private LAN port, while UI/control endpoints remain loopback-only.

@@ -49,7 +49,7 @@ void sendParametersCibles(){}
 ${block(source,'void mourir(')}
 ${block(source,'void estTouche(')}
 void receive(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == 10)')}}
-void receiveUnsafe(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == lasergame::UnsafeHit)')}}
+void receiveUnsafe(const Received& event){myData=event.packet;${block(source,'if (myData.idMessage == lasergame::UnsafeHit)')}}
 void receiveNotice(const Received& event){myData=event.packet;if(false){}${block(source,'else if (myData.idMessage == lasergame::AcceptedNotice)')}}
 Mac target(uint8_t id){Mac mac=gunMac(id);mac.bytes[4]=0x50;return mac;}
 void reset(){connection=GunConnection();connection.restore(0,target(17));connection.restore(1,target(18));connection.restoreCommitToken(123);for(auto& peer:connection.peers)peer.online=peer.validated=peer.committed=true;fieldConsole.gameDescriptor=GameDescriptor();fieldConsole.gameDescriptor.participants=3;scoreLedger.reset(5);scores.reset(5);hitReceiver=HitReceiver();shotDedup.reset();radio.packets.clear();vie=9;started=vivant=true;isImmune=invincible=false;commits=sounds=notices=errors=0;commitOkay=true;storageGuard().failed=false;}

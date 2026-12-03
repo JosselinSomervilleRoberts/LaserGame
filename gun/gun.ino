@@ -22,7 +22,6 @@
 #include <game_validation.h>
 #include <hits.h>
 #include <lcd.h>
-#include <maintenance.h>
 #include <network_routes.h>
 #include <main_lease.h>
 #include <test_mode.h>
@@ -35,7 +34,6 @@
 #include <serial_console.h>
 #include <settings_wire.h>
 #include <sound_events.h>
-
 
 #define TIME_IMMUNE 200
 static_assert(kNecTick == lasergame::kIrPulseUs && kNecHdrMark == 8960 &&
@@ -152,7 +150,6 @@ uint32_t lastSetupReport = 0;
 uint32_t lastIssuedTicket = 0;
 lasergame::EpochClock& roundClock = gameState.clock;
 lasergame::HomeReceiver homeReceiver;
-lasergame::UpdateMode updateMode;
 lasergame::Mac savedTargets[2];
 uint32_t savedCommitToken = 0;
 uint32_t lastTelemetry = 0;
@@ -306,18 +303,6 @@ bool blueButtonPressed() {
     sampledAt = now;
   }
   return pressed;
-}
-void enterRequestedMaintenance() {
-  if (!updateMode.ready(millis())) return;
-  updateMode.pending = false;
-  fieldConsole.end();
-  esp_now_deinit();
-  radio.ready = false;
-  digitalWrite(laser, LOW);
-  maintenanceMode = true;
-  maintenance.begin("gun", player, uint8_t(updateMode.token), fieldConsole.role.id, radio.channel,led);
-  lcd.clear();
-  lcd.print("WiFi maintenance");
 }
 
 void persistScores() {
@@ -535,16 +520,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
     }
     return;
   }
-  if (myData.idMessage == lasergame::EnterMaintenance) {
-    if (!fieldConsole.role.controls(event.from, myData)) return;
-    updateMode.owner = lasergame::gunMac(fieldConsole.role.id);
-    const uint8_t reply =
-        updateMode.receive(event.from, myData, started, lasergame::passwordConfigured(), millis());
-    if (reply) {
-      const Packet ack(lasergame::MaintenanceReply, lasergame::updateReply(myData.value, reply));
-      publish(ack);
-    }
-  } else if (myData.idMessage == lasergame::UnsafeHit) {
+  if (myData.idMessage == lasergame::UnsafeHit) {
     const int slot = connection.slot(event.from);
     if (slot < 0 || !connection.ready() || !connection.peers[slot].online ||
         myData.value != uint32_t(slot + 1) || myData.term > 255 ||
@@ -622,7 +598,6 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
   }
 
   else if (myData.idMessage == lasergame::Game) {
-    if (updateMode.pending && myData.value == 1) return;
     const bool idlePreparation=!started&&fieldConsole.gameDescriptor.valid();
     if (!lasergame::validGamePacket(myData, idlePreparation?fieldConsole.gameDescriptor.match:scores.match)) return;
     if(idlePreparation&&(myData.value&255)==0x82&&!fieldConsole.gameDescriptor.ended){
@@ -669,7 +644,7 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
 }
 
 void startGame(uint16_t match, uint32_t baseline) {
-  if (fieldConsole.lowPowerState.on || fieldConsole.homeJobs.busy() || fieldConsole.testController.mode.state.on() || !match || maintenanceMode || updateMode.pending ||
+  if (fieldConsole.lowPowerState.on || fieldConsole.homeJobs.busy() || fieldConsole.testController.mode.state.on() || !match ||
       started || !equipeChosen ||
       !connection.ready())
     return;
@@ -1055,7 +1030,7 @@ lasergame::AckCode applyGunTest(const Packet& packet){
   if(code!=AckOk)return code;
   const bool on=packet.value&1;bool wake=on&&(!next.on()||(packet.value&kTestWake));
   if(on&&(started||(fieldConsole.gameDescriptor.valid()&&!fieldConsole.gameDescriptor.ended)||
-     connection.pairing||connection.pairRequested||updateMode.pending||homeReceiver.active))return AckBusy;
+     connection.pairing||connection.pairRequested||homeReceiver.active))return AckBusy;
   if(!duplicate){
     if(wake){uint8_t power[kPowerRecordBytes];for(size_t i=0;i<sizeof(power);++i)power[i]=EEPROM.read(kGunPowerOffset+i);
       code=stagePowerOff(power,fieldConsole.role.id,packet.term,packet.value>>8);
@@ -1281,8 +1256,7 @@ void serviceDisplay() { if(!fieldConsole.lowPowerState.on)affichage(); }
 bool mainFrozen(uint32_t now){
   return started||mainArenaFence.active()||(fieldConsole.gameDescriptor.valid()&&!fieldConsole.gameDescriptor.ended)||
     fieldConsole.fleet.anyPlaying(now)||connection.pairing||fieldConsole.startJob.active()||
-    fieldConsole.setupBusy()||fieldConsole.homeJobs.busy()||homeReceiver.active||updateMode.pending||
-    false;
+    fieldConsole.setupBusy()||fieldConsole.homeJobs.busy()||homeReceiver.active;
 }
 void mainDescriptorSeen(uint64_t id,uint16_t match,bool ended){mainArenaFence.descriptor(id,match,ended);}
 Packet mainAnnouncement(uint32_t now){
@@ -1308,10 +1282,7 @@ void verifierConnexion() {
     digitalWrite(laser, LOW);
     return;
   }
-  if (maintenanceMode) {
-    maintenance.handle();
-    return;
-  }
+
   if (servicingNetwork) return;
   if (!radio.ready) return;
   servicingNetwork = true;
@@ -1681,7 +1652,6 @@ void verifierConnexion() {
       needRefreshAll=true;
     }
   }
-  enterRequestedMaintenance();
 }
 
 void drawHold(const char* title, uint8_t units, bool first) {
@@ -1913,8 +1883,6 @@ bool handleMainControls() {
   return true;
 }
 
-
-
 void serviceHomeSelfUpdate(){
   if(fieldConsole.homeSelfRequested&&!homeReceiver.active){
     auto* job=fieldConsole.homeSelfRequested;fieldConsole.homeSelfRequested=nullptr;
@@ -1971,13 +1939,6 @@ void loop() {
     return;
   }
 
-  enterRequestedMaintenance();
-  if (maintenanceMode) {
-    triggerGate.block();
-    maintenance.handle();
-    delay(1);
-    return;
-  }
   if (!radio.ready) {
     triggerGate.block();
     fieldConsole.serviceCommand(millis());
@@ -2007,7 +1968,7 @@ void loop() {
     delay(4);
     return;
   }
-  const bool blocked = fieldConsole.lowPowerState.on || uiBlocksActions() || (started && gameState.blocked()) || updateMode.pending ||
+  const bool blocked = fieldConsole.lowPowerState.on || uiBlocksActions() || (started && gameState.blocked()) ||
                        fieldConsole.homeJobs.busy();
   digitalWrite(laser, !blocked && (!started || vivant) && (!started || connection.ready()) &&
                           checkButtonPressed(2));

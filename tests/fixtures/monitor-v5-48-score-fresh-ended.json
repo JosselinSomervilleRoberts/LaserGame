@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "compactMonitor": true,
   "controlVersion": 4,
-  "firmware": "4.16",
+  "firmware": "4.17",
   "demo": false,
   "hostPlayer": 9,
   "mainPlayer": 9,
@@ -3076,11 +3076,5 @@
       "defaults": 4294967295
     }
   },
-  "update": {
-    "token": 16777215,
-    "state": "accepted",
-    "kind": "gun",
-    "id": 9,
-    "ap": "lasergame-gun-9"
-  }
+  "update": null
 }

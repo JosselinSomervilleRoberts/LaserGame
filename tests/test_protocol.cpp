@@ -58,6 +58,19 @@ struct Arena {
 };
 
 static void protocolTests() {
+  // Old maintenance entry/replies must not affect a live kit or enqueue replies.
+  Arena kit;kit.pair();
+  for(uint8_t id:{uint8_t(80),uint8_t(81)})for(uint32_t token:{1u,123u,0xffffffu}){
+    Packet retired(id,token);retired.term=7;
+    const uint32_t state=kit.front.state,prepared=kit.front.preparedToken,commit=kit.gun.commitToken;
+    const Mac owner=kit.front.gun,sibling=kit.front.sibling;
+    const uint8_t gunOut=kit.gun.out.count,frontOut=kit.front.out.count;
+    kit.front.receive(gunMac(1),retired,kit.now);
+    kit.gun.receive(targetMac(1),retired,kit.now);
+    CHECK(kit.front.state==state&&kit.front.preparedToken==prepared&&kit.front.gun==owner&&kit.front.sibling==sibling);
+    CHECK(kit.gun.commitToken==commit&&kit.gun.ready());
+    CHECK(kit.front.out.count==frontOut&&kit.gun.out.count==gunOut);
+  }
   Packet decoded, original(Hit, 0x12345678);
   CHECK(decodePacket(reinterpret_cast<uint8_t*>(&original), sizeof(Packet), decoded));
   CHECK(decoded.idMessage == Hit && decoded.value == original.value);

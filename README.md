@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current releases are gun 4.16 and target 4.14; gameplay compatibility remains 4.12.
+Current releases are gun 4.17 and target 4.15; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
 Android console is 1.27 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
@@ -288,6 +288,11 @@ Gun4.16 and target4.14 remove the temporary relay after the complete24-board
 inventory's migration. Their gameplay floors remain412. A gun-only update does
 not require unchanged targets to share its release number. Older boards below413
 need checked USB installation first; preserved v5 discovery still identifies them.
+
+Gun4.17 and target4.15 also remove ArduinoOTA and its separate maintenance AP.
+For each board below4.13, perform the normal checked USB installation once,
+using `--expected-id ID` for a known board. Identity, siblings, pairing and
+configuration are preserved. Afterwards use direct home OTA; USB recovery remains.
 
 Keep devices in confirmed standby during maintenance. Wi-Fi/API stays awake;
 this is not deep sleep or a measured battery-life guarantee. Sleeping followers

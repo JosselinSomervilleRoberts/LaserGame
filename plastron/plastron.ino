@@ -16,13 +16,11 @@
 #include <kit_control.h>
 #include <test_mode.h>
 #include <hits.h>
-#include <maintenance.h>
 #include <network_routes.h>
 #include <main_lease.h>
 #include <radio.h>
 #include <home_receiver.h>
 #include <report_delivery.h>
-#include <update_mode.h>
 
 constexpr uint16_t kLedPin = 4, kRecvPin = 2;
 constexpr uint8_t kPowerLed = 14, kAliveLed = 12, kLinkLed = 13;
@@ -40,7 +38,6 @@ lasergame::HitDelivery hitDelivery;
 lasergame::UnsafeIrConfirm unsafeConfirm;
 lasergame::Mac savedGun;
 uint8_t savedPairRecord[24] = {};
-lasergame::UpdateMode updateMode;
 lasergame::MainRole mainRole;
 lasergame::MainLease mainLease410;
 lasergame::NetworkRoutes networkRoutes;
@@ -370,7 +367,7 @@ void loop() {
                   static_cast<unsigned long>(storageEvent.size),
                   static_cast<unsigned long>(storageEvent.caller), storageEvent.phase,
                   storageEvent.result);
-    if (radio.ready && !homeReceiver.active && !maintenanceMode) {
+    if (radio.ready && !homeReceiver.active) {
       lasergame::Packet audit(lasergame::StorageAudit, storageEvent.caller);
       audit.inSession(uint16_t(min(storageEvent.size, uint32_t(65535))));
       audit.term = (storageEvent.address & 0xffffff) | (uint32_t(storageEvent.operation) << 24) |
@@ -392,11 +389,7 @@ void loop() {
     delay(1);
     return;
   }
-  if (maintenanceMode) {
-    maintenance.handle();
-    delay(1);
-    return;
-  }
+
   if (lasergame::storageGuard().failed) {
     radio.ready = false;
     digitalWrite(kLinkLed, LOW);
@@ -461,7 +454,7 @@ void loop() {
         event.packet.reserved[0] == lasergame::kProtocolVersion && event.packet.value >= 1 &&
         event.packet.value <= lasergame::kPlayers)
       {mainLease410.claim(event.from,event.packet,0,mainRole,now,
-         connection.reservedForRound()||updateMode.pending||homeReceiver.active);
+         connection.reservedForRound()||homeReceiver.active);
         if(event.packet.value==mainRole.id&&event.packet.term==mainRole.generation){reportingMainKnown=true;reportDiscovery.clear();}}
     networkRoutes.observeMain(event.from, event.packet, mainRole, now);
     if(event.packet.idMessage==lasergame::kKitReset){
@@ -553,17 +546,6 @@ void loop() {
       homeReceiver.begin(mainRole.id,image,"target",selfId,kLinkLed);return;
     }
 
-
-
-    updateMode.owner = lasergame::gunMac(mainRole.id);
-    const uint8_t reply =
-        mainRole.controls(event.from, event.packet)
-            ? updateMode.receive(event.from, event.packet, connection.reservedForRound(),
-                                 lasergame::passwordConfigured(), now)
-            : 0;
-    if (reply)
-      radio.broadcast(lasergame::Packet(lasergame::MaintenanceReply,
-                                        lasergame::updateReply(event.packet.value, reply)));
     if (event.packet.reserved[0] == lasergame::kProtocolVersion && event.from == connection.gun &&
         event.packet.idMessage == lasergame::HitAck &&
         (!hitDelivery.unsafe || event.packet.session()==hitDelivery.match))
@@ -586,25 +568,7 @@ void loop() {
     radio.flush(connection.out);
   }
   lasergame::saveRole(mainRole);
-  if (updateMode.pending && connection.reservedForRound()) {
-    radio.send(lasergame::hostMac(),
-               lasergame::Packet(lasergame::MaintenanceReply,
-                                 lasergame::updateReply(updateMode.token, lasergame::UpdateBusy)));
-    updateMode.pending = false;
-  }
-  if (updateMode.ready(now)) {
-    updateMode.pending = false;
-    irrecv.disableIRIn();
-    esp_now_deinit();
-    radio.ready = false;
-    digitalWrite(kAliveLed, LOW);
-    digitalWrite(kLinkLed, LOW);
-    fill_solid(leds, kLedCount, CRGB::Black);
-    FastLED.show();
-    maintenanceMode = true;
-    maintenance.begin("target", selfId, uint8_t(updateMode.token), mainRole.id, radio.channel,kLinkLed);
-    return;
-  }
+
   if(!testController.state.on())connection.tick(now);
   radio.flush(connection.out);
   static bool reportedOnline = false;

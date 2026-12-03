@@ -201,7 +201,7 @@ int main(){
 }
 `);
  assert.match(gun,/homeReceiver\.begin\([^;]*"gun",\s*player,\s*led,/);
- assert.match(gun,/maintenance\.begin\([^;]*radio\.channel,led\)/);
+ assert.doesNotMatch(gun,/maintenance\.begin/);
  const target=readFileSync('plastron/plastron.ino','utf8');
  assert.match(target,/if\(lowPowerState\.on\)/);
 });

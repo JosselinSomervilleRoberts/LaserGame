@@ -126,8 +126,7 @@ enum Message : uint8_t {
   Capabilities = 77,
   RoundClock = 78,
   Firmware = 79,
-  EnterMaintenance = 80,
-  MaintenanceReply = 81,
+  // 80/81 are retired ArduinoOTA entry/reply IDs; never reuse them.
   MainClaim = 82,
   RulesStatus = 83,
   TeamConfig = 84,
