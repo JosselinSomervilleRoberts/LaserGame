@@ -39,7 +39,7 @@ export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=1500
 }
 export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
   let real=null;
-  let lastValidated=null,lastCapturedAt=null,commandBusy=false;
+  let lastValidated=null,lastCapturedAt=null,commandBusy=false,commandSending=false;
   const debugEvents=[];
   let updateSource=null;
   const updater=makeUpdater({initialJob:initialUpdateJob,binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
@@ -130,7 +130,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     inventory:(lastValidated?.devices??[]).map(device=>{const allowed=['kind','id','mac','factoryMac','sibling','position','online','statusFresh','firmwareCode','gun','paired','linked','finalized','rx','drops','heap','gap','uptime'];const item=Object.fromEntries(allowed.filter(key=>device[key]!==undefined).map(key=>[key,device[key]]));if(!healthy()||lastCapturedAt&&Date.now()-Date.parse(lastCapturedAt)>=4000){item.online=false;item.statusFresh=false;}return item;}),
     log:debugEvents.map(item=>item.event)});
   const monitorPause=()=>{
-    if(commandBusy)return new ConnectionError('BUSY','Main is applying a command; monitoring resumes after its bounded reply');
+    if(commandSending)return new ConnectionError('BUSY','Main is applying a command; monitoring resumes after its bounded reply');
     if(!updater.active())return null;
     if(updater.starting)return new ConnectionError('UPDATE_PREPARING','Checking firmware eligibility; monitoring resumes after the update');
     const job=updater.status(),device=job.devices?.[job.index];
@@ -229,12 +229,13 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         const bytes=Buffer.concat(chunks,length);let command;
         try{command=decodeCommand(bytes);if(command.version!==4)throw new Error('Use LGC4 controls');}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
         if(command.mainPlayer!==mainPlayer||command.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','The command was prepared for a different Main; nothing was sent');
+        commandSending=true;
         clearPoll();
         const result=source.usb?await source.usb.request(path,{method:'POST',body:bytes}):await requestHost(source,path,{method:'POST',body:bytes});
         if(real!==source||connectionGeneration!==epoch||source.mainPlayer!==mainPlayer||source.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','Source or Main changed while sending the command; it was not repeated');
         clearPoll();reply(result.status,result.text,'application/json');
       }catch(error){failure(['INVALID_REQUEST','UPGRADE_REQUIRED'].includes(error.code)?400:502,error);}
-      finally{clearTimeout(bodyDeadline);if(ownsCommand)commandBusy=false;}
+      finally{clearTimeout(bodyDeadline);if(ownsCommand)commandBusy=commandSending=false;}
       return;
     }
     let body='';

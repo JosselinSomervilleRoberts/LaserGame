@@ -266,8 +266,18 @@ export class FleetUpdater {
   async updatePower411(enabled,cleanup=false,only=null){
     // Automatic OTA standby never changes a gun, including the API Main.
     if(only&&only.kind!=='target')return;
-    const data=this.powerScope411(await this.snapshot());this.job.power??={};
-    const candidates=data.devices.filter(d=>d.kind==='target'&&d.online&&(!only||d.id===only.id));
+    let data=this.powerScope411(await this.snapshot());this.job.power??={};
+    const restoring=cleanup&&!enabled?this.job.power.standbyTargets??[]:[];
+    if(restoring.length){
+      const deadline=this.now()+30000;
+      for(let attempt=0;;++attempt){
+        const missing=restoring.filter(key=>!data.devices.some(d=>d.kind+':'+d.id===key&&d.online&&d.statusFresh!==false&&(d.lowPower===false||d.firmwareCode>=410&&d.controlReady!==false)));
+        if(!missing.length)break;
+        if(attempt>=60||this.now()>=deadline)throw new ConnectionError('UPDATE_POWER_UNCONFIRMED','Normal-power restoration lacks fresh reports for '+missing.join(', '));
+        await this.wait(Math.min(500,deadline-this.now()));this.checkOpen();data=this.powerScope411(await this.snapshot());
+      }
+    }
+    const candidates=data.devices.filter(d=>d.kind==='target'&&d.online&&(!only||d.id===only.id)&&(!restoring.length||restoring.includes(d.kind+':'+d.id)));
     const eligible=candidates.filter(d=>{
       const selected=this.job.devices.find(p=>p.kind==='target'&&p.id===d.id);
       // Old paired builds can disappear when only their target sleeps. Do not
@@ -277,15 +287,17 @@ export class FleetUpdater {
     });
     this.job.power.skipped=candidates.filter(d=>!eligible.includes(d)).map(d=>d.kind+':'+d.id);
     const keys=eligible.map(d=>d.kind+':'+d.id),needed=eligible.filter(d=>d.lowPower!==enabled);
-    if(!needed.length){this.job.power[enabled?'onConfirmed':'offConfirmed']=keys;return data;}
+    const confirmedKeys=restoring.length?restoring:keys;
+    if(enabled)this.job.power.standbyTargets=[...new Set([...(this.job.power.standbyTargets??[]),...keys])];
+    if(!needed.length){if(restoring.length)await this.confirmedPower411(confirmedKeys,false,cleanup);this.job.power[enabled?'onConfirmed':'offConfirmed']=[...new Set([...(this.job.power[enabled?'onConfirmed':'offConfirmed']??[]),...confirmedKeys])];return data;}
     this.checkOpen();if(!cleanup)this.checkStop();this.job.state=enabled?'power-on':'power-off';
     for(const device of needed){
       this.checkOpen();if(!cleanup)this.checkStop();const current=this.powerScope411(await this.snapshot());
       if(current.devices.some(d=>d.kind===device.kind&&d.id===device.id&&d.online&&d.statusFresh!==false&&d.lowPower===enabled))continue;
       await this.updateControl411('lowPower',enabled,device,cleanup);
     }
-    const confirmed=await this.confirmedPower411(keys,enabled,cleanup);
-    this.job.power[enabled?'onConfirmed':'offConfirmed']=keys;return confirmed;
+    const confirmed=await this.confirmedPower411(confirmedKeys,enabled,cleanup);
+    this.job.power[enabled?'onConfirmed':'offConfirmed']=[...new Set([...(this.job.power[enabled?'onConfirmed':'offConfirmed']??[]),...confirmedKeys])];return confirmed;
   }
   async prepareUpdatePower411(report){
     if(report.deviceTools411!==true)return;

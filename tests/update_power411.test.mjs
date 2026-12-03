@@ -5,6 +5,21 @@ import {decodeCommand} from '../web/control-wire.mjs';
 
 const peer=(kind,id,firmwareCode=411)=>({kind,id,firmwareCode,online:true,statusFresh:true,protocol:5,playing:0,
  updateReady:true,sharedUpdateReady:true,controlReady:true,lowPower:false,testMode:false,paired:kind==='target'?0:null});
+test('standby restoration cannot silently drop a touched target whose firmware report disappears',async()=>{
+ const h=new Harness(),update=h.updateDevice.bind(h);
+ h.updateDevice=async index=>{const result=await update(index);h.data.devices.find(d=>d.id===21&&d.kind==='target').firmwareCode=0;return result;};
+ const job=await h.startAndFinish(['gun:7','gun:9']);assert.equal(job.state,'failed');
+ assert.match(job.error,/restoration.*target:21/);assert.deepEqual(job.power.standbyTargets,['target:21','target:22']);
+ assert.equal(h.data.devices.find(d=>d.id===21&&d.kind==='target').lowPower,true);
+});
+test('standby restoration waits for recovering metadata and confirms every captured target',async()=>{
+ const h=new Harness(),update=h.updateDevice.bind(h),request=h.request;let reads=0;
+ h.updateDevice=async index=>{const result=await update(index);h.data.devices.find(d=>d.id===21&&d.kind==='target').firmwareCode=0;return result;};
+ h.request=async(config,path,options)=>{if(path==='/api/devices'&&h.job?.state==='power-off'&&++reads>=5)h.data.devices.find(d=>d.id===21&&d.kind==='target').firmwareCode=411;return request(config,path,options);};
+ const job=await h.startAndFinish(['gun:7','gun:9']);assert.equal(job.state,'complete');assert.ok(reads>=5);
+ assert.deepEqual(job.power.offConfirmed,['target:21','target:22']);
+ assert.equal(h.events.filter(e=>e==='power:false:2:21').length,1);assert.equal(h.events.filter(e=>e==='power:false:2:22').length,1);
+});
 class Harness extends FleetUpdater{
  constructor({oldMain=false,missingReceiver=false,testing=false}={}){
   let clock=0;const bytes=Buffer.alloc(4096);bytes[0]=0xe9;

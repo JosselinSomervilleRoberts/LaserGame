@@ -17,6 +17,9 @@ replies also exclude normal monitoring and hold the route only for their bounded
 duration; stale scores remain unknown. Gun standby never scans/retunes. Local
 blue+black wake after two seconds commits only the gun's next power revision,
 without a Main request, pairing reset or target power change.
+Standby restoration retains the complete set of touched targets across reboots
+and metadata loss. It waits up to30 seconds for missing readiness, never silently
+drops a target, and confirms Off for every captured ID before batch completion.
 
 4.12 extends control17 with `[3,gunId,on]` for gun-only power; kind1 remains kit,
 kind2 target. Main and that gun require412. The gun-image/relay `gunOnlyPower412`
