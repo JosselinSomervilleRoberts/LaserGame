@@ -29,10 +29,16 @@ function page(fetch=async()=>{throw new Error('offline');},android=false,clock=D
   return {elements,timers,run(code){return vm.runInContext(code,context);}};
 }
 const gun={kind:'gun',protocol:5,firmwareCode:408,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},actionFresh:true,actionKnown:true,hasSavedKit:true,shots:10,shotsKnown:true,adminRevision:1,disabled:false,paused:false,enabled:true,cheats:0,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
-test('every static dashboard hook exists in its HTML',()=>{
+test('every dashboard hook exists in HTML or is created at startup',()=>{
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
-  const hooks=[...readFileSync(new URL('../web/app.js',import.meta.url),'utf8').matchAll(/byId\(['"]([^'"]+)['"]\)/g)].map(match=>match[1]);
-  for(const hook of new Set(hooks))assert.ok(html.includes('id="'+hook+'"'),hook+' must exist');
+  const source=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+  const hooks=[...source.matchAll(/byId\(['"]([^'"]+)['"]\)/g)].map(match=>match[1]);
+  for(const hook of new Set(hooks)){
+    if(hook==='communicationNotifications'){
+      assert.match(source,/stack\.id='communicationNotifications'/);
+      assert.match(source,/document\.body\.append\(stack\)/);
+    }else assert.ok(html.includes('id="'+hook+'"'),hook+' must exist');
+  }
 });
 test('all-player volume sends scoped sequential commands and reports unavailable guns',async()=>{
   const sent=[],data=snapshot41([{...gun,firmwareCode:408},{...gun,id:2,firmwareCode:408},{...gun,id:3,firmwareCode:407}]);
