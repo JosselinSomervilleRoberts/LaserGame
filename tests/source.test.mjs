@@ -9,6 +9,27 @@ import {UsbSource} from '../scripts/usb-source.mjs';
 const createServer=handler=>httpServer((request,response)=>{if(request.url==='/api/monitor'){response.writeHead(404);response.end('Not found');return;}return handler(request,response);});
 const device=(kind,id)=>({kind,id,mac:'32:32:32:32:'+(kind==='gun'?'32':'50')+':'+id.toString(16).padStart(2,'0')});
 const page=(index,devices,pages=2)=>({demo:false,protocol:5,controlVersion:4,firmware:'4.8',hostPlayer:5,mainPlayer:5,mainTerm:11,page:index,pages,devices});
+test('private dispatch uses one minimal non-pooled request and never repeats a lost reply',async t=>{
+  const calls=[],server=httpServer((request,response)=>{
+    const chunks=[];request.on('data',chunk=>chunks.push(chunk));request.on('end',()=>{
+      calls.push({path:request.url,headers:request.headers,body:Buffer.concat(chunks).toString()});
+      if(calls.length===2){request.socket.destroy();return;}
+      response.writeHead(202,{'Content-Type':'application/json'});response.end('{"token":123}');
+    });
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+  const config={origin:'http://127.0.0.1:'+server.address().port,password:'private-test'};
+  assert.equal((await requestHost(config,'/api/home',{method:'POST',body:'token=123'})).status,202);
+  await assert.rejects(requestHost(config,'/api/home',{method:'POST',body:'id=4'}),{code:'NETWORK_UNREACHABLE'});
+  assert.deepEqual(calls.map(c=>c.path),['/api/home','/api/home']);
+  for(const call of calls){
+    assert.equal(call.headers.connection,'close');assert.equal(call.headers['x-lasergame-control'],'1');
+    assert.equal(call.headers.authorization,'Basic '+Buffer.from('admin:private-test').toString('base64'));
+    assert.equal(Number(call.headers['content-length']),Buffer.byteLength(call.body));
+    for(const header of ['user-agent','accept-encoding','transfer-encoding'])assert.equal(call.headers[header],undefined);
+  }
+});
 async function source(t,reply){const server=createServer((request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify(reply(request.url)));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});return {origin:'http://127.0.0.1:'+server.address().port};}
 test('snapshot pages assemble once and retain bounded device identities',async t=>{
   const seen=[];const config=await source(t,path=>{seen.push(path);return path==='/api/devices'?page(0,[device('gun',5)]):page(1,[device('target',17),device('target',18)]);});

@@ -63,7 +63,15 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     Re-discover the joined arena network after loss; reject stale handles.
     Game access trusts the protected arena Wi-Fi, not a second API password.
     Never expose the native bridge to remote pages or persist passwords.
-14. Main owns the firmware cache/relay. Receivers pull one at a time from its
+14. Home OTA downloads directly from the laptop, at most three receivers at
+    once; Main journals/co-ordinates entry and updates last. Keep exact scoped
+    job/build/reboot/full-feed proofs, unchanged memory reserves and stopped
+    gameplay/ESP-NOW before joining home Wi-Fi. Never replay uncertain dispatches.
+    Gun/target release numbers are independent; only incompatible changes raise
+    their separate gameplay floors. Keep the old relay only for migration until
+    the complete physical inventory is verified home-OTA capable, then remove
+    its transport/UI/checks in a separate cleanup while preserving USB recovery.
+    The temporary migration Main owns the firmware cache/relay. Receivers pull one at a time from its
     AP and stop their gameplay/ESP-NOW during update. Authenticate images/jobs,
     require verified reboot/job reports before advancing, preserve pairings,
     journal interruption, and update Main last after its initial 4.3 bootstrap.

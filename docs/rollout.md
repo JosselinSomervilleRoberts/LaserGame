@@ -1,5 +1,114 @@
 # Deployment checks
 
+## Direct-only cleanup ready; final flash blocked · 2026-12-03
+
+The complete physical inventory is migrated: Guns1,2,3,4,5,7,8,9 run415;
+Targets1–9,16–22 run413, with exact image/reboot/build proof and scoped standby.
+No pairing reset, provisioning, real game or storage format was used.
+
+Direct gun job1911511869 updated1/2/3, then4/5/7, then8; Main9's current build
+was skipped by fresh nonce identity. All seven flashed guns passed exact reboot
+and build checks. Download timestamps prove three concurrent transfers; each
+631456-byte gun image took about14–17 seconds. Current gun415 MD5 is
+`d7e7f0871e44e52141fd06a3972b2531`. Main9 previously verified this image in
+job515552554/token10372988 with heap15032/maxBlock14712/monitor3386.
+
+Direct target job768388400 verified Targets1/2/3 with tokens14570055/3830613/
+16588058. Three416704-byte transfers overlapped, taking about7–8 seconds.
+Target4 then explicitly rejected for RAM before dispatch: heap12344 vs12422,
+largeSnapshotfalse. Targets5 onward were not dispatched. No uncertain write
+was repeated. Evidence remains private in `.build/direct-*-wave-check.log`.
+
+The separate cleanup removes Main image storage/streaming/dispatch, the migration
+UI and parent FleetUpdater. Journals/results and unused old image files remain;
+mounts never autoformat. `/api/ota` is bounded to512 bytes, with a read-only old
+status-name alias. Retry requires a fresh running build; Main recovery waits
+read-only within30 seconds. All networking/dispatch/full-feed guards are unchanged.
+
+| Prepared cleanup image | Bytes | Fixed DRAM | SHA256 |
+| --- | --- | --- | --- |
+| Gun416 | 599888 | 51952/57344 | `7fbe18d7e427f8af92ae81a79ed5574e0ba52f9138dc86627242508122aa7c5d` |
+| Target414 | 411040 | 36840/49152 | `e513daad1cfd3d3fd8f8ed1cb1217c19e88ea025fb41cd891eaa0af3521ed4bd` |
+
+516 JS tests plus native/Python checks, all five firmware environments,435 pinned
+IR frames and Android unit tests/lint/assembly pass. Android1.27/code28 has14
+validated assets and the unchanged signing certificate; its255886-byte APK SHA256
+is `4dbefaec7bd9090cd735ddfceb21c7a78a5279cf305980a4191052a17fc70709`.
+The macOS1.13 signature/project path and unchanged local history were verified.
+The new direct-only update UI was checked in Demo, not claimed live hardware.
+
+Gun9 became unreachable at192.168.1.99; ping, HTTP and discovery did not find it.
+The cleanup bootstrap stopped at its initial read, before any dispatch/image was
+sent. No cleanup416/414 image has been flashed yet. Cause is unconfirmed; connect
+exactly Gun9's data USB with stable power for checked recovery/boot and the final
+fleet rollout. The PR remains draft. RF/IR range and physical pairing acceptance
+remain separate from these OTA/build proofs.
+
+## Direct home OTA live rollout · 2026-12-03
+
+The installed macOS console/backend now uses the `direct-home-ota` worktree.
+All eight physical guns (1,2,3,4,5,7,8,9) have verified gun415 images; target413
+is independent and its image is unchanged by the gun-only fixes. Gameplay floors
+remain412. Main is Gun9/generation45 on channel11; its terminal descriptor
+`040000000c000009`, configuration, identities and existing pairings were preserved.
+No real game or pairing/reset operation was started.
+
+Gun415 avoids standby follower election, releases former-Main home routes and
+releases immutable dispatch fields before RAM admission. Minimal private dispatch
+HTTP avoids general-client header/socket overhead; lost replies still never replay.
+Main's direct self-update685913375/token15880761 verified its exact running MD5
+`6ba673d3d056c2a529e9555c65f625ea`,631456 bytes, reboot and fresh full feed with
+heap13272/maxBlock8912/monitor3386. Main and the updated receivers stay in standby.
+
+Verified target413 migration outcomes:
+
+| Target | Job | Token | Main heap before → after |
+| --- | --- | --- | --- |
+| 1 | 1535399988 | 12007203 | 13880 → 13552 |
+| 2 | 1391682518 | 11394080 | 13552 → 13224 |
+| 3 | 4005934444 | 68897 | 13200 → 12872 |
+| 4 | 87576247 | 15412522 | 14872 → 14544 |
+| 5 | 217631298 | 16682787 | not recorded here |
+| 6 | 3576400926 | 11651861 | 14536 → 14208 |
+| 7 | 220574427 | 8991253 | 14544 → 14216 |
+| 8 | 2655341118 | 15187738 | 14216 → 13888 |
+| 9 | 1829862837 | 9303331 | 13840 → 13512 |
+| 16 | 3892446395 | 4304929 | 13336 → 13008 |
+| 17 | 3730995165 | 4131357 | 14824 → 14496 |
+| 18 | 1109960926 | 8890655 | 14496 → 14168 |
+| 19 | 3277480526 | 12581921 | 14168 → 13816 |
+| 20 | 2370387448 | 9864473 | 14208 → 13880 |
+| 21 | 3767635242 | 201762 | 13816 → 13488 |
+| 22 | 3127206763 | 5780771 | 13488 → 13160 |
+
+Target20 first positively recovered its old409 build before a new scoped job;
+the earlier uncertain token was not repeated. Target1 temporarily lost fresh
+presence after its successful update, then returned on413/standby without a
+second flash. Target4's first RAM rejection and Main's first self-dispatch RAM
+rejection explicitly left their receivers untouched. No RAM limit was lowered.
+Job2655341118 was deliberately stopped after its active Target8 flash settled;
+the job is cancelled but that device's exact receipt/build outcome is complete.
+
+629 JS tests plus native/Python checks, all five firmware environments and the
+focused direct-job slot/transport regressions passed before cleanup. The complete
+inventory and later direct trials/cleanup status are recorded above.
+
+## Direct home OTA prepared · 2026-12-03
+
+Gun/target413 add authenticated laptop-served maintenance images, three-receiver
+waves, persisted Main/laptop job intent and exact reboot/build proof. Main sends
+the existing bounded election hold before its last self-update; consumed tokens
+never auto-replay after a failed pull. The radio/RX/IR/storage sizes and6000-byte
+network reserve are unchanged. Gun/target release labels are independent; their
+gameplay floors remain412. Compatible412 targets can play with413 guns.
+
+Host regressions, all five memory-gated firmware builds, pinned IR library and
+Android unit tests/lint/assembly pass. The Main relay remains explicitly labelled
+one-time migration until the complete physical inventory has verified direct
+support. No board has been flashed by this branch yet: the other firmware session
+is actively updating the same fleet. Direct TCP/DHCP/parallel reboot/physical
+acceptance is pending; these software checks are not fleet or range proof.
+
 ## Update settlement / physical gun wake prepared · 2026-12-03
 
 Job676077429 verified Target4, then failed in power restoration. Ordinary laptop

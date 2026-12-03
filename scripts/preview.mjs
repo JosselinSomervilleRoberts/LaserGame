@@ -4,8 +4,8 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {validateHost,requestHost,validateSnapshot,gameControlReady43,ConnectionError} from './real-source.mjs';
 import {listUsbPorts,UsbSource} from './usb-source.mjs';
-import {OtaUploads,configuredPassword} from './ota-source.mjs';
-import {FleetUpdater} from './fleet-updater.mjs';
+import {configuredPassword} from './ota-source.mjs';
+import {HomeFleetUpdater} from './home-fleet-updater.mjs';
 import {UsbRecords} from './usb-records.mjs';
 import {discoverGuns} from './discover.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -37,7 +37,7 @@ export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=1500
   }
   check();return data;
 }
-export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
+export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),makeUpdater=options=>new HomeFleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
   let real=null;
   let lastValidated=null,lastCapturedAt=null,commandBusy=false,commandSending=false;
   const debugEvents=[];
@@ -45,7 +45,9 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
   const updater=makeUpdater({initialJob:initialUpdateJob,binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
     if(!updateSource||real!==updateSource||data.hostPlayer!==updateSource.player||data.mainPlayer!==data.hostPlayer)
       throw new ConnectionError('SOURCE_CHANGED','Verified Main does not match the selected connection');
-    validateSnapshot(200,JSON.stringify(data));learn(data,updateSource);clearPoll();auto.noteVerifiedRoute();
+    validateSnapshot(200,JSON.stringify(data));
+    if(updateSource.expectedMainTerm!==undefined&&updateSource.expectedMainPlayer===data.mainPlayer)updateSource.expectedMainTerm=data.mainTerm;
+    learn(data,updateSource);clearPoll();auto.noteVerifiedRoute({hostPlayer:data.hostPlayer,mainTerm:data.mainTerm});
   },request:async(config,path,options={})=>{
     if(!updateSource||real!==updateSource)throw new ConnectionError('SOURCE_CHANGED','The update source changed; remaining devices were not updated');
     return updateSource.usb?updateSource.usb.request(path,options):requestHost({...updateSource,password:config.password??updateSource.password},path,options);
@@ -91,13 +93,12 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         // Keep only a restricted, identity-proved Main connection for repair.
         const expected=input.expectedHostPlayer??candidate.player??(await discover()).find(gun=>gun.origin===candidate.origin)?.player;check();
         if(!Number.isInteger(expected)||expected<1||expected>15)throw error;
-        const reply=await requestHost(candidate,'/api/relay');check();
+        const reply=await requestHost(candidate,'/api/ota');check();
         let small;try{small=JSON.parse(reply.text);}catch{throw error;}
-        const self=small.device,cache=small.cache,relay=small.relay;
+        const self=small.device;
         if(reply.status!==200||small.mainPlayer!==expected||!Number.isInteger(small.mainTerm)||small.mainTerm<1||small.mainTerm>0xffffffff||
-          small.binaryCache!==true||self?.kind!=='gun'||self.id!==expected||self.online!==true||!Number.isInteger(self.firmwareCode)||self.firmwareCode<403||self.firmwareCode>65535||
-          !Number.isInteger(small.lastFlashToken)||small.lastFlashToken<1||small.lastFlashToken>0xffffff||self.lastFlashToken!==small.lastFlashToken||
-          cache?.receiving!==false||cache.initializing!==false||![0,4,5].includes(relay?.state))throw error;
+          small.homeOtaV1!==true||small.storageReady!==true||small.busy!==false||self?.kind!=='gun'||self.id!==expected||self.online!==true||!Number.isInteger(self.firmwareCode)||self.firmwareCode<413||self.firmwareCode>65535||
+          !Number.isInteger(small.lastFlashToken)||small.lastFlashToken<1||small.lastFlashToken>0xffffff||self.lastFlashToken!==small.lastFlashToken)throw error;
         candidate.player=expected;candidate.mainPlayer=expected;candidate.mainTerm=small.mainTerm;candidate.controlVersion=0;candidate.controlReady43=false;
         candidate.diagnosticOnly=true;candidate.monitoringError={code:'HOST_MEMORY_LOW',message:'Main API is connected, but its monitoring feed has insufficient memory'};
         candidate.lastSeenAt=now();candidate.ssid=null;
@@ -133,12 +134,10 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(commandSending)return new ConnectionError('BUSY','Main is applying a command; monitoring resumes after its bounded reply');
     if(!updater.active())return null;
     if(updater.starting)return new ConnectionError('UPDATE_PREPARING','Checking firmware eligibility; monitoring resumes after the update');
-    const job=updater.status(),device=job.devices?.[job.index];
-    if(job.state==='caching')return new ConnectionError('CACHE_RECEIVING','Main is receiving firmware images; monitoring resumes after the cache is verified');
-    if(job.state==='preparing')return new ConnectionError('UPDATE_PREPARING','Preparing firmware dispatch; monitoring resumes after the update');
-    if(device?.kind==='gun'&&device.id===job.hostPlayer&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring will resume after its verified reboot');
-    if(device&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('RECEIVER_UPDATING','Main is streaming receiver firmware; monitoring resumes after the receiver is verified');
-    return new ConnectionError('UPDATE_PREPARING','Update power checks and cleanup are still active; monitoring resumes after the whole batch settles');
+    const job=updater.status();
+    if(job.devices?.some(device=>device.kind==='gun'&&device.id===job.hostPlayer&&['uploading','verifying','restarting'].includes(device.state)))
+      return new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring resumes after its verified reboot');
+    return new ConnectionError('RECEIVER_UPDATING','Direct home-Wi-Fi maintenance is active; reports resume after the batch settles');
   };
   const cachedPoll=()=>{
     const elapsed=Math.max(0,now()-pollCache.at)/1000;
@@ -300,7 +299,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     }
     catch(error){failure(502,error);}
   });
-  server.on('close',()=>{auto.stop();updater.close();disconnect();ota.close();});
+  server.on('close',()=>{auto.stop();updater.close();disconnect();});
   return server;
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){

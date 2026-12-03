@@ -10,7 +10,6 @@ import {buildResult} from '../web/history.mjs';
 import {validateResult} from '../scripts/game-history.mjs';
 import {validateTimeline} from '../web/timeline.mjs';
 import {gameControlReady43} from '../scripts/real-source.mjs';
-import {FleetUpdater} from '../scripts/fleet-updater.mjs';
 
 test('LGM5 max48 records,15 guns,16 teams and new ammo bitlayout decode without reinterpreting legacy frames',()=>{
   const bytes=monitor5(),data=decodeMonitor(bytes);assert.equal(bytes.length,MONITOR_V5_MAX_BYTES);
@@ -61,14 +60,4 @@ test('current fifteen-player terminal results use historyv3; legacy version2 can
   const missing=scopeGameReports([],data.meta,data.match);assert.equal(missing.length,15);assert.equal(missing[14].id,15);assert.equal(missing[14].score,null);
   assert.equal(gameControlReady43(data),true);assert.equal(gameControlReady43({...data,controlVersion:3}),false);
   assert.equal(createDemoSource().snapshot().controlVersion,4);
-});
-test('fifteen-player batches require a selected new decoder Main and reject legacy receivers under Main10+',async()=>{
-  for(const main of [9,15]){
-    const devices=[{kind:'gun',id:main},{kind:'target',id:3}].map(d=>({...d,online:true,statusFresh:true,protocol:5,playing:false,firmwareCode:407,updateReady:true,sharedUpdateReady:true,controlReady:true}));
-    const updater=new FleetUpdater({image:kind=>({path:kind,firmwareCode:408,buildIdentity:true}),read:()=>Buffer.alloc(4096,233)});
-    updater.snapshot=async()=>({hostPlayer:main,mainPlayer:main,mainTerm:10,devices});updater.readRelay=async()=>({mainPlayer:main,mainTerm:10,buildIdentity:true,targetBuildIdentity:true,relayFirstBody:true,fleetMemoryV2:true,relayFailureReport:true,runtimeMemoryV3:true});
-    updater.run=async()=>{updater.job.state='complete';};
-    if(main>9)await assert.rejects(updater.start({confirmed:true,password:'test-password',keys:['gun:'+main,'target:3']}),{code:'LEGACY_MAIN_ID_REQUIRED'});
-    else{await assert.rejects(updater.start({confirmed:true,password:'test-password',keys:['target:3']}),{code:'BUILD_IDENTITY_REQUIRED'});await updater.start({confirmed:true,password:'test-password',keys:['gun:9','target:3']});assert.equal(updater.status().bootstrapMain,true);}
-  }
 });

@@ -2,7 +2,6 @@
 #include <ESPAsyncWebServer.h>
 #include "installed_image.h"
 #include <StreamString.h>
-#include <lwip/etharp.h>
 
 #include <new>
 #include <memory>
@@ -19,14 +18,16 @@
 #include "game_descriptor42.h"
 #include "game_validation.h"
 #include "http_access.h"
-#include "image_cache.h"
+#include <LittleFS.h>
+#include "home_ota.h"
+#include "main_lease410.h"
 #include "local_api.h"
 #include "main_role.h"
 #include "kit_control49.h"
 #include "test_mode411.h"
 #include "monitor_wire.h"
 #include "radio.h"
-#include "relay_receiver.h"
+#include "home_receiver.h"
 #include "settings_wire.h"
 #include "start_job.h"
 #include "snapshot_response.h"
@@ -50,49 +51,6 @@ struct CommandResult41 {
   AckCode41 code;
   uint32_t revision;
 };
-class RelayImageResponse : public RetainedResponse {
- public:
-  using FailureCallback=void(*)(void*,uint32_t);
-  using CurrentCallback=bool(*)(void*,uint32_t);
-  void bindJob(void* owner,uint32_t token,FailureCallback failed,CurrentCallback current){
-    context=owner;job=token;onFailure=failed;isCurrent=current;
-  }
-  RelayImageResponse(File image, uint32_t bytes, uint32_t& sent) : file(image), progress(sent) {
-    _code = 200;
-    _contentType = "application/octet-stream";
-    _contentLength = bytes;
-    _sendContentLength = true;
-    _chunked = false;
-  }
-  RelayImageResponse(uint32_t bytes,uint32_t& sent):progress(sent),fromFlash(true) {
-    _code=200;_contentType="application/octet-stream";_contentLength=bytes;
-    _sendContentLength=true;_chunked=false;
-  }
-  bool _sourceValid() const override { return (!isCurrent||isCurrent(context,job))&&!failed&&_contentLength>=4096&&_contentLength<=900000&&(fromFlash||bool(file)||offset==_contentLength); }
-  void responseFailed() override {file.close();if(onFailure)onFailure(context,job);}
-  size_t _fillBuffer(uint8_t* buffer, size_t capacity) override {
-    size_t count;
-    if(fromFlash) {
-      count=min(min(capacity,size_t(1024)),_contentLength-offset);
-      if(count&&(!buffer||!ESP.flashRead(offset,buffer,count))){failed=true;return 0;}
-      offset+=count;
-    }else{
-      count=file.read(buffer,min(min(capacity,size_t(1024)),_contentLength-offset));
-      offset+=count;
-      // The retained/TCP buffers own these bytes now. Do not retain LittleFS's
-      // file/cache allocation while waiting for the final write or TCP ACK.
-      if(offset==_contentLength)file.close();
-    }
-    return count;
-  }
-  void bodyAccepted(size_t count) override {if(!isCurrent||isCurrent(context,job))progress+=count;}
-
- private:
-  File file;
-  uint32_t& progress;
-  uint32_t offset=0;bool fromFlash=false,failed=false;
-  void* context=nullptr;uint32_t job=0;FailureCallback onFailure=nullptr;CurrentCallback isCurrent=nullptr;
-};
 class Console {
  public:
   ArenaSettings arena;
@@ -102,7 +60,6 @@ class Console {
   bool (*descriptorAction42)(bool start, uint16_t match, uint16_t participantMask) = nullptr;
   bool (*reserveTicket43)(uint32_t minimum,uint32_t& ticket)=nullptr;
   SetupState43 setup43;uint8_t setupMain43=0;uint32_t setupGeneration43=0;
-  bool policyMigrated43=false;
   LowPowerState410 power410;
   TestModeController411 test411;
   AckCode41 (*testApply411)(const Packet&) = nullptr;
@@ -149,7 +106,7 @@ class Console {
   void serviceTestMode411(uint32_t now){
     syncTestScope411();
     if(selfId!=role.id||!mainOwnershipReady410||!radioForCommands41||!radioForCommands41->ready||
-       cache.busy()||relayBusy()||!test411.mode.state.valid)return;
+       updateBusy()||!test411.mode.state.valid)return;
     auto& state=test411.mode.state;
     // Rebind inherited intent once after an idle election. A real round always
     // wins over stale cached testing; neither operation is replayed on a timer.
@@ -181,7 +138,6 @@ class Console {
     powerScopeMain411=role.id;powerScopeGeneration411=role.generation;powerPending410=0;
     for(auto& device:fleet.devices){device.setPowerTicket411(0);device.setLowPower(device.lowPower(),false);}
   }
-  bool pendingSelfJobCommit43=false;uint32_t pendingSelfToken43=0,pendingSelfGeneration43=0;
   SetupState43 currentSetup43(uint32_t now)const{
     if(setupMain43!=role.id||setupGeneration43!=role.generation||(selfId!=role.id&&elapsed(now,setup43.at,4000)))return SetupState43();return setup43;
   }
@@ -210,7 +166,7 @@ class Console {
       finishCommand41({503, AckUnavailable41, 0}, now);
       return;
     }
-    if (cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning || pendingBlobRequest) {
+    if (updateBusy() || pendingHttpWrite || httpWriteRunning ) {
       finishCommand41({409, AckBusy41, 0}, now);
       return;
     }
@@ -411,8 +367,8 @@ class Console {
   bool beginLocalCommand41(const uint8_t* bytes, size_t size, uint32_t now) {
     ControlView41 command;
     if (commandPending41() || commandExecuting41 || localCommandReady41 || !localEnabled ||
-        !radioForCommands41 || !radioForCommands41->ready || cache.busy() ||
-        relayBusy() || pendingHttpWrite || httpWriteRunning ||
+        !radioForCommands41 || !radioForCommands41->ready  ||
+        updateBusy() || pendingHttpWrite || httpWriteRunning ||
         size>sizeof(commandBytes41)||!decodeControl48(bytes, size, command) ||command.expectedMain!=role.id||command.expectedMainTerm!=role.generation|| (!(command.operation==AssignTeam41&&command.target==selfId)&&command.operation!=ResetDevice49&&command.operation!=SelectMain49&&command.operation!=LowPower410&&command.operation!=TargetSetup411&&!remoteSound41(command)))
       return false;
     memcpy(commandBytes41, bytes, size);
@@ -501,7 +457,7 @@ class Console {
     const Mac source = event.from;
     const uint32_t request = command.request,
                    crc = controlRead32(commandReceiver41.data() + commandReceiver41.size() - 4);
-    if (cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning || pendingBlobRequest ||
+    if (updateBusy() || pendingHttpWrite || httpWriteRunning  ||
         commandExecuting41) {
       sendCommandResult41(source, request, {409, AckBusy41, 0}, role.generation);
       commandReceiver41.cancel();
@@ -559,21 +515,14 @@ class Console {
     commandReceiver41.cancel();
   }
   MainRole role;
-  ImageCache cache;
+  bool storageMounted=false;
+  HomeOtaJobs homeJobs;
+  HomeOtaJob* homeSelfRequested=nullptr;
+  bool homeJournalValid=true;
+  bool updateBusy() const { return homeJobs.busy(); }
   uint8_t selfId = 0;
-  uint32_t relayToken = 0, relayAt = 0;
   DispatchReadFence49 dispatchReadFence49;
-  Mac relayDevice;
-  uint8_t relayState = 0;
-  uint32_t relayTransferred = 0, relayBytes = 0;
-  uint32_t relayPullAt=0;
-  int32_t relayFailureCode = 0;
-  bool relaySelf = false;
-  bool relayFromRunningImage=false;
   uint16_t buildNonce=0;uint32_t buildScope=0;
-  const char* relayError = "";
-  char relayErrorStorage43[96]={};
-  void setRelayError43(const __FlashStringHelper* message){strncpy_P(relayErrorStorage43,reinterpret_cast<PGM_P>(message),sizeof(relayErrorStorage43)-1);relayErrorStorage43[sizeof(relayErrorStorage43)-1]=0;relayError=relayErrorStorage43;}
   Fleet fleet;
   ReportState47 reporting47;
   CommandQueue commands;
@@ -590,10 +539,10 @@ class Console {
   bool readyToStart41(uint8_t id, uint32_t now) const {
     if (!profileReady41 || !powerStartReady410(id,now)||!testStartReady411(id,now)) return false;
     const auto* main = fleet.find(gunMac(role.id));
-    if (!main || !main->online(now) || main->firmware < kFirmwareCode) return false;
+    if (!main || !main->online(now) || main->firmware < kMinimumGunFirmware) return false;
     const auto* gun = fleet.find(gunMac(id));
     if(gun&&gun->firmware>=409&&(!gun->gun().hasRules||!gun->gun().hasRuleMode||gun->gun().livesMode!=arena.rules().livesMode()))return false;
-    if (!gun || !gun->statusFresh(now) || gun->firmware < kFirmwareCode || !gun->gun().adminRevision || !gun->gun().globalRevision || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
+    if (!gun || !gun->statusFresh(now) || gun->firmware < kMinimumGunFirmware || !gun->gun().adminRevision || !gun->gun().globalRevision || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
         !gun->gun().hasAction || elapsed(now, gun->gun().actionAt, 4000) ||
         !(gun->gun().actionFlags & ActionTeamConfirmed41) ||
         gun->gun().namesRevision != arena.namesRevision() ||
@@ -601,7 +550,7 @@ class Console {
       return false;
     bool front = false, back = false;
     for (const auto& target : fleet.devices)
-      if (isTarget(target.mac) && target.statusFresh(now) && target.firmware >= kFirmwareCode &&
+      if (isTarget(target.mac) && target.statusFresh(now) && target.firmware >= kMinimumTargetFirmware &&
           ((target.status >> 16) & 255) == id && (target.status & (1 << 8)) &&
           (target.status & (1 << 11))) {
         if (target.status & (1 << 9))
@@ -613,30 +562,14 @@ class Console {
   }
   uint32_t httpRequests = 0, httpReplies = 0;
   void serviceHttpWrites() {
-    if (!pendingHttpWrite) return;
-    auto* response = pendingHttpWrite;
-    auto* blobRequest = pendingBlobRequest;
-    httpWriteRunning = true;
-    // A disconnect can delete the response while flash yields. Keep its field
-    // snapshot pinned until the serviced operation returns, then release it.
-    const FormFields* fields = pendingHttpFields.get();
-    const ApiResult result =
-        pendingHttpRoute != 3 && !fields ? apiError(503,F("Write fields unavailable"))
-        : pendingHttpRoute == 0   ? imageAction(*fields)
-        : pendingHttpRoute == 1 ? chunkAction(*fields)
-        : pendingHttpRoute == 2
-            ? dispatchAction(fields->get("kind"), fields->get("id"),
-                             fields->get("recovery") &&
-                                 !strcmp(fields->get("recovery"), "1"),fields->get("md5"),fields->get("size"))
-        : pendingHttpRoute == 4 ? reconcileAction(*fields)
-        : pendingHttpRoute == 5 ? cancelRelayAction(fields->get("token"))
-            : blobAction();
-    if (pendingHttpWrite == response) response->complete(result.status, result.body);
-    // A disconnect may have deleted the request while flash or TCP yielded.
-    if (pendingHttpWrite == response) pendingHttpWrite = nullptr;
-    if (pendingBlobRequest == blobRequest) pendingBlobRequest = nullptr;
-    pendingHttpFields.reset();
-    httpWriteRunning = false;
+    if(!pendingHttpWrite)return;
+    auto* response=pendingHttpWrite;httpWriteRunning=true;
+    FormFields fields;if(pendingHttpFields)fields=*pendingHttpFields;
+    pendingHttpFields.reset(); // Immutable stack copy survives flash yields/disconnects.
+    const auto result=fields.count?homeAction(fields):apiError(503,F("Write fields unavailable"));
+    if(pendingHttpWrite==response)response->complete(result.status,result.body);
+    if(pendingHttpWrite==response)pendingHttpWrite=nullptr;
+    httpWriteRunning=false;
   }
   void beginLocal(const Mac& self) {
     if(!buildNonce){buildNonce=uint16_t(os_random());if(!buildNonce)buildNonce=1;}
@@ -648,15 +581,19 @@ class Console {
     if (!localEnabled) return apiError(503, F("USB API disabled on this gun"));
     if (strcmp(request.password, LASERGAME_PASSWORD))
       return apiError(401, F("Incorrect API password"));
-    if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/relay") && !*request.body)
-      return {200, relaySnapshot()};
+    if (!strcmp(request.method, "GET") && (!strcmp(request.path, "/api/relay")||!strcmp(request.path,"/api/ota")) && !*request.body)
+      return {200, updateInfo(true)};
+    if(!strcmp(request.method,"GET")&&!strncmp(request.path,"/api/home?t=",12)&&!*request.body){
+      uint32_t token=0;if(!requestId(request.path+12,token))return apiError(400,F("Invalid home job"));
+      return {200,homeSnapshot(token)};
+    }
     if(!strcmp(request.method,"GET")&&!strncmp(request.path,"/api/builds",11)&&!*request.body){
       uint32_t nonce=0,target=0;
       if(request.path[11]){FormFields fields;
         if(request.path[11]!='?'||!parseForm(request.path+12,fields)||!requestId(fields.get("nonce"),nonce)||nonce>65535||
           (fields.get("target")&&(!requestId(fields.get("target"),target)||target>254)))return apiError(400,F("Invalid build request"));
         if(!beginBuildProbe(uint16_t(nonce),millis(),uint8_t(target)))return apiError(409,F("Build probe unavailable"));}
-      if(cache.busy()||relayBusy())return apiError(503,F("Build report busy"));
+      if(updateBusy())return apiError(503,F("Build report busy"));
       const size_t size=buildsCapacity();if(ESP.getFreeHeap()<size*2+6032)return apiError(503,F("Host memory low"));
       StreamString output;if(!output.reserve(size*2+32))return apiError(503,F("Host memory low"));
       output.print(F("{\"buildsWire\":\""));HexMonitorPrint41 hex(output);
@@ -664,8 +601,8 @@ class Console {
       return {200,std::move(static_cast<String&>(output))};
     }
     if(!strcmp(request.method,"GET")&&!strcmp(request.path,"/api/result")&&!*request.body){
-      if(largeReadBusy())return apiError(503,F("Host response busy; use /api/relay"));
-      if(!cache.mounted||resultPending42)return apiError(503,resultError42);
+      if(largeReadBusy())return apiError(503,F("Host response busy; use /api/ota"));
+      if(!storageMounted||resultPending42)return apiError(503,resultError42);
       File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file))return apiError(404,F("No valid completed result captured"));
       const size_t size=file.size();if(ESP.getFreeHeap()<size*2+6032)return apiError(503,F("Result memory unavailable"));
       StreamString output;if(!output.reserve(size*2+32))return apiError(503,F("Result memory unavailable"));output.print("{\"monitor\":\"");HexMonitorPrint41 hex(output);uint8_t bytes[512];size_t left=size;
@@ -673,15 +610,9 @@ class Console {
       if(!hex.good||output.print("\"}")!=2)return apiError(503,F("Result read failed"));return {200,std::move(static_cast<String&>(output))};
     }
     if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/monitor") && !*request.body) {
-      if(largeReadBusy())return apiError(503,F("Host response busy; use /api/relay"));
-      if (cache.busy())
-        return {503,
-                "{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
-                "/api/relay\"}}"};
-      if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf)
-        return {503,
-                "{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
-                "progress; use /api/relay\"}}"};
+      if(largeReadBusy())return apiError(503,F("Host response busy; use /api/ota"));
+
+
       const size_t capacity = monitorCapacity();
       if (!capacity || ESP.getFreeHeap() < capacity * 2 + 32 + 6000)
         return apiError(503, F("Host memory low"));
@@ -695,12 +626,11 @@ class Console {
     }
     uint8_t page = 0;
     if (!strcmp(request.method, "GET") && snapshotPage(request.path, page) && !*request.body) {
-      if(largeReadBusy())return apiError(503,F("Host response busy; use /api/relay"));
+      if(largeReadBusy())return apiError(503,F("Host response busy; use /api/ota"));
       const uint32_t capacity = snapshotCapacity(page);
-      if (cache.busy()) return apiError(503, F("Image cache busy; use /api/relay"));
+
       if (ESP.getFreeHeap() < capacity + 6000) return apiError(503, F("Host memory low"));
-      if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf)
-        return apiError(503, F("Firmware stream in progress; use /api/relay"));
+
       StreamString output;
       if (!output.reserve(capacity)) return apiError(503, F("Host memory low"));
       writeSnapshot(output, page);
@@ -721,7 +651,7 @@ class Console {
       if (!decodeControl48(bytes, length / 2, command))
         return apiError(400, F("Invalid packed command"));
       if (selfId != role.id) return apiError(409, F("Select this USB gun as Main first"));
-      if (cache.busy() || relayBusy()) return apiError(409, F("Firmware operation in progress"));
+      if (updateBusy()) return apiError(409, F("Firmware operation in progress"));
       const auto result = executeCommand41(selfId, bytes, length / 2, millis());
       return {result.status, String("{\"request\":") + String(command.request) + ",\"status\":" +
                                  String(result.status) + ",\"code\":" + String(result.code) +
@@ -729,16 +659,12 @@ class Console {
     }
     FormFields fields;
     if (!parseForm(request.body, fields)) return apiError(400, F("Invalid request"));
-    if(!strcmp(request.path,"/api/relay"))return cancelRelayAction(fields.get("token"));
-    if ((pendingBlobRequest || pendingHttpWrite || httpWriteRunning) &&
-        (!strcmp(request.path, "/api/image") || !strcmp(request.path, "/api/chunk") ||
-         !strcmp(request.path, "/api/dispatch")))
-      return apiError(503, F("A cache write is pending"));
+    if(!strcmp(request.path,"/api/home"))return homeAction(fields);
     if (!strcmp(request.path, "/api/control")||!strcmp(request.path,"/api/match"))return apiError(409,F("Use scoped LGC4 controls"));
     if (!strcmp(request.path, "/api/maintenance"))
       return maintenanceAction(fields.get("kind"), fields.get("id"));
     if (!strcmp(request.path, "/api/session")) {
-      if ((mainChangeBlocked410&&mainChangeBlocked410()) || relayBusy() || cache.busy() || fleet.anyPlaying(millis()) || (descriptor42.valid()&&!descriptor42.ended))
+      if ((mainChangeBlocked410&&mainChangeBlocked410()) || updateBusy() || fleet.anyPlaying(millis()) || (descriptor42.valid()&&!descriptor42.ended))
         return apiError(409, F("Finish the update before changing main"));
       if (networkBusy) return apiError(409, F("Main/channel discovery in progress"));
       if (strcmp(fields.get("action") ? fields.get("action") : "", "main"))
@@ -748,12 +674,6 @@ class Console {
     }
     if (!strcmp(request.path, "/api/config"))
       return configAction(fields.get("player"), fields.get("rule"), fields.get("value"));
-    if (!strcmp(request.path, "/api/image")) return imageAction(fields);
-    if (!strcmp(request.path, "/api/reconcile")) return reconcileAction(fields);
-    if (!strcmp(request.path, "/api/chunk")) return chunkAction(fields);
-    if (!strcmp(request.path, "/api/dispatch"))
-      return dispatchAction(fields.get("kind"), fields.get("id"),
-                            fields.get("recovery") && !strcmp(fields.get("recovery"), "1"),fields.get("md5"),fields.get("size"));
     return apiError(404, F("Not found"));
   }
   void end() {
@@ -793,10 +713,11 @@ class Console {
     server.on("/api/monitor", HTTP_GET,
               [this](AsyncWebServerRequest* request) { httpMonitor(request); });
     server.on("/api/result",HTTP_GET,[this](AsyncWebServerRequest* request){httpResult42(request);});
-    server.on("/api/relay", HTTP_GET, [this](AsyncWebServerRequest* request) {
-      httpRelay(request,request->hasParam("scope")&&request->getParam("scope")->value()=="1");
-    });
-    server.on("/api/relay",HTTP_POST,[this](AsyncWebServerRequest* request){httpImage(request,5);});
+    server.on("/api/ota",HTTP_GET,[this](AsyncWebServerRequest* request){httpUpdateInfo(request);});
+    // Read-only compatibility alias, never an image transport.
+    server.on("/api/relay",HTTP_GET,[this](AsyncWebServerRequest* request){httpUpdateInfo(request,true);});
+    server.on("/api/home",HTTP_POST,[this](AsyncWebServerRequest* request){httpHomeWrite(request);});
+    server.on("/api/home",HTTP_GET,[this](AsyncWebServerRequest* request){httpHomeStatus(request);});
     server.on("/api/builds",HTTP_GET,[this](AsyncWebServerRequest* request){httpBuilds(request);});
     for (uint8_t page = 1; page < 6; ++page)
       server.on(("/api/devices/" + String(page)).c_str(), HTTP_GET,
@@ -814,61 +735,8 @@ class Console {
         [this](AsyncWebServerRequest* request) { httpCommand41(request); }, nullptr,
         [this](AsyncWebServerRequest* request, uint8_t* data, size_t length, size_t index,
                size_t total) { commandBody41(request, data, length, index, total); });
-    server.on("/api/image", HTTP_POST,
-              [this](AsyncWebServerRequest* request) { httpImage(request, 0); });
-    server.on("/api/chunk", HTTP_POST,
-              [this](AsyncWebServerRequest* request) { httpImage(request, 1); });
-    server.on(
-        "/api/blob", HTTP_POST, [this](AsyncWebServerRequest* request) { httpBlob(request); },
-        nullptr,
-        [this](AsyncWebServerRequest* request, uint8_t* data, size_t length, size_t index,
-               size_t total) { httpBlobBody(request, data, length, index, total); });
-    server.on("/api/dispatch", HTTP_POST,
-              [this](AsyncWebServerRequest* request) { httpImage(request, 2); });
-    server.on("/api/reconcile",HTTP_POST,[this](AsyncWebServerRequest* request){httpImage(request,4);});
-    server.on("/api/firmware", HTTP_GET, [this](AsyncWebServerRequest* request) {
-      if (!privateAuthorize(request)) return;
-      const String kind = request->hasParam("kind") ? request->getParam("kind")->value() : "";
-      const String id = request->hasParam("id") ? request->getParam("id")->value() : "";
-      const String token = request->hasParam("token") ? request->getParam("token")->value() : "";
-      ImageMeta meta;
-      if (!relayToken || relayState != 1 || token != String(relayToken) ||
-          id != String(relayDevice.bytes[5]) || kind != (isGun(relayDevice) ? "gun" : "target") ||
-          !(relayFromRunningImage?runningImageMeta(meta):cache.metadata(kind.c_str(), meta))) {
-        request->send(409, "text/plain", F("No matching update job"));
-        return;
-      }
-      relayState = 2;
-      relayPullAt=millis();const uint32_t job=relayToken;
-      auto* response = relayFromRunningImage
-          ? new(std::nothrow) RelayImageResponse(meta.bytes,relayTransferred)
-          : new(std::nothrow) RelayImageResponse(cache.open(kind.c_str()), meta.bytes, relayTransferred);
-      if(!response){failRelayStream(job);request->send(503,"text/plain",F("Image response memory unavailable"));return;}
-      response->bindJob(this,job,[](void* owner,uint32_t token){static_cast<Console*>(owner)->failRelayStream(token);},
-                       [](void* owner,uint32_t token){return static_cast<Console*>(owner)->relayStreamCurrent(token);});
-      request->onDisconnect([this,job](){failRelayStream(job);});
-      response->addHeader("x-MD5", meta.md5);
-      response->addHeader("x-LaserGame-Token", String(relayToken));
-      request->send(response);
-    });
-    cache.begin();
-    if (cache.mounted) {
-      File journal = LittleFS.open("/lg-job.bin", "r");
-      uint32_t record[3] = {};
-      if (journal &&
-          journal.read(reinterpret_cast<uint8_t*>(record), sizeof(record)) == sizeof(record) &&
-          record[0] && record[0] <= 0xffffff) {
-        relayToken = record[0];
-        relayDevice = gunMac(record[2] & 255);
-        if (record[2] & 256) relayDevice.bytes[4] = 0x50;
-        relayState =
-            verifiedSelfJob43(relayDevice==host,role.id==selfId,relayToken,lastFlashResult(),record[1],role.generation,policyMigrated43)
-                ? 5
-                : 4;
-        setRelayError43(relayState==4?F("Main restarted during a previous update; inspect the receiver before retrying"):F(""));
-        if(relayState==5&&role.generation!=record[1]){pendingSelfJobCommit43=true;pendingSelfToken43=relayToken;pendingSelfGeneration43=role.generation;}
-      }
-    }
+    LittleFSConfig config;config.setAutoFormat(false);LittleFS.setConfig(config);
+    storageMounted=LittleFS.begin();loadHomeJournal();
     server.onNotFound([this](AsyncWebServerRequest* request) {
       if (authorize(request)) request->send(404, "text/plain", F("Not found"));
     });
@@ -879,6 +747,8 @@ class Console {
     return true;
   }
   void observe(const Received& event, uint32_t now) {
+    if(event.packet.idMessage==FlashFailure){auto* job=homeJobs.find(event.packet.value);
+      if(job&&job->device==event.from)homeJobs.fail(*job);}
     if(event.packet.idMessage==kTestStateAck411||event.packet.idMessage==kTestStateReport411){
       syncTestScope411();auto* device=fleet.find(event.from);
       if(!device||!device->statusFresh(now)||device->firmware<411||event.packet.term!=role.generation)return;
@@ -949,19 +819,11 @@ class Console {
     }
     const auto* administration=fleet.find(event.from);
     if(event.packet.idMessage==StateReport42&&administration&&event.from==gunMac(role.id)&&administration->gun().globalRevision){globalKnown42=true;globalRevision42=administration->gun().globalRevision;globalPaused42=administration->gun().globalPaused;}
-    if (event.packet.idMessage == FlashFailure && event.packet.reserved[0] == kProtocolVersion &&
-        event.from == relayDevice && relayToken && event.packet.value == relayToken &&
-        relayState >= 1 && relayState <= 2) {
-      relayState = 4;
-      relayFailureCode = int32_t(event.packet.term);
-      setRelayError43(relayFailureCode==-210?F("Target reserved for game; reconnect its owner"):F("Receiver transfer failed; previous firmware resumed"));
-    }
+
     if (event.packet.idMessage == FlashResult && event.packet.reserved[0] == kProtocolVersion &&
         event.packet.value && event.packet.value <= 0xffffff) {
       auto* device = fleet.find(event.from);
       if (device) device->lastFlashToken = event.packet.value;
-      if (relayState == 2 && event.packet.value == relayToken && event.from == relayDevice)
-        relayState = 3;
     }
     if (event.packet.idMessage == MaintenanceReply && event.from == updateDevice &&
         event.packet.reserved[0] == kProtocolVersion && (event.packet.value >> 8) == updateToken)
@@ -1054,34 +916,8 @@ class Console {
     lastMatch = currentMatch;
     return currentMatch;
   }
-  void serviceRelay(uint32_t now) {
-    serviceTestMode411(now);
-    serviceBuildProbes(now);
-    serviceVerifiedSelfJob43();
-    serviceResult42(now);
-    if(relayToken&&!relaySelf&&relayState==2&&relayBytes&&!relayTransferred&&elapsed(now,relayPullAt,15000))
-      failRelayStream(relayToken);
-    if(relayToken&&relayState==1&&elapsed(now,relayAt,12000)){
-      commands.cancel(relayDevice,RelayUpdate,relayToken,role.generation);relayState=4;
-      setRelayError43(F("Receiver did not pull; check owner/game reservation and WiFi"));
-    }
-    if (relayToken && relayState >= 1 && relayState <= 3 && elapsed(now, relayAt, 180000)) {
-      relayState = 4;
-      setRelayError43(F("No verified firmware recovery; remaining devices were not updated"));
-    }
-    if (relayToken && relayState == 3) {
-      const auto* device = fleet.find(relayDevice);
-      if (device && device->online(now) && device->firmware >= 400) relayState = 5;
-    }
-  }
-  void serviceVerifiedSelfJob43(){
-    if(!pendingSelfJobCommit43)return;pendingSelfJobCommit43=false;
-    if(!cache.mounted||relayState!=5||relayDevice!=host||role.id!=selfId||role.generation!=pendingSelfGeneration43||relayToken!=pendingSelfToken43||lastFlashResult()!=relayToken)return;
-    const uint32_t record[3]={relayToken,role.generation,selfId};File staged=LittleFS.open("/lg-job.tmp","w");
-    if(!staged||staged.write(reinterpret_cast<const uint8_t*>(record),sizeof(record))!=sizeof(record)){setRelayError43(F("Verified recovery; job checkpoint write failed"));return;}staged.close();
-    uint32_t checked[3]={};File verify=LittleFS.open("/lg-job.tmp","r");
-    if(!verify||verify.read(reinterpret_cast<uint8_t*>(checked),sizeof(checked))!=sizeof(checked)||memcmp(record,checked,sizeof(record))){setRelayError43(F("Verified recovery; job checkpoint verification failed"));return;}verify.close();
-    if(!LittleFS.rename("/lg-job.tmp","/lg-job.bin"))setRelayError43(F("Verified recovery; job checkpoint commit failed"));
+  void serviceMaintenance(uint32_t now) {
+    serviceHomeJobs(now);serviceTestMode411(now);serviceBuildProbes(now);serviceResult42(now);
   }
   void metrics(const Radio& radio, uint32_t gap) {
     rx = radio.received;
@@ -1123,9 +959,9 @@ class Console {
     if(!resultPending42)return;
     if(elapsed(now,resultAt42,30000)){setResultError43(F("Result capture timed out"));releaseResult42();return;}
     if(!elapsed(now,resultAt42,resultDescriptor42.mode?2000:14000))return;
-    if(cache.busy()||relayBusy()||pendingHttpWrite||httpWriteRunning||pendingBlobRequest||SnapshotResponse::largeBusy())return;
+    if(updateBusy()||pendingHttpWrite||httpWriteRunning||SnapshotResponse::largeBusy())return;
     if(!resultSize42){
-      if(!cache.mounted){setResultError43(F("Result storage is unavailable"));releaseResult42();return;}
+      if(!storageMounted){setResultError43(F("Result storage is unavailable"));releaseResult42();return;}
       const size_t capacity=monitorCapacity();
       if(!capacity||capacity>kMonitorMaxBytes48||ESP.getFreeHeap()<capacity+8000){setResultError43(F("Result memory unavailable"));releaseResult42();return;}
       FSInfo info{};if(!LittleFS.info(info)||info.usedBytes>info.totalBytes||info.totalBytes-info.usedBytes<capacity+4096){setResultError43(F("Result storage is full"));releaseResult42();return;}
@@ -1149,15 +985,6 @@ class Console {
   }
 
  private:
-  bool relayStreamCurrent(uint32_t token)const{return token&&token==relayToken&&relayState==2;}
-  void failRelayStream(uint32_t token){
-    // A stale TCP callback cannot fail a replacement job. Full-body enqueue is
-    // not reboot proof, but keep that job available for its verified receipt.
-    if(!relayStreamCurrent(token)||!relayBytes||relayTransferred>=relayBytes)return;
-    commands.cancel(relayDevice,RelayUpdate,relayToken,role.generation);
-    relayState=4;relayFailureCode=-201;
-    setRelayError43(F("Image connection failed before completion; receiver recovery unverified"));
-  }
   class ResultPrint42:public Print {
    public:
     ResultPrint42(uint8_t* data,size_t capacity):bytes(data),limit(capacity){}
@@ -1203,13 +1030,13 @@ class Console {
     return file.seek(0);
   }
   bool largeReadBusy()const {
-    // Flash/cache handlers yield while serviced in the loop. Do not admit a
+    // Journal writes yield while serviced in the loop. Do not admit a
     // fleet-sized read between dispatch's memory check and its journal commit.
-    return pendingHttpWrite||httpWriteRunning||pendingBlobRequest||resultSize42||SnapshotResponse::largeBusy()||dispatchReadFence49.active(millis());
+    return pendingHttpWrite||httpWriteRunning||resultSize42||SnapshotResponse::largeBusy()||dispatchReadFence49.active(millis());
   }
   void httpResult42(AsyncWebServerRequest* request){
-    if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/relay"));return;}
-    if(!authorize(request))return;if(!cache.mounted||resultPending42){request->send(503,"text/plain",resultError42);return;}
+    if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/ota"));return;}
+    if(!authorize(request))return;if(!storageMounted||resultPending42){request->send(503,"text/plain",resultError42);return;}
     File file=LittleFS.open("/lg-result.bin","r");if(!validResult42(file)){request->send(404,"text/plain",F("No valid completed result captured"));return;}
     const size_t size=file.size();if(ESP.getFreeHeap()<size+6512){request->send(503,"text/plain",F("Result memory unavailable"));return;}
     auto* response=new(std::nothrow) SnapshotResponse(size,kMonitorMime);if(!response||!response->valid()){delete response;request->send(503,"text/plain",F("Result memory unavailable"));return;}
@@ -1448,8 +1275,8 @@ class Console {
           elapsed(now, commandStarted41, 3000))
         cancelCommand41();
       if (commandPending41() || commandExecuting41 || !enabled || !commandAccess41(request) ||
-          cache.busy() || relayBusy() || pendingHttpWrite || httpWriteRunning ||
-          pendingBlobRequest || total < 20 || total > sizeof(commandBytes41) ||
+          updateBusy() || pendingHttpWrite || httpWriteRunning ||
+          total < 20 || total > sizeof(commandBytes41) ||
           total != request->contentLength() || !request->hasHeader("X-LaserGame-Control") ||
           request->getHeader("X-LaserGame-Control")->value() != "1" ||
           !request->hasHeader("Content-Type") ||
@@ -1520,13 +1347,7 @@ class Console {
   bool routesRegistered = false;
   DeferredApiResponse* pendingHttpWrite = nullptr;
   std::unique_ptr<FormFields> pendingHttpFields;
-  uint8_t pendingHttpRoute = 0;
   bool httpWriteRunning = false;
-  AsyncWebServerRequest* pendingBlobRequest = nullptr;
-  uint8_t* pendingBlobBytes=nullptr; // ImageCache owns it only during cache copying.
-  uint32_t pendingBlobOffset = 0;
-  size_t pendingBlobSize = 0, pendingBlobUsed = 0;
-  bool pendingBlobValid = false;
   Mac host;
   RadioEvent events[20];
   uint8_t eventHead = 0, eventCount = 0;
@@ -1594,19 +1415,9 @@ class Console {
   };
   void httpSnapshot(AsyncWebServerRequest* request, uint8_t page) {
     if (!authorize(request)) return;
-    if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/relay"));return;}
-    if (cache.busy()) {
-      request->send(503, "application/json",
-                    F("{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
-                    "/api/relay for progress\"}}"));
-      return;
-    }
-    if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf) {
-      request->send(503, "application/json",
-                    F("{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
-                    "progress; use /api/relay for progress\"}}"));
-      return;
-    }
+    if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/ota"));return;}
+
+
     SnapshotCount count(snapshotCapacity(page));
     writeSnapshot(count, page);
     const size_t capacity = count.size() + 64;
@@ -1650,36 +1461,22 @@ class Console {
   }
   size_t monitorCapacity() const {
     if (selfId < 1 || selfId > kPlayers || role.id < 1 || role.id > kPlayers || !role.generation ||
-        wifi_get_channel() < 1 || wifi_get_channel() > 13 || relayState > 5 ||
-        relayToken > 0xffffff || updateToken > 0xffffff)
+        wifi_get_channel() < 1 || wifi_get_channel() > 13 || updateToken > 0xffffff)
       return 0;
     if (updateToken && !isGun(updateDevice) && !isTarget(updateDevice)) return 0;
-    uint8_t devices = 0, relayLength = 0, cacheLength = 0;
+    uint8_t devices = 0;
     for (const auto& device : fleet.devices)
       if (device.seen) {
         if (!isGun(device.mac) && !isTarget(device.mac)) return 0;
         ++devices;
       }
-    if (!monitorErrorLength(relayError, relayLength) ||
-        !monitorErrorLength(cache.error, cacheLength))
-      return 0;
-    return monitorSize48(devices,eventCount,relayLength,cacheLength,homeSsid42().length(),arenaSsid42().length());
+    return monitorSize48(devices,eventCount,0,0,homeSsid42().length(),arenaSsid42().length());
   }
   void httpMonitor(AsyncWebServerRequest* request) {
     if (!authorize(request)) return;
-    if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/relay"));return;}
-    if (cache.busy()) {
-      request->send(503, "application/json",
-                    F("{\"error\":{\"code\":\"CACHE_RECEIVING\",\"message\":\"Image cache busy; use "
-                    "/api/relay for progress\"}}"));
-      return;
-    }
-    if (relayToken && relayState >= 1 && relayState <= 3 && !relaySelf) {
-      request->send(503, "application/json",
-                    F("{\"error\":{\"code\":\"RECEIVER_UPDATING\",\"message\":\"Firmware stream in "
-                    "progress; use /api/relay for progress\"}}"));
-      return;
-    }
+    if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/ota"));return;}
+
+
     const size_t capacity = monitorCapacity();
     if (!capacity) {
       request->send(503, "text/plain", F("Monitor state unavailable"));
@@ -1711,12 +1508,9 @@ class Console {
     const size_t capacity = monitorCapacity();
     if (!capacity) return false;
     const uint32_t now = millis();
-    uint8_t devices = 0, relayLength = 0, cacheLength = 0;
+    uint8_t devices = 0;
     for (const auto& device : fleet.devices)
       if (device.seen) ++devices;
-    if (!monitorErrorLength(relayError, relayLength) ||
-        !monitorErrorLength(cache.error, cacheLength))
-      return false;
     MonitorWriter48<Print> wire(output, capacity);
     wire.raw(kMonitorMagic48, sizeof(kMonitorMagic48));
     wire.u16(uint16_t(capacity));
@@ -1755,14 +1549,14 @@ class Console {
     uint8_t mac[6];
     WiFi.softAPmacAddress(mac);
     wire.raw(mac, sizeof(mac));
-    wire.u8(relayState);
     wire.u8(0);
-    wire.u32(relayToken);
-    wire.u32(relayTransferred);
-    wire.u32(relayBytes);
-    wire.u32(cache.received);
-    wire.u32(cache.expected);
-    wire.u8(uint8_t(cache.receiving) | (uint8_t(cache.initializing) << 1));
+    wire.u8(0);
+    wire.u32(0);
+    wire.u32(0);
+    wire.u32(0);
+    wire.u32(0);
+    wire.u32(0);
+    wire.u8(0); // Retain the historical cache/relay wire slots, always empty.
     wire.u8(updateToken ? (isGun(updateDevice) ? 1 : 2) : 0);
     wire.u8(updateToken ? updateDevice.bytes[5] : 0);
     wire.u8(!updateToken                     ? 0
@@ -1772,8 +1566,8 @@ class Console {
             : elapsed(now, updateAt, 6000)   ? 5
                                              : 1);
     wire.u32(updateToken);
-    wire.u8(relayLength);
-    wire.u8(cacheLength);
+    wire.u8(0);
+    wire.u8(0);
     wire.u16(kProfileBytes48);
     const auto* self = fleet.find(host);
     WiFi.macAddress(mac);
@@ -1870,8 +1664,6 @@ class Console {
       wire.u32(event.value);
       wire.u32(event.term);
     }
-    wire.raw(reinterpret_cast<const uint8_t*>(relayError), relayLength);
-    wire.raw(reinterpret_cast<const uint8_t*>(cache.error), cacheLength);
     wire.raw(reinterpret_cast<const uint8_t*>(homeName.c_str()),homeName.length());
     wire.raw(reinterpret_cast<const uint8_t*>(arenaName.c_str()),arenaName.length());
     uint8_t encodedProfile[kProfileBytes48];
@@ -1889,63 +1681,6 @@ class Console {
              mac.bytes[2], mac.bytes[3], mac.bytes[4], mac.bytes[5]);
     return String(text);
   }
-  void httpRelay(AsyncWebServerRequest* request,bool scoped){
-    if(!authorize(request))return;
-    if(!scoped&&SnapshotResponse::largeBusy()){request->send(503,"text/plain",F("Host response busy; use /api/relay?scope=1"));return;}
-    const String body=scoped?dispatchScopeSnapshot49():relaySnapshot();
-    if(ESP.getFreeHeap()<body.length()+6512){request->send(503,"text/plain",F("Relay status memory unavailable"));return;}
-    auto* response=new(std::nothrow) SnapshotResponse(body.length());
-    if(!response||!response->valid()||response->write(reinterpret_cast<const uint8_t*>(body.c_str()),body.length())!=body.length()||!response->complete()){
-      delete response;request->send(503,"text/plain",F("Relay status memory unavailable"));return;
-    }
-    ++httpReplies;request->send(response);
-  }
-  String relaySnapshot() const {
-    const auto* device = fleet.find(relayDevice);
-    const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
-    String result = F("{\"mainLease410\":true,\"lowPowerControl410\":true,\"kitControls49\":true,\"dispatchMemory49\":true,\"healthScope49\":true,\"irTiming49\":true,\"arena15V1\":true,\"scopedTelemetryV2\":true,\"scopedTelemetryV1\":true,\"efficientReportsV1\":true,\"runtimeMemoryV3\":true,\"relayFailureReport\":true,\"fleetMemoryV2\":true,\"txPeerCount\":")+String(Radio::registeredPeerCount())+F(",\"relayFirstBody\":true,\"relayCancel\":true,\"binaryCache\":true,\"cache\":{\"receiving\":") +
-                    String(cache.receiving ? F("true") : F("false")) +
-                    F(",\"initializing\":") + String(cache.initializing ? F("true") : F("false")) +
-                    F(",\"total\":") + String(cache.expected) +
-                    F(",\"received\":") + String(cache.received) + F(",\"error\":\"") +
-                    String(cache.error) + F("\"},\"mainPlayer\":") + String(role.id) +
-                    F(",\"mainTerm\":") + String(role.generation) +
-                    F(",\"lastFlashToken\":") + String(lastFlashResult()) +
-                    F(",\"relay\":{\"token\":") + String(relayToken) +
-                    F(",\"state\":") + String(relayState) + F(",\"sent\":") + String(relayTransferred) +
-                    F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
-                    F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
-    result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F(",\"apClients\":")+String(WiFi.softAPgetStationNum())+F(",\"largeSnapshot\":")+String(SnapshotResponse::largeBusy()?F("true"):F("false"))+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
-    result+=F(",\"otaLifecycleV1\":true,\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
-    if(!device)return result+F("null}");
-    result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
-              F("\",\"id\":") + String(relayDevice.bytes[5]) +
-              F(",\"online\":") + String(device->online(millis()) ? F("true") : F("false")) +
-              F(",\"firmwareCode\":") + String(device->firmware) + F(",\"lastFlashToken\":") +
-              String(relayDevice == host ? lastFlashResult() : device->lastFlashToken) + F("}}");
-    return result;
-  }
-  String dispatchScopeSnapshot49()const{
-    const auto* device=fleet.find(relayDevice);
-    const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
-    String result=F("{\"dispatchMemory49\":true,\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+
-      F(",\"lastFlashToken\":")+String(lastFlashResult())+F(",\"relay\":{\"token\":")+String(relayToken)+F(",\"state\":")+String(relayState)+
-      F(",\"sent\":")+String(relayTransferred)+F(",\"bytes\":")+String(relayBytes)+F(",\"error\":\"")+String(relayError)+F("\"},\"device\":");
-    if(!device)result+=F("null");
-    else result+=F("{\"kind\":\"")+String(isGun(relayDevice)?F("gun"):F("target"))+F("\",\"id\":")+String(relayDevice.bytes[5])+
-      F(",\"online\":")+String(device->online(millis())?F("true"):F("false"))+F(",\"firmwareCode\":")+String(device->firmware)+
-      F(",\"lastFlashToken\":")+String(relayDevice==host?lastFlashResult():device->lastFlashToken)+F("}");
-    return result+F(",\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+
-      F(",\"monitorBytes\":")+String(monitorCapacity())+F("}}");
-  }
-  String cachedManifest43(const char* kind)const{
-    ImageMeta meta;if(!cache.metadata(kind,meta))return String(F("null"));for(uint8_t i=0;i<32;++i)if(hexDigit(meta.md5[i])<0)return String(F("null"));
-    return F("{\"size\":")+String(meta.bytes)+F(",\"md5\":\"")+String(meta.md5)+F("\"}");
-  }
-  bool runningImageMeta(ImageMeta& meta)const {
-    const auto& image=installedImage();if(!image.bytes||!image.fingerprint)return false;
-    meta.bytes=image.bytes;memcpy(meta.md5,image.md5,33);return true;
-  }
   void serviceBuildProbes(uint32_t now) {
     auto& target=fleet.targetBuild;
     if(target.pending){
@@ -1959,12 +1694,35 @@ class Console {
     }
   }
   String runningManifest()const {
-    ImageMeta meta;if(!runningImageMeta(meta))return String(F("null"));
-    return F("{\"size\":")+String(meta.bytes)+F(",\"md5\":\"")+String(meta.md5)+F("\"}");
+    const auto& image=installedImage();if(!image.bytes||!image.fingerprint)return String(F("null"));
+    return F("{\"size\":")+String(image.bytes)+F(",\"md5\":\"")+String(image.md5)+F("\"}");
+  }
+  static bool updateKindValid(const char* kind){return kind&&(!strcmp(kind,"gun")||!strcmp(kind,"target"));}
+  ApiResult maintenanceAction(const char*,const char*){return apiError(409,F("Use direct home OTA or checked USB"));}
+  String updateInfo(bool legacy=false)const {
+    const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
+    String body=F("{\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+
+      F(",\"lastFlashToken\":")+String(lastFlashResult())+F(",\"homeOtaV1\":true,\"busy\":")+String(homeJobs.busy()?F("true"):F("false"))+
+      F(",\"storageReady\":")+String(storageMounted&&homeJournalValid?F("true"):F("false"))+F(",\"runningImage\":")+runningManifest()+
+      F(",\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+
+      F("},\"device\":{\"kind\":\"gun\",\"id\":")+String(selfId)+F(",\"online\":")+String(mainReady?F("true"):F("false"))+
+      F(",\"firmwareCode\":")+String(kFirmwareCode)+F(",\"lastFlashToken\":")+String(lastFlashResult())+F("}");
+    if(legacy)body+=F(",\"relay\":{\"token\":0,\"state\":0,\"sent\":0,\"bytes\":0,\"error\":\"\"}");
+    return body+'}';
+  }
+  void httpUpdateInfo(AsyncWebServerRequest* request,bool legacy=false){
+    if(!authorize(request))return;
+    const String body=updateInfo(legacy);
+    if(body.length()>512||ESP.getFreeHeap()<body.length()+6512){request->send(503,"text/plain",F("Update status memory unavailable"));return;}
+    auto* response=new(std::nothrow) SnapshotResponse(body.length());
+    if(!response||!response->valid()||response->write(reinterpret_cast<const uint8_t*>(body.c_str()),body.length())!=body.length()||!response->complete()){
+      delete response;request->send(503,"text/plain",F("Update status memory unavailable"));return;
+    }
+    ++httpReplies;request->send(response);
   }
   bool beginBuildProbe(uint16_t nonce,uint32_t now,uint8_t target=0) {
     if(startJob44.active())return false;
-    if(!nonce||target==255||selfId!=role.id||fleet.anyPlaying(now)||cache.busy()||relayBusy())return false;
+    if(!nonce||target==255||selfId!=role.id||fleet.anyPlaying(now)||updateBusy())return false;
     if(target){Mac mac=gunMac(1);mac.bytes[4]=0x50;mac.bytes[5]=target;const auto* device=fleet.find(mac);if(!device||!device->statusFresh(now))return false;}
     if(nonce==buildNonce&&buildScope==role.generation&&target==fleet.buildTargetId)return true;
     if(fleet.targetBuild.pending&&!elapsed(now,fleet.targetBuild.probeAt,3000))return false;
@@ -1996,7 +1754,7 @@ class Console {
   }
   void httpBuilds(AsyncWebServerRequest* request) {
     if(!authorize(request))return;
-    if(cache.busy()||relayBusy()){request->send(503,"text/plain",F("Build report busy"));return;}
+    if(updateBusy()){request->send(503,"text/plain",F("Build report busy"));return;}
     uint32_t nonce=0,target=0;const uint32_t now=millis();
     if(request->hasParam("target")&&(!request->hasParam("nonce")||!requestId(request->getParam("target")->value().c_str(),target)||target>254)){request->send(400,"text/plain",F("Invalid target probe"));return;}
     if(request->hasParam("nonce")){
@@ -2038,8 +1796,7 @@ class Console {
     json.print(F(",\"ssid\":"));const String home=homeSsid42();if(home.length())writeJsonString42(json,home);else json.print(F("null"));json.print(F("}"));
     json.print(F(",\"ap\":{\"ip\":"));writeJsonString42(json,WiFi.softAPIP().toString());json.print(F(",\"dhcp\":")+String(WiFi.softAPDhcpServer().isRunning()?F("true"):F("false"))+F(",\"clients\":")+String(WiFi.softAPgetStationNum())+F(",\"ssid\":"));
     const String ap=arenaSsid42();if(ap.length())writeJsonString42(json,ap);else json.print(F("null"));json.print(F("},\"authMode\":\"wifi\",\"usbApiVersion\":1"));
-    json.print(F(",\"relay\":{\"token\":")+String(relayToken)+F(",\"state\":")+String(relayState)+F(",\"sent\":")+String(relayTransferred)+F(",\"bytes\":")+String(relayBytes)+F(",\"error\":"));writeJsonString42(json,String(relayError));json.print(F("}"));
-    json.print(F(",\"cache\":{\"receiving\":")+String(cache.receiving?F("true"):F("false"))+F(",\"initializing\":")+String(cache.initializing?F("true"):F("false"))+F(",\"received\":")+String(cache.received)+F(",\"total\":")+String(cache.expected)+F(",\"error\":"));writeJsonString42(json,String(cache.error));json.print(F("}"));
+    json.print(F(",\"relay\":{\"token\":0,\"state\":0,\"sent\":0,\"bytes\":0,\"error\":\"\"},\"cache\":{\"receiving\":false,\"initializing\":false,\"received\":0,\"total\":0,\"error\":\"\"}"));
     const bool descriptorKnown=descriptor42.valid();
     json.print(F(",\"match\":")+String(descriptorKnown?descriptor42.match:fleet.runningMatch(now)?fleet.runningMatch(now):lastMatch));
     json.print(F(",\"meta\":{\"descriptorKnown\":")+String(descriptorKnown?F("true"):F("false"))+F(",\"gameId\":"));
@@ -2145,7 +1902,7 @@ class Console {
                      : configAction(player.c_str(), param("rule").c_str(), param("value").c_str());
     request->send(result.status, "application/json", result.body);
   }
-  void httpImage(AsyncWebServerRequest* request, uint8_t route) {
+  void httpHomeWrite(AsyncWebServerRequest* request) {
     if (!privateAuthorize(request)) return;
     if (!request->hasHeader("X-LaserGame-Control") ||
         request->getHeader("X-LaserGame-Control")->value() != "1" ||
@@ -2162,7 +1919,7 @@ class Console {
         return;
       }
     }
-    if (pendingHttpWrite || httpWriteRunning || pendingBlobRequest) {
+    if (pendingHttpWrite || httpWriteRunning ) {
       request->send(503, "text/plain", F("A flash write is pending"));
       return;
     }
@@ -2173,7 +1930,6 @@ class Console {
     auto* response = new(std::nothrow) DeferredApiResponse();
     if(!snapshot||!response){delete response;request->send(503,"text/plain",F("Write snapshot memory unavailable"));return;}
     pendingHttpFields = std::move(snapshot);
-    pendingHttpRoute = route;
     pendingHttpWrite = response;
     request->onDisconnect([this, response]() {
       if (pendingHttpWrite == response) {
@@ -2183,364 +1939,110 @@ class Console {
     });
     request->send(response);
   }
-  bool blobHeaders(AsyncWebServerRequest* request, uint32_t& offset) const {
-    if (!request->contentLength() || request->contentLength() > ImageCache::kMaxBinaryChunk ||
-        request->contentType() != "application/octet-stream" ||
-        !request->hasHeader("X-LaserGame-Control") ||
-        request->getHeader("X-LaserGame-Control")->value() != "1" ||
-        !request->hasHeader("X-LaserGame-Offset"))
-      return false;
-    const String value = request->getHeader("X-LaserGame-Offset")->value();
-    offset = 0;
-    return value.length() <= 10 && (value == "0" || requestId(value.c_str(), offset));
+  bool saveHomeJournal(){
+    uint8_t bytes[101]={};memcpy(bytes,"HO13",4);
+    for(uint8_t i=0;i<HomeOtaJobs::kCapacity;++i){const auto& job=homeJobs.jobs[i];const size_t at=4+i*31;
+      memcpy(bytes+at,&job.image.packet,12);memcpy(bytes+at+12,job.image.extra,12);memcpy(bytes+at+24,job.device.bytes,6);bytes[at+30]=job.state;}
+    profileWrite32(bytes+97,profileCrc41(bytes,97));
+    File file=LittleFS.open("/lg-home.tmp","w");
+    if(!file||file.write(bytes,sizeof(bytes))!=sizeof(bytes)){file.close();return false;}
+    file.close();uint8_t verified[101];File check=LittleFS.open("/lg-home.tmp","r");
+    const bool valid=check&&check.size()==sizeof(verified)&&check.read(verified,sizeof(verified))==sizeof(verified)&&!memcmp(bytes,verified,sizeof(bytes));check.close();
+    if(!valid||!LittleFS.rename("/lg-home.tmp","/lg-home.bin"))return false;homeJobs.dirty=false;return true;
   }
-  void httpBlobBody(AsyncWebServerRequest* request, uint8_t* data, size_t length, size_t index,
-                    size_t total) {
-    if (!index && pendingBlobRequest != request) {
-      boundApiClient(request->client());
-      uint32_t offset = 0;
-      if (pendingBlobRequest || pendingHttpWrite || httpWriteRunning ||
-          !cache.receiving || !cache.chunkWorkspace() ||
-          !blobHeaders(request, offset) || !request->authenticate("admin", LASERGAME_PASSWORD) ||
-          total != request->contentLength())
-        return;
-      pendingBlobBytes=cache.chunkWorkspace();
-      pendingBlobRequest = request;
-      pendingBlobOffset = offset;
-      pendingBlobSize = total;
-      pendingBlobUsed = 0;
-      pendingBlobValid = true;
-      request->onDisconnect([this, request]() {
-        if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
-      });
+  void loadHomeJournal(){
+    if(!storageMounted||!LittleFS.exists("/lg-home.bin"))return;
+    uint8_t bytes[101];File file=LittleFS.open("/lg-home.bin","r");
+    homeJournalValid=file&&file.size()==sizeof(bytes)&&file.read(bytes,sizeof(bytes))==sizeof(bytes)&&
+      !memcmp(bytes,"HO13",4)&&profileRead32(bytes+97)==profileCrc41(bytes,97);file.close();
+    if(!homeJournalValid)return;
+    for(uint8_t i=0;i<HomeOtaJobs::kCapacity;++i){auto& job=homeJobs.jobs[i];const size_t at=4+i*31;
+      job.state=bytes[at+30];if(!job.state)continue;
+      memcpy(&job.image.packet,bytes+at,12);memcpy(job.image.extra,bytes+at+12,12);memcpy(job.device.bytes,bytes+at+24,6);
+      if(!validReport47(job.image)||job.image.packet.idMessage!=kHomeOta||(!isGun(job.device)&&!isTarget(job.device))||job.state>5){homeJournalValid=false;return;}
+      if(job.busy()){job.state=job.device==host&&job.image.packet.term==role.generation&&lastFlashResult()==job.image.packet.value&&kFirmwareCode==profileRead16(job.image.extra+8)?5:4;homeJobs.dirty=true;}
     }
-    if (pendingBlobRequest != request) return;
-    if (!pendingBlobValid || total != pendingBlobSize || index != pendingBlobUsed ||
-        length > pendingBlobSize - pendingBlobUsed || (!data && length)) {
-      pendingBlobValid = false;
-      return;
-    }
-    if (length) memcpy(pendingBlobBytes + pendingBlobUsed, data, length);
-    pendingBlobUsed += length;
   }
-  void httpBlob(AsyncWebServerRequest* request) {
-    if(setupBusy43()){request->send(409,"text/plain",F("Team setup in progress"));return;}
-    if (!privateAuthorize(request)) {
-      if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
-      return;
+  void serviceHomeJobs(uint32_t now){
+    if(!homeJournalValid||!radioForCommands41)return;
+    for(auto& job:homeJobs.jobs)if(job.busy()){
+      if(role.id!=selfId||job.image.packet.term!=role.generation){homeJobs.fail(job);continue;}
+      const auto* device=fleet.find(job.device);
+      if(device)homeJobs.recovered(job,device->firmware,job.device==host?lastFlashResult():device->lastFlashToken,device->statusFresh(now));
     }
-    uint32_t offset = 0;
-    if (!blobHeaders(request, offset) ||
-        (pendingBlobRequest == request &&
-         (!pendingBlobValid || pendingBlobUsed != pendingBlobSize ||
-          offset != pendingBlobOffset))) {
-      if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
-      request->send(400, "text/plain", F("Invalid binary image chunk"));
-      return;
+    if(homeJobs.dirty&&!saveHomeJournal()){homeJournalValid=false;return;}
+    auto* job=homeJobs.next(now);if(!job)return;
+    if(job->device==host){
+      // Announce the existing bounded election hold before Main leaves radio.
+      if(job->attempts<2){Packet hold(MainClaim,role.id);hold.term=role.generation;
+        hold.inSession(kMainLeaseTag410|kMainMature410|kMainFrozen410);radioForCommands41->broadcast(hold);++job->attempts;return;}
+      job->attempts=3;job->state=2;homeSelfRequested=job;return;
     }
-    if (pendingBlobRequest != request || pendingHttpWrite || httpWriteRunning) {
-      request->send(503, "text/plain", F("A binary cache write is pending"));
-      return;
-    }
-    auto* response = new DeferredApiResponse();
-    pendingHttpRoute = 3;
-    pendingHttpWrite = response;
-    request->onDisconnect([this, request, response]() {
-      if (pendingBlobRequest == request) pendingBlobRequest = nullptr;
-      if (pendingHttpWrite == response) pendingHttpWrite = nullptr;
-    });
-    request->send(response);
+    if(job->announce){Packet claim(MainClaim,role.id);claim.term=role.generation;radioForCommands41->send(job->device,claim);job->announce=false;}
+    else{radioForCommands41->sendReport(job->device,job->image);++job->attempts;job->announce=true;job->state=2;}
   }
-  ApiResult blobAction() {
-    if (selfId != role.id || fleet.anyPlaying(millis()) || relayBusy())
-      return apiError(409, F("Image upload is unavailable"));
-    if (!cache.chunkBytes(pendingBlobOffset, pendingBlobBytes, pendingBlobSize))
-      return apiError(409, cache.error);
-    return {200, "{\"received\":" + String(cache.received) + "}"};
+  String homeSnapshot(uint32_t token){
+    const auto* job=homeJobs.find(token);const auto* device=job?fleet.find(job->device):nullptr;
+    String body=F("{\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+F(",\"token\":")+String(token)+
+      F(",\"state\":")+String(job?job->state:0)+F(",\"kind\":\"")+String(job&&isGun(job->device)?F("gun"):F("target"))+
+      F("\",\"id\":")+String(job?job->device.bytes[5]:0)+F(",\"online\":")+String(device&&device->statusFresh(millis())?F("true"):F("false"))+
+      F(",\"firmwareCode\":")+String(device?device->firmware:0)+F(",\"lastFlashToken\":")+String(job&&job->device==host?lastFlashResult():device?device->lastFlashToken:0)+
+      F(",\"memory\":{\"heap\":")+String(ESP.getFreeHeap())+F(",\"maxBlock\":")+String(ESP.getMaxFreeBlockSize())+F(",\"monitorBytes\":")+String(monitorCapacity())+F("}}");
+    return body;
   }
-  bool relayBusy() const { return relayToken && relayState != 4 && relayState != 5; }
-  bool arpMaintenanceAddresses(const Mac& client, uint32_t& occupied) const {
-    if (!client.valid()) return false;
-    bool known = false;
-    for (size_t index = 0; index < ARP_TABLE_SIZE; ++index) {
-      ip4_addr_t* address = nullptr;
-      struct netif* interface = nullptr;
-      struct eth_addr* hardware = nullptr;
-      if (!etharp_get_entry(index, &address, &interface, &hardware) || !address || !interface ||
-          !hardware || netif_ip4_addr(interface)->addr != uint32_t(WiFi.softAPIP()) ||
-          memcmp(hardware->addr, client.bytes, 6))
-        continue;
-      const IPAddress ip(address->addr);
-      if (ip[0] != 192 || ip[1] != 168 || ip[2] != 4 || ip[3] < 2 || ip[3] == 255) continue;
-      known = true;
-      if (ip[3] >= 20 && ip[3] <= 51) occupied |= uint32_t(1) << (ip[3] - 20);
+  void httpHomeStatus(AsyncWebServerRequest* request){
+    if(!privateAuthorize(request))return;
+    uint32_t token=0;
+    if(!request->hasParam("t")||!requestId(request->getParam("t")->value().c_str(),token)){request->send(400,"text/plain",F("Invalid home job"));return;}
+    const String body=homeSnapshot(token);
+    if(body.length()>512||ESP.getFreeHeap()<body.length()+6512){request->send(503,"text/plain",F("Home status memory unavailable"));return;}
+    auto* response=new(std::nothrow) SnapshotResponse(body.length());
+    if(!response||!response->valid()||response->write(reinterpret_cast<const uint8_t*>(body.c_str()),body.length())!=body.length()||!response->complete()){
+      delete response;request->send(503,"text/plain",F("Home status memory unavailable"));return;
     }
-    return known;
+    ++httpReplies;request->send(response);
   }
-  uint8_t availableMaintenanceAddress(uint8_t slot, bool main, const Mac& candidate = Mac()) const {
-    if (slot >= Fleet::kCapacity) return 0;
-    if (main) return maintenanceAddress(slot, true);
-    uint32_t occupied = 0;
-    const uint8_t relayAddress = uint8_t(relayToken), updateAddress = uint8_t(updateToken);
-    const bool knownRelay = relayToken && !relaySelf && relayAddress >= 20 && relayAddress <= 51;
-    const bool knownUpdate = updateShared && updateToken && updateStatus <= UpdateAccepted &&
-                             updateAddress >= 20 && updateAddress <= 51;
-    const auto* receiver = fleet.find(relayDevice);
-    if (knownRelay && relayState == 4 && (!receiver || !receiver->online(millis())))
-      occupied |= uint32_t(1) << (relayAddress - 20);
-    const auto* maintenanceDevice = fleet.find(updateDevice);
-    if (knownUpdate &&
-        (!maintenanceDevice || !maintenanceDevice->online(millis()) || updateTransition()))
-      occupied |= uint32_t(1) << (updateAddress - 20);
-    // SDK IPs are network-order words; IPAddress indexes their raw octets.
-    // Static clients may have IP=0 because only DHCP populates this SDK field.
-    // Valid AP ARP entries or a bound job supply known assignments. ARP entry
-    // ages are not exposed; this checks cached observations, not DHCP leases.
-    const uint8_t expected = wifi_softap_get_station_num();
-    auto* station = wifi_softap_get_station_info();
-    uint8_t count = 0;
-    bool verified = expected <= 4, alreadyAssociated = false;
-    while (station && count < 4) {
-      ++count;
-      const Mac client(station->bssid);
-      if (candidate.valid() && client == candidate) alreadyAssociated = true;
-      const IPAddress ip(station->ip.addr);
-      if (station->ip.addr) {
-        if (ip[0] == 192 && ip[1] == 168 && ip[2] == 4 && ip[3] >= 20 && ip[3] <= 51)
-          occupied |= uint32_t(1) << (ip[3] - 20);
-      } else {
-        bool known = arpMaintenanceAddresses(client, occupied);
-        if (knownRelay && client == relayDevice) {
-          occupied |= uint32_t(1) << (relayAddress - 20);
-          known = true;
-        }
-        if (knownUpdate && client == updateDevice) {
-          occupied |= uint32_t(1) << (updateAddress - 20);
-          known = true;
-        }
-        if (!known) verified = false;
-      }
-      station = STAILQ_NEXT(station, next);
+  ApiResult homeAction(const FormFields& fields){
+    if(!homeOtaFields(fields))return apiError(400,F("Invalid home fields"));
+    uint32_t token=0;if(!fields.get("token")||!requestId(fields.get("token"),token)||token>0xffffff)return apiError(400,F("Invalid home token"));
+    if(fields.get("action")){
+      if(strcmp(fields.get("action"),"cancel")||selfId!=role.id||!homeJobs.cancel(token))return apiError(409,F("Home job may already be flashing; wait for its result"));
+      if(!saveHomeJournal())return apiError(503,F("Cannot journal home cancellation"));return {200,homeSnapshot(token)};
     }
-    if (station || count != expected || expected != wifi_softap_get_station_num()) verified = false;
-    // An existing receiver needs no additional AP slot; a new one does.
-    if (expected >= 4 && !alreadyAssociated) verified = false;
-    wifi_softap_free_station_info();
-    return verified ? maintenanceAddress(slot, false, occupied) : 0;
-  }
-  ApiResult reconcileAction(const FormFields& fields) {
-    if(startJob44.active())return apiError(409,F("Game start pending"));
-    uint8_t id=0;uint32_t expected=0,main=0;
-    const char* kind=fields.get("kind")?fields.get("kind"):"target";
-    if(!parseDeviceId(fields.get("id"),id)||!fields.get("term")||!requestId(fields.get("term"),expected)||!fields.get("main")||!requestId(fields.get("main"),main))return apiError(400,F("Invalid synchronization request"));
-    if(!ImageCache::kindValid(kind)||(!strcmp(kind,"gun")&&id>kPlayers))return apiError(400,F("Invalid synchronization device"));
-    if(selfId!=role.id||main!=role.id||expected!=role.generation)return apiError(409,F("Main changed; synchronization cancelled"));
-    if((mainChangeBlocked410&&mainChangeBlocked410())||(descriptor42.valid()&&!descriptor42.ended)||cache.busy()||relayBusy()||fleet.anyPlaying(millis())||setupBusy43()||commandPending41()||commandExecuting41)return apiError(409,F("Stop games and finish pending operations first"));
-    Mac target=gunMac(id);if(!strcmp(kind,"target"))target.bytes[4]=0x50;const uint32_t now=millis();const auto* device=fleet.find(target);
-    if(!device||!(device->capabilities&8)||!fleet.capabilitiesFresh47(reporting47,*device,now))return apiError(409,F("Target update capability is not fresh"));
-    uint32_t maximum=role.generation;bool changed=false;
-    const uint8_t reported=device->mainPlayer;const uint32_t reportedTerm=device->mainGeneration;
-    const bool renew=reportedTerm&&(reportedTerm>role.generation||(reportedTerm==role.generation&&reported>role.id));
-    if((renew||!device->readyForMain(role.id,role.generation,now))&&!commands.canAddDevice(target))
-      return apiError(409,F("Synchronization command slot busy; retry when it clears"));
-    if(renew){
-      for(const auto& peer:fleet.devices)if(fleet.capabilitiesFresh47(reporting47,peer,now)&&peer.mainGeneration>maximum)maximum=peer.mainGeneration;
-      if(maximum==UINT32_MAX)return apiError(409,F("Controller counter exhausted; USB recovery required"));
-      MainRole next=role;if(!next.accept(selfId,maximum+1))return apiError(409,F("Cannot renew controller claim"));
-      saveRole(next);if(next.dirty)return apiError(503,F("Controller claim could not be saved"));
-      role=next;changed=true;
-      // Queue only after persistence; ordinary gameplay state is not changed.
-    }
-    if(!device->readyForMain(role.id,role.generation,now)&&!queueDevice(target,Packet(MainClaim,role.id),now))
-      return apiError(409,F("Synchronization command could not be queued; retry when it clears"));
-    return {200,F("{\"hostPlayer\":")+String(selfId)+F(",\"mainTerm\":")+String(role.generation)+F(",\"reportedMain\":")+String(reported)+F(",\"reportedTerm\":")+String(reportedTerm)+F(",\"changed\":")+String(changed?F("true"):F("false"))+F("}")};
-  }
-  ApiResult imageAction(const FormFields& fields) {
-    if(test411.mode.state.on()){
-      const auto stopped=beginTestTransition411(0,millis());
-      return apiError(stopped.status==200?409:stopped.status,F("Testing must finish stopping before an update; no image was dispatched"));
-    }
-    if(startJob44.active())return apiError(409,F("Game start pending"));
-    if(setupBusy43())return apiError(409,F("Team setup in progress"));
-    if (commandPending41() || commandExecuting41)
-      return apiError(409, F("Finish the pending game command first"));
-    if (selfId != role.id) return apiError(409, F("Connect to the main gun for firmware dispatch"));
-    const char* action = fields.get("action");
-    if (action && !strcmp(action, "abort")) {
-      if (relayBusy()) return apiError(409, F("Programming cannot be cancelled blindly"));
-      cache.cancel();
-      return {200, "{\"cancelled\":true}"};
-    }
-    if (fleet.anyPlaying(millis()) || relayBusy())
-      return apiError(409, F("Stop games and finish the current update first"));
-    const bool okay = action && !strcmp(action, "finish")
-                          ? cache.finish()
-                          : cache.start(fields.get("kind"), fields.get("size"), fields.get("md5"));
-    if(!okay&&!strcmp(cache.error,"Image workspace memory unavailable"))return apiError(503,cache.error);
-    return okay ? ApiResult{200, "{\"cached\":" + String(cache.initializing ? "false" : "true") +
-                                     ",\"initializing\":" +
-                                     String(cache.initializing ? "true" : "false") + "}"}
-                : apiError(409, cache.error);
-  }
-  ApiResult chunkAction(const FormFields& fields) {
-    if (commandPending41() || commandExecuting41)
-      return apiError(409, F("Finish the pending game command first"));
-    if (selfId != role.id || fleet.anyPlaying(millis()) || relayBusy())
-      return apiError(409, F("Image upload is unavailable"));
-    if (!cache.chunk(fields.get("offset"), fields.get("data"))) return apiError(409, cache.error);
-    return {200, "{\"received\":" + String(cache.received) + "}"};
-  }
-  ApiResult dispatchAction(const char* kind, const char* idText, bool recovery = false,const char* expectedMd5=nullptr,const char* expectedSize=nullptr) {
-    if(test411.mode.state.on()){
-      const auto stopped=beginTestTransition411(0,millis());
-      return apiError(stopped.status==200?409:stopped.status,F("Testing must finish stopping before an update; no receiver was dispatched"));
-    }
-    if(startJob44.active())return apiError(409,F("Game start pending"));
-    if(setupBusy43())return apiError(409,F("Team setup in progress"));
-    if (commandPending41() || commandExecuting41)
-      return apiError(409, F("Finish the pending game command first"));
-    if (storageGuard().failed)
-      return apiError(503, F("Identity/storage verification failed; inspect before updating"));
-    if (selfId != role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy())
-      return apiError(409, F("Firmware dispatch is unavailable"));
-    if(descriptor42.valid()&&!descriptor42.ended)return apiError(409,F("Stop the game before updating"));
-    const uint32_t dispatchHeap=ESP.getFreeHeap();const bool dispatchLarge=SnapshotResponse::largeBusy();
-    if(dispatchHeap<kMonitorMaxBytes48+6512||dispatchLarge){
+    if(selfId!=role.id||!mainReady||storageGuard().failed||!homeJournalValid||!storageMounted||
+       fleet.anyPlaying(millis())||(descriptor42.valid()&&!descriptor42.ended)||
+       test411.mode.state.on()||startJob44.active()||setupBusy43()||commandPending41()||commandExecuting41)
+      return apiError(409,F("Stop games/testing and finish pending operations before home OTA"));
+    const String scope=String(role.id)+","+String(role.generation);
+    if(!fields.get("scope")||scope!=fields.get("scope"))return apiError(409,F("Home OTA Main scope changed"));
+    uint8_t id=0;if(!fields.get("kind")||!fields.get("id")||!updateKindValid(fields.get("kind"))||!parseDeviceId(fields.get("id"),id)||
+       (!strcmp(fields.get("kind"),"gun")&&id>kPlayers))return apiError(400,F("Invalid home receiver"));
+    RadioReport47 image;image.packet=Packet(kHomeOta,token);image.packet.term=role.generation;
+    if(!parseHomeOtaSpec(fields.get("job"),image))return apiError(400,F("Invalid home image job"));
+    const IPAddress address(image.extra[0],image.extra[1],image.extra[2],image.extra[3]);const uint32_t mask=uint32_t(WiFi.subnetMask()),local=uint32_t(WiFi.localIP());
+    if(WiFi.status()!=WL_CONNECTED||!*LASERGAME_HOME_SSID||!mask||(uint32_t(address)&mask)!=(local&mask)||uint32_t(address)==local)
+      return apiError(409,F("Connect Main and the updater to the same home LAN"));
+    const uint32_t heap=ESP.getFreeHeap();const bool large=SnapshotResponse::largeBusy();
+    if(heap<12422||large){
       dispatchReadFence49.busy(millis());
-      return {503,F("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"Relay memory busy; wait for status response\"},\"memory\":{\"heap\":")+
-        String(dispatchHeap)+F(",\"required\":")+String(kMonitorMaxBytes48+6512)+F(",\"largeSnapshot\":")+String(dispatchLarge?F("true"):F("false"))+F("}}")};
+      return {503,F("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"Home dispatch memory busy; receiver untouched\"},\"memory\":{\"heap\":")+
+        String(heap)+F(",\"required\":12422,\"largeSnapshot\":")+String(large?F("true"):F("false"))+F("}}")};
     }
-    uint8_t id;
-    ImageMeta image;
-    if (!ImageCache::kindValid(kind) || !parseDeviceId(idText, id) ||
-        (!strcmp(kind, "gun") && id > kPlayers))
-      return apiError(400, F("No verified role image or invalid identity"));
-    if(bool(expectedMd5)!=bool(expectedSize))return apiError(400,F("Both image size and digest are required"));
-    bool fromRunning=false;
-    if(expectedMd5&&!strcmp(kind,"gun")&&runningImageMeta(image)) {
-      uint32_t bytes=0;fromRunning=requestId(expectedSize,bytes)&&bytes==image.bytes&&strlen(expectedMd5)==32;
-      for(uint8_t i=0;i<32&&fromRunning;++i)fromRunning=hexDigit(expectedMd5[i])==hexDigit(image.md5[i]);
-    }
-    if(!fromRunning&&!cache.metadata(kind,image))return apiError(400,F("No verified role image or invalid identity"));
-    if(expectedMd5){
-      uint32_t bytes;if(!requestId(expectedSize,bytes)||strlen(expectedMd5)!=32)return apiError(400,F("Invalid expected image manifest"));
-      for(uint8_t i=0;i<32;++i)if(hexDigit(expectedMd5[i])<0)return apiError(400,F("Invalid expected image digest"));
-      bool same=bytes==image.bytes;for(uint8_t i=0;i<32&&same;++i)same=hexDigit(expectedMd5[i])==hexDigit(image.md5[i]);
-      if(!same)return apiError(409,F("Cached image does not match the requested size/digest"));
-    }
-    Mac target = gunMac(id);
-    if (!strcmp(kind, "target")) target.bytes[4] = 0x50;
-    if(!commands.canAddDevice(target))return apiError(409,F("Command pending"));
-    if(fromRunning&&target==host)return apiError(409,F("Main already runs this exact image"));
-    const auto* device = fleet.find(target);
-    if (recovery && (!isGun(target) || target == host))
-      return apiError(400, F("Recovery is only for a known other gun station ID"));
-    if (!recovery && (!device || !device->online(millis()) ||
-                      device->protocol != kProtocolVersion || !(device->capabilities & 8)))
-      return apiError(409, F("Install relay firmware on this device by USB first"));
-    if (!recovery && !device->readyForMain(role.id, role.generation, millis()))
-      return apiError(409, F("Waiting for the device to synchronize Main"));
-    // Explicit authenticated bootstrap only: old AP+STA COMBO guns report
-    // from their AP MAC, so they cannot enter the station-identity registry.
-    // No firmware is served until the selected ID pulls its bound job token.
-    const uint8_t address = availableMaintenanceAddress(
-        recovery ? 31 : uint8_t(device - fleet.devices), target == host, target);
-    if (!address)
-      return apiError(409,
-                      F("No verified free maintenance address; disconnect stale AP clients first"));
-    uint32_t token;
-    do {
-      token = (os_random() & 0xffff00) | address;
-    } while ((device && token == device->lastFlashToken) ||
-             (target == host && token == lastFlashResult()));
-    const uint32_t record[3] = {token, role.generation,
-                                id | (uint32_t(!strcmp(kind, "target")) << 8)};
-    File journal = LittleFS.open("/lg-job.bin", "w");
-    if (!journal ||
-        journal.write(reinterpret_cast<const uint8_t*>(record), sizeof(record)) != sizeof(record))
-      return apiError(503, F("Cannot journal update job"));
-    journal.close();
-    if (!queueDevice(target, Packet(RelayUpdate, token).inSession(kRelayStoppedAssertion), millis()))
-      return apiError(409, F("Command pending"));
-    relayDevice = target;
-    relayToken = token;
-    relayAt = millis();
-    relayState = 1;
-    setRelayError43(F(""));
-    relaySelf = target == host;
-    relayFromRunningImage=fromRunning;
-    relayTransferred = 0;
-    relayBytes = image.bytes;
-    relayFailureCode = 0;
+    Mac receiver=gunMac(id);if(!strcmp(fields.get("kind"),"target"))receiver.bytes[4]=0x50;
+    const auto* device=fleet.find(receiver);
+    if(!device||!device->statusFresh(millis())||device->firmware<413||!(device->capabilities&8)||
+       (receiver!=host&&!device->readyForMain(role.id,role.generation,millis()))||token==device->lastFlashToken)
+      return apiError(409,F("Receiver needs verified home OTA migration/readiness first"));
+    if(receiver==host&&homeJobs.busy())return apiError(409,F("Verify receivers before Main"));
+    if(!homeJobs.add(receiver,image,millis()))return apiError(409,F("Home OTA slots busy or token reused"));
+    if(!saveHomeJournal()){homeJobs.cancel(token);return apiError(503,F("Cannot journal home job; receiver untouched"));}
     dispatchReadFence49.clear();
-    return {202, "{\"token\":" + String(token) + ",\"kind\":\"" + kind + "\",\"id\":" + String(id) +
-                     "}"};
-  }
-  ApiResult cancelRelayAction(const char* text){
-    uint32_t token;if(!requestId(text,token)||!token||token!=relayToken||selfId!=role.id)return apiError(409,F("Update job changed"));
-    if(relayState==4||relayState==5)return {200,String(F("{\"cancelled\":false}"))};
-    if(relayState!=1||relayTransferred)return apiError(409,F("Receiver flashing; stop after current device"));
-    const uint32_t record[3]={relayToken,role.generation,uint32_t(relayDevice.bytes[5])|(isTarget(relayDevice)?256u:0u)|0x80000000u};
-    File journal=LittleFS.open("/lg-job.bin","w");
-    if(!journal||journal.write(reinterpret_cast<const uint8_t*>(record),sizeof(record))!=sizeof(record))return apiError(503,F("Cannot journal cancellation"));
-    journal.close();commands.cancel(relayDevice,RelayUpdate,relayToken,role.generation);relayState=4;
-    setRelayError43(F("Cancelled before receiver pull"));return {200,String(F("{\"cancelled\":true}"))};
+    return {202,homeSnapshot(token)};
   }
   ApiResult configAction(const char*, const char*, const char*) {
     return apiError(409,
                     F("Use firmware 4.3 packed settings; legacy per-gun rules would diverge from the "
                     "arena profile"));
-  }
-  ApiResult maintenanceAction(const char* kindText, const char* idText) {
-    if(setupBusy43())return apiError(409,F("Team setup in progress"));
-    if (commandPending41() || commandExecuting41)
-      return apiError(409, F("Finish the pending game command first"));
-    if (selfId != role.id || cache.busy() || relayBusy())
-      return apiError(409, F("Use the current Main and finish other updates first"));
-    if (!kindText || !idText) return apiError(400, F("Invalid device"));
-    uint8_t id;
-    const String kind = kindText;
-    if (!parseDeviceId(idText, id) || (kind != "gun" && kind != "target") ||
-        (kind == "gun" && id > kPlayers)) {
-      return apiError(400, F("Invalid device"));
-    }
-    Mac mac = gunMac(id);
-    if (kind == "target") mac.bytes[4] = 0x50;
-    const auto* device = fleet.find(mac);
-    if (!device || !device->online(millis()) || device->protocol != kProtocolVersion) {
-      return apiError(409, F("Device offline or outdated"));
-    }
-    if ((device->capabilities & 3) != 3 || !fleet.capabilitiesFresh47(reporting47,*device,millis())) {
-      return apiError(409,
-                      F("Remote update unavailable: install current firmware and configure its OTA "
-                      "password first"));
-    }
-    if (fleet.anyPlaying(millis())) return apiError(409, F("Stop the match before updating"));
-    if (updateToken && !updateStatus && !elapsed(millis(), updateAt, 6000)) {
-      return apiError(409, F("Update request pending"));
-    }
-    const bool shared = device->capabilities & 4;
-    const uint8_t address =
-        shared ? availableMaintenanceAddress(uint8_t(device - fleet.devices), mac == host, mac) : 1;
-    if (!address)
-      return apiError(409,
-                      F("No verified free maintenance address; disconnect stale AP clients first"));
-    const uint32_t token =
-        shared ? ((os_random() & 0xffff00) | address) : ((os_random() & 0xffffff) | 1);
-    if (!queueDevice(mac, Packet(EnterMaintenance, token), millis())) {
-      return apiError(409, F("Command pending"));
-    }
-    updateDevice = mac;
-    updateToken = token;
-    updateAt = millis();
-    updateStatus = 0;
-    updateShared = shared;
-    return {202,
-            "{\"token\":" + String(token) + ",\"kind\":\"" + kind + "\",\"id\":" + String(id) +
-                ",\"shared\":" + (shared ? "true" : "false") + ",\"ip\":\"192.168.4." +
-                String(shared ? address : 1) + "\",\"ap\":\"" +
-                (shared ? "LaserGame-" + String(selfId) : "lasergame-" + kind + "-" + String(id)) +
-                "\"}"};
   }
   ApiResult controlAction(const char* playerText, const char* actionText) {
     if (!playerText || !actionText) return apiError(400, F("Invalid request"));
@@ -2550,7 +2052,7 @@ class Console {
     const bool start = action == "start";
     if(setupBusy43())return apiError(409,F("Team setup in progress"));
     if(start&&resultPending42)return apiError(409,F("Final result is being captured"));
-    if (start && (updateTransition() || relayBusy() || cache.busy()))
+    if (start && (updateTransition() || updateBusy() ))
       return apiError(409, F("Firmware update in progress"));
     if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     Packet packet;
@@ -2603,7 +2105,7 @@ class Console {
     if(start&&power410.on)return apiError(409,F("Turn low power off before starting a game"));
     if(setupBusy43())return apiError(409,F("Team setup in progress"));
     if(start&&resultPending42)return apiError(409,F("Final result is being captured"));
-    if (start && (updateTransition() || relayBusy() || cache.busy()))
+    if (start && (updateTransition() || updateBusy() ))
       return apiError(409, F("Firmware update in progress"));
     if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     if (!start && action != "stop") return apiError(400, F("Unknown action"));

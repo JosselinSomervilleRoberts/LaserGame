@@ -10,6 +10,10 @@ class NetworkRoutes {
   bool homeConnected() const { return WiFi.status() == WL_CONNECTED; }
   bool scanning = false;
   bool homeCacheError=false;
+  void leaveHome(Radio& radio){
+    if(!homeConnected())return;
+    WiFi.disconnect();radio.tune(radio.channel);mdns=false;
+  }
   void observeMain(const Mac& from,const Packet& packet,const MainRole& role,uint32_t now) {
     const bool claim=packet.idMessage==MainClaim&&packet.value==role.id;
     const bool heartbeat=packet.idMessage==Telemetry||packet.idMessage==kKitReport47;

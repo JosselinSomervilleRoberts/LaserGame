@@ -5,6 +5,9 @@ constexpr uint8_t kMainProbe410=159;
 constexpr uint16_t kMainProbeScope410=0x4e10,kMainLeaseTag410=0x4c10;
 constexpr uint8_t kMainMature410=1,kMainFrozen410=2,kMainExplicit410=4;
 inline bool mainLeaseTag410(uint16_t session){return (session&~uint16_t(7))==kMainLeaseTag410;}
+// Sleeping followers remain controllable, but cannot become a new Main on loss.
+// Apply only to election/probe ticks, not to incoming authority validation.
+inline bool mainElectionBlocked(bool frozen,bool standby,uint8_t self,const MainRole& role){return frozen||(standby&&role.id!=self);}
 inline bool validMainProbe410(const Mac& from,const Packet& packet){
   return isGun(from)&&packet.reserved[0]==kProtocolVersion&&packet.idMessage==kMainProbe410&&
     packet.session()==kMainProbeScope410&&packet.term&&packet.value&&packet.value<UINT32_MAX;

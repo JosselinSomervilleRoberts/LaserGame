@@ -224,7 +224,7 @@ function canConfigure42(kind='rules',player=0){
 }
 const mainMark=id=>id===meta.mainPlayer?'<span class="main-mark" title="Main / Admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/></svg>Main</span>':'';
 function setupState(d,reports){
-  if(d.receivingFirmware||d.updating||d.monitoringPaused||!d.online)return deviceState(d);
+  if(d.updating||d.monitoringPaused||!d.online)return deviceState(d);
   const main=devices.find(device=>device.kind==='gun'&&device.id===meta.mainPlayer),minimum=meta.controlVersion>=4?(main?.firmwareCode>=410?410:408):meta.controlVersion>=3?(main?.firmwareCode>=406?406:main?.firmwareCode>=405?405:main?.firmwareCode>=408?404:403):402;if(d.firmwareCode<minimum||!Number.isInteger(d.firmwareCode))return 'Needs '+Math.floor(minimum/100)+'.'+minimum%100;
   if(!validArena(meta.arena)||!setupSynced(d,meta.arena))return 'Sync pending';
   if(d.teamConfirmed!==true)return 'Choose team';
@@ -264,14 +264,14 @@ function render() {
   const current = meta.match || activeMatch(devices);
   const monitoringPaused=dataMode==='real'&&updateMonitoringPaused(otaJob,otaLastReportAt,feedErrorCode);
   const displayDevices=equipmentReports();
-  updateReports=displayDevices.filter(d=>d.updating||d.receivingFirmware||d.monitoringPaused);
+  updateReports=displayDevices.filter(d=>d.updating||d.monitoringPaused);
   const roster=playerRoster(displayDevices);
   const guns = rankPlayers(displayDevices,current), targets = displayDevices.filter(d => d.kind === 'target').sort((a,b) => a.id-b.id);
   const looseTargets=targetKits(displayDevices).filter(kit=>kit.owner===null||!roster.some(gun=>gun.id===kit.owner)),connectionLive=feedHealthy||feedDelayed||monitoringPaused;
   if(monitoringPaused){
     byId('feed').textContent='Real · monitoring paused';byId('feedDot').className='status-dot warn';
     const updating=otaJob.devices?.[otaJob.index??0];
-    byId('hostLabel').textContent=gunLabel(otaJob.hostPlayer);byId('hostMode').textContent=otaJob.state==='caching'?'Main caching '+(otaJob.cache?.kind??'firmware')+' image':updating?.kind==='gun'&&updating.id===otaJob.hostPlayer?'Flashing Main firmware':'Streaming firmware to receiver';
+    byId('hostLabel').textContent=gunLabel(otaJob.hostPlayer);byId('hostMode').textContent=updating?.kind==='gun'&&updating.id===otaJob.hostPlayer?'Flashing Main firmware':'Direct home-Wi-Fi maintenance';
     byId('connectionStatus').textContent='Firmware transfer · equipment status unknown until monitoring resumes';
   }else if(byId('feed').textContent==='Real · monitoring paused'){
     byId('feed').textContent=feedHealthy?'Real · connected':'Real · unavailable';byId('feedDot').className='status-dot '+(feedHealthy?'on':'off');
@@ -298,7 +298,7 @@ function render() {
   byId('androidSteps').hidden=true;
   put('playerOverview',roster.map(d=>{
     const signals=playerSignals(d,displayDevices),state=d.lowPower===true||d.testMode===true?deviceState(d):setupState(d,displayDevices);
-    return '<article class="equipment-card '+(d.id===selected?'selected ':'')+(d.receivingFirmware||d.updating?'transferring ':'')+(!d.seen?'never-seen':'')+'"'+(playerCardStyle(d,meta.arena)?' style="'+playerCardStyle(d,meta.arena)+'"':'')+'><header><button type="button" class="equipment-details" data-select="'+d.id+'" aria-label="Settings and details for '+gunLabel(d.id)+'"><span class="equipment-title"><strong>'+esc(playerName(d,meta.arena))+'</strong>'+mainMark(d.id)+'</span><span>'+esc(state)+'</span></button>'+equipmentPowerButton(d,true)+'</header><div class="signals">'+signals.map(signal=>{
+    return '<article class="equipment-card '+(d.id===selected?'selected ':'')+(d.updating?'transferring ':'')+(!d.seen?'never-seen':'')+'"'+(playerCardStyle(d,meta.arena)?' style="'+playerCardStyle(d,meta.arena)+'"':'')+'><header><button type="button" class="equipment-details" data-select="'+d.id+'" aria-label="Settings and details for '+gunLabel(d.id)+'"><span class="equipment-title"><strong>'+esc(playerName(d,meta.arena))+'</strong>'+mainMark(d.id)+'</span><span>'+esc(state)+'</span></button>'+equipmentPowerButton(d,true)+'</header><div class="signals">'+signals.map(signal=>{
       const target=signal.targetId?displayDevices.find(t=>t.kind==='target'&&t.id===signal.targetId):null;
       const powerDevice=target??(signal.label==='Gun'?d:null);
       return '<div class="signal '+signal.state+'">'+(target?'<button class="signal-inspect" type="button" data-target-setup="'+target.id+'" aria-label="Set up Target '+target.id+'">':'<span class="signal-inspect">')+'<i aria-hidden="true"></i><strong>'+signal.label+'</strong><small>'+signal.text+'</small><small class="equipment-firmware">FW '+esc(signal.firmware)+'</small>'+(target?'</button>':'</span>')+(powerDevice?equipmentPowerButton(powerDevice):'')+'</div>';
@@ -329,10 +329,10 @@ function render() {
   byId('playerSettings').disabled=busy||!d;
   put('playerDetail', d ? '<div class="setup-detail"><span class="mono">'+esc(d.mac||'Radio MAC not reported')+'</span><span>'+esc(setupState(d,displayDevices))+'</span>'+mainMark(d.id)+'<button class="button" data-open-player="'+d.id+'">Player setup</button></div>' : '<p class="empty">Select a player</p>');
 
-  put('targets', targets.length ? targets.map(d => '<tr><td class="mono">' + (d.mac?esc(d.mac):'Target '+d.id) + '</td><td>' + esc(d.position??'—') + '</td><td><span class="state' + (!d.online ? ' offline' : '') + '">' + dot(d.online,targetLinked(d),d.receivingFirmware||d.updating) + (d.verifyingFirmware ? 'Verifying' : d.updating ? 'Updating' : d.monitoringPaused ? 'Monitoring paused' : d.online ? 'Online' : 'Offline') + '</span></td><td>' + (!d.online ? 'Unknown' : targetLinked(d) ? gunLabel(d.gun) : targetAssociated(d) ? gunLabel(d.gun)+' · reconnecting' : 'Unpaired') + '</td><td class="numeric muted">' + (!d.monitoringPaused&&Number.isFinite(d.age)?esc(d.age)+'s':'—') + '</td><td class="numeric muted">' + esc(firmwareLabel(d)) + '</td></tr>').join('') : '<tr><td colspan="6" class="empty">No target reports</td></tr>');
+  put('targets', targets.length ? targets.map(d => '<tr><td class="mono">' + (d.mac?esc(d.mac):'Target '+d.id) + '</td><td>' + esc(d.position??'—') + '</td><td><span class="state' + (!d.online ? ' offline' : '') + '">' + dot(d.online,targetLinked(d),d.updating) + (d.verifyingFirmware ? 'Verifying' : d.updating ? 'Updating' : d.monitoringPaused ? 'Monitoring paused' : d.online ? 'Online' : 'Offline') + '</span></td><td>' + (!d.online ? 'Unknown' : targetLinked(d) ? gunLabel(d.gun) : targetAssociated(d) ? gunLabel(d.gun)+' · reconnecting' : 'Unpaired') + '</td><td class="numeric muted">' + (!d.monitoringPaused&&Number.isFinite(d.age)?esc(d.age)+'s':'—') + '</td><td class="numeric muted">' + esc(firmwareLabel(d)) + '</td></tr>').join('') : '<tr><td colspan="6" class="empty">No target reports</td></tr>');
   put('hostMetrics', [['RX packets',number(meta.rx),'Validated frames'],['TX delivered',number(meta.delivered),number(meta.deliveryErrors)+' radio failures'],['Host heap',Number.isFinite(meta.heap)?number(Math.round(meta.heap/1024))+' KB':'—','Free memory'],['Loop gap',number(meta.serviceGap)+' ms',number(meta.malformed)+' invalid · '+number(meta.overflow)+' overflow']].map(([label,value,note]) => '<div class="metric"><span class="label">'+label+'</span><strong>'+value+'</strong><small>'+note+'</small></div>').join(''));
   const updatingBlocked=busy||!!pending||!!pendingUpdate||!feedHealthy||devices.some(d=>d.kind==='gun'&&d.online&&d.playing);
-  put('equipment', displayDevices.length ? [...displayDevices].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id-b.id).map(d => '<tr><td><strong>'+ (d.kind==='gun'?gunLabel(d.id):'Target '+d.id) +(d.usbConnected?' · USB':'')+'</strong><div class="mono muted small">'+esc(d.mac)+'</div></td><td>'+dot(d.online,d.kind==='gun'?ready(d):targetLinked(d),d.receivingFirmware||d.updating)+(d.receivingFirmware?'Caching image':d.verifyingFirmware?'Verifying':d.updating?'Updating':d.monitoringPaused?'Monitoring paused':d.online?'Online':'Offline')+'</td><td>'+esc(deviceState(d))+'</td><td class="numeric muted">'+esc(firmwareLabel(d))+'</td><td class="numeric">'+uptime(d.uptime)+'</td><td class="numeric">'+(d.online&&Number.isFinite(d.heap)?number(Math.round(d.heap/1024))+' KB':'—')+'</td><td class="numeric'+(d.gap>=300?' warning-text':'')+'">'+(d.online&&Number.isFinite(d.gap)?number(d.gap)+' ms':'—')+'</td><td class="numeric'+(d.drops?' warning-text':'')+'">'+(d.online?number(d.rx)+' / '+number(d.drops):'—')+'</td>'+ (isAndroid?'':'<td><button class="button update-button" data-update-id="'+d.id+'" data-kind="'+d.kind+'"'+(updatingBlocked||!canUpdate(d)?' disabled':'')+' title="Stop the match first; current firmware and an OTA password are required">Wi-Fi update</button></td>')+'</tr>').join('') : '<tr><td colspan="9" class="empty">No device reports</td></tr>');
+  put('equipment', displayDevices.length ? [...displayDevices].sort((a,b)=>a.kind.localeCompare(b.kind)||a.id-b.id).map(d => '<tr><td><strong>'+ (d.kind==='gun'?gunLabel(d.id):'Target '+d.id) +(d.usbConnected?' · USB':'')+'</strong><div class="mono muted small">'+esc(d.mac)+'</div></td><td>'+dot(d.online,d.kind==='gun'?ready(d):targetLinked(d),d.updating)+(d.verifyingFirmware?'Verifying':d.updating?'Updating':d.monitoringPaused?'Monitoring paused':d.online?'Online':'Offline')+'</td><td>'+esc(deviceState(d))+'</td><td class="numeric muted">'+esc(firmwareLabel(d))+'</td><td class="numeric">'+uptime(d.uptime)+'</td><td class="numeric">'+(d.online&&Number.isFinite(d.heap)?number(Math.round(d.heap/1024))+' KB':'—')+'</td><td class="numeric'+(d.gap>=300?' warning-text':'')+'">'+(d.online&&Number.isFinite(d.gap)?number(d.gap)+' ms':'—')+'</td><td class="numeric'+(d.drops?' warning-text':'')+'">'+(d.online?number(d.rx)+' / '+number(d.drops):'—')+'</td>'+ (isAndroid?'':'<td><button class="button update-button" data-update-id="'+d.id+'" data-kind="'+d.kind+'"'+(updatingBlocked||!canUpdate(d)?' disabled':'')+' title="Stop the match first; current firmware and an OTA password are required">Wi-Fi update</button></td>')+'</tr>').join('') : '<tr><td colspan="9" class="empty">No device reports</td></tr>');
   put('trace', meta.events?.length ? meta.events.map(event => '<tr><td class="muted">'+uptime(event.at/1000)+'</td><td>'+esc(event.from)+'</td><td>'+esc(messages[event.id]??'Message '+event.id)+' <span class="muted">'+event.id+'</span></td><td class="numeric muted">0x'+Number(event.value).toString(16).padStart(8,'0')+'</td></tr>').join('') : '<tr><td colspan="4" class="empty">No application events yet</td></tr>');
   renderGame(displayDevices,current);
   byId('fleetUpdates').hidden=isAndroid;byId('firmwareColumn').hidden=isAndroid;
@@ -946,7 +946,7 @@ function requestUpdate(kind,id,allowUnavailable=false) {
 }
 function retryFailedUpdate(index){
   const d=otaJob.devices?.[index];if(!d||otaJob.state!=='failed'&&otaJob.state!=='cancelled'||busy||pendingUpdate)return;
-  const scope={expectedHostPlayer:otaJob.hostPlayer,expectedMainTerm:otaJob.term};
+  const scope={expectedHostPlayer:otaJob.hostPlayer,expectedMainTerm:otaJob.term,retryJobId:otaJob.jobId};
   byId('updateErrorDialog').close();requestUpdate(d.kind,d.id,true);
   // Retain an offline selection: the open dialog refreshes when fresh reports
   // return, rather than leaving an unchecked/disabled device forever.
@@ -982,28 +982,26 @@ function renderUpdateSelection(){
   }
 }
 function renderOtaJob(){
-  byId('cacheProgress').textContent=otaJob.cache?otaJob.cache.reused?(otaJob.cache.source==='current'?'Already current — no transfer':otaJob.cache.source==='running'?'Using Main’s running image':'Using verified cached image'):'Image → Main · '+(otaJob.cache.progress??0)+'%'+(otaJob.cache.bytesPerSecond?' · '+Math.round(otaJob.cache.bytesPerSecond/1024)+' KB/s':'')+(Number.isFinite(otaJob.cache.etaMs)?' · ~'+Math.ceil(otaJob.cache.etaMs/1000)+' s left':''):'';
-  byId('cacheBar').hidden=!otaJob.cache;byId('cacheBar').value=otaJob.cache?.progress??0;
   byId('updateJobs').hidden=otaJob.state==='idle';byId('updateBatchState').textContent=dataMode==='demo'?'Demo · no hardware changes':otaJob.state;
   const paths={success:'<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',error:'<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3h.01"/>',queued:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',spinner:'<circle cx="12" cy="12" r="8" opacity=".2"/><path d="M12 4a8 8 0 0 1 8 8"/>'};
   put('uploadList',(otaJob.devices??[]).map((d,index)=>{const status=updateStatus(d,otaJob),name=d.kind==='gun'?gunLabel(d.id):'Target '+d.id;
-    const text='<span><strong>'+name+'</strong><small>'+esc(d.ip??'Same arena Wi-Fi')+'</small></span><span class="update-result '+status.icon+'"><svg viewBox="0 0 24 24" class="'+(status.icon==='spinner'?'update-spinner':'')+'" aria-hidden="true">'+paths[status.icon]+'</svg><span>'+esc(status.label)+'</span></span>';
+    const text='<span><strong>'+name+'</strong><small>Direct home Wi-Fi</small></span><span class="update-result '+status.icon+'"><svg viewBox="0 0 24 24" class="'+(status.icon==='spinner'?'update-spinner':'')+'" aria-hidden="true">'+paths[status.icon]+'</svg><span>'+esc(status.label)+'</span></span>';
     return d.state==='failed'?'<div class="upload-row failed-upload"><button class="upload-error" data-update-error="'+index+'" title="'+esc(status.error)+'" aria-label="Show '+name+' update error">'+text+'</button><button class="button" data-update-retry="'+index+'"'+(pendingUpdate||busy?' disabled':'')+'>Retry</button></div>':'<div class="upload-row">'+text+'</div>';
   }).join(''));
-  byId('otaStatus').textContent=otaJob.error??(otaJob.state==='cache-ready'?'Image verified on Main; no device flashed':otaJob.state==='complete'?(dataMode==='demo'?'Demo update preview · no firmware was uploaded':otaJob.devices?.every(d=>d.state==='skipped')?'Already current — no transfer':'Changed devices updated; current builds skipped'):otaJob.devices?.[otaJob.index??0]?.state==='verifying'?'Verifying firmware receipt':otaJob.upload?.state==='uploading'?'Uploading · '+otaJob.upload.progress+'%':'');
+  byId('otaStatus').textContent=otaJob.error??(otaJob.state==='complete'?(dataMode==='demo'?'Demo update preview · no firmware was uploaded':otaJob.devices?.every(d=>d.state==='skipped')?'Already current — no transfer':'Changed devices updated; current builds skipped'):otaJob.devices?.some(d=>d.state==='verifying')?'Verifying firmware receipt':'');
   if(otaJob.waitReason||otaJob.stopRequested)byId('otaStatus').textContent=otaJob.stopRequested?otaJob.stopDetail??'Stopping after current device':otaJob.waitReason;
   byId('stopUploads').hidden=isAndroid||!pendingUpdate;byId('stopUploads').disabled=otaJob.stopRequested===true;
   byId('clearUploadFailures').hidden=isAndroid||!['failed','cancelled','complete'].includes(otaJob.state);byId('clearUploadFailures').disabled=!!pendingUpdate||busy;
   updateFinishedNotice();
 }
 function updateFinishedNotice(force=false){
-  const terminal=['complete','failed','cancelled','cache-ready'].includes(otaJob.state),key=terminal?(otaJob.jobId??'')+':'+otaJob.state+':'+(otaJob.error??''):'';
+  const terminal=['complete','failed','cancelled'].includes(otaJob.state),key=terminal?(otaJob.jobId??'')+':'+otaJob.state+':'+(otaJob.error??''):'';
   if(key!==finishedUpdateNotice.key||force){clearTimeout(finishedUpdateNotice.timer);finishedUpdateNotice={key,closed:false,timer:terminal?setTimeout(()=>{finishedUpdateNotice.closed=true;byId('updateJobs').hidden=true;},15000):null};}
   byId('closeUploadReport').hidden=isAndroid||!terminal;byId('updateJobs').hidden=isAndroid||otaJob.state==='idle'||terminal&&finishedUpdateNotice.closed;
 }
 async function pollOtaJob(){
   const epoch=generation;
-  try{const response=await fetch('/api/ota/status',{signal:AbortSignal.timeout(5000)});if(!response.ok)throw await responseError(response,'Updater unavailable');const job=await response.json();if(epoch!==generation||dataMode!=='real')return;otaJob=job;otaLastReportAt=Date.now();pendingUpdate=['idle','complete','failed','cancelled','cache-ready'].includes(otaJob.state)?null:{fleet:true};renderOtaJob();render();}
+  try{const response=await fetch('/api/ota/status',{signal:AbortSignal.timeout(5000)});if(!response.ok)throw await responseError(response,'Updater unavailable');const job=await response.json();if(epoch!==generation||dataMode!=='real')return;otaJob=job;otaLastReportAt=Date.now();pendingUpdate=['idle','complete','failed','cancelled'].includes(otaJob.state)?null:{fleet:true};renderOtaJob();render();}
   catch(error){if(epoch===generation){byId('otaStatus').textContent=error.message;render();}}
   finally{if(epoch===generation&&dataMode==='real'&&isPreview&&!isAndroid)otaTimer=setTimeout(pollOtaJob,pendingUpdate?1000:5000);}
 }
@@ -1016,7 +1014,7 @@ async function startFleetUpdate(){
   try {
     if(dataMode==='demo'){otaJob={state:'complete',devices:plan.map(d=>({...d,state:'simulated'}))};renderOtaJob();}
     else {
-      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value,...retryUpdateScope}),signal:AbortSignal.timeout(15000)});
+      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value,transport:'home',expectedHostPlayer:meta.mainPlayer,expectedMainTerm:meta.mainTerm,...retryUpdateScope}),signal:AbortSignal.timeout(45000)});
       if(!response.ok)throw await responseError(response,'Update failed');otaJob=await response.json();otaLastReportAt=Date.now();updateReports=devices.filter(d=>plan.some(p=>p.kind===d.kind&&p.id===d.id));pendingUpdate={fleet:true};clearTimeout(otaTimer);pollOtaJob();
     }
     byId('updatesDialog').close();

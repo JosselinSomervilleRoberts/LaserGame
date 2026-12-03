@@ -26,6 +26,10 @@ int main(){Context c;c.role.id=1;uint32_t now=10000;
  c.fleet.receive(back,Packet(Telemetry,(1u<<16)|(1u<<8)|(1u<<9)|(1u<<11)),now);
  c.reporting47.kitTargets47[0][0]=1;c.reporting47.kitTargets47[0][1]=2;c.fleet.find(front)->setLowPower(false);c.fleet.find(back)->setLowPower(false);
  c.fleet.find(front)->firmware=c.fleet.find(back)->firmware=kFirmwareCode;assert(c.readyToStart41(1,now));
+ // A gun-only release does not require unchanged targets to share its label.
+ c.fleet.find(front)->firmware=c.fleet.find(back)->firmware=kMinimumTargetFirmware;assert(c.readyToStart41(1,now));
+ gun->firmware=kMinimumGunFirmware;assert(c.readyToStart41(1,now));gun->firmware=kGunFirmwareCode;
+ c.fleet.find(front)->firmware=c.fleet.find(back)->firmware=kFirmwareCode;
  for(auto mac:{front,back,gunMac(1)})for(auto old:{403,407,408,409}){auto* d=c.fleet.find(mac);d->firmware=old;assert(!c.readyToStart41(1,now));d->firmware=kFirmwareCode;assert(c.readyToStart41(1,now));}
  for(auto mac:{front,back,gunMac(1)}){auto* d=c.fleet.find(mac);d->setLowPower(true);assert(!c.readyToStart41(1,now));d->setLowPower(false,false);assert(!c.readyToStart41(1,now));d->setLowPower(false);assert(c.readyToStart41(1,now));}
  c.power410.on=true;assert(!c.readyToStart41(1,now));c.power410.on=false;c.powerPending410=1;assert(!c.readyToStart41(1,now));c.powerPending410=0;

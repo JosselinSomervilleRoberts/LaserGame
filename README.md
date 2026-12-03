@@ -3,7 +3,9 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.12, Android console 1.26 and macOS shell 1.13. Deployment and
+Current releases are gun 4.16 and target 4.14; gameplay compatibility remains 4.12.
+Their release numbers are independent in `lib/LaserGame/version.h`.
+Android console is 1.27 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -66,7 +68,8 @@ Ethernet or a second Wi-Fi adapter. Gun Wi-Fi itself has no internet.
 4.12 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
 teams, IDs 0–15. Existing physical IDs/names are not renumbered. IR remains
 14 bits with the same 68-ms command and 80-ms minimum firing interval.
-Main, every participating gun and both targets must run 412. Use an explicitly
+Main and guns need the gun compatibility floor; targets need their separate
+target floor (both currently412), not a matching release label. Use an explicitly
 selected Main in IDs 1–9 for the first upgrade of old assembled equipment;
 old boards cannot accept Main IDs 10–15. Afterwards any of the 15 guns can
 be Main and still play. The registry holds 48 boards (45 kit devices + 3 spares).
@@ -196,7 +199,7 @@ then compare Soft; use Confirmed unsafe to test the sensitivity/ghost-hit tradeo
 The demodulated receiver cannot measure carrier frequency. See the
 [controlled comparison and hardware checks](docs/bench-tests.md#ir49-comparison).
 
-Start requires Main, participant guns and both targets on 4.12 with confirmed
+Start requires Main, participant guns and both targets to meet their compatibility floors with confirmed
 settings.
 The laptop/app selects all online guns, including unready ones, and sends that
 exact mask. Main rejects the whole start
@@ -266,7 +269,7 @@ left, home Wi-Fi at top right, hosting gun Wi-Fi at bottom right, and an ongoing
 game wheel or idle dot at bottom left. The wheel freezes during global pause.
 Menus show Start or Stop, never both, and only a valid Pause or Resume. Game-state
 changes close a pending menu to avoid turning an old selection into another action.
-Only Main joins home Wi-Fi. 4.6 remembers its verified access-point BSSID/channel
+Outside OTA maintenance, only Main joins home Wi-Fi. 4.6 remembers its verified access-point BSSID/channel
 in the configuration journal and reconnects after reboot without scanning or
 retuning an active arena. First connect in the lobby once to populate the cache.
 Scans expire in 8 seconds, association attempts in 15, with 20-second retries.
@@ -274,93 +277,53 @@ A changed router channel still requires stopping the game before retuning.
 
 ## Update equipment
 
-For4.12, select Main to bootstrap `gunOnlyPower412` before receivers, then verify
-its exact image/reboot/full feed. Control17 kind3 changes only a gun; kind1 retains
-kit behavior and kind2 targets. IR14/radio-v5 lengths, pins and configuration
-sizes are unchanged. Played kits require412 for consistent standby/color behavior.
+Updates download directly from the laptop over the configured 2.4-GHz home Wi-Fi,
+up to three receivers at once. Main journals and coordinates entry, then updates
+last; it no longer caches or streams images. Use Device debug → Wi-Fi updates,
+select devices, stop games/testing and confirm stable power. No per-device laptop
+Wi-Fi switching is needed. Routers with client isolation or a blocked laptop
+firewall fail explicitly, without a programming retry or relay fallback.
 
-For 4.11, explicitly include an older Main to bootstrap `deviceTools411`, verify
-its exact build/reboot/full feed, then continue the original selection. Multi-device
-updates stop testing, put supported online targets into low power, update, and
-restore targets to normal power after the flash settles. Guns, including Main,
-keep their explicit power setting. Older receivers can enter standby
-only after their upgrade. Unavailable boards are listed, not claimed changed.
-An ambiguous power reply stops the batch without repeating that command.
+Gun4.16 and target4.14 remove the temporary relay after the complete24-board
+inventory's migration. Their gameplay floors remain412. A gun-only update does
+not require unchanged targets to share its release number. Older boards below413
+need checked USB installation first; preserved v5 discovery still identifies them.
 
-For 4.10, include Main explicitly to bootstrap `mainLease410` and
-`lowPowerControl410`, then require its exact reboot/build and fresh full feed
-before receivers. All played kits need 410; IR14, decoder modes and persistent
-identity/profile sizes are unchanged. Old discovery/OTA remains available.
+Keep devices in confirmed standby during maintenance. Wi-Fi/API stays awake;
+this is not deep sleep or a measured battery-life guarantee. Sleeping followers
+cannot self-elect, and standby fixes the arena channel. Main can reconnect only
+to its cached home AP on that channel; wake it explicitly if new discovery is
+needed. A former Main releases home LAN without changing the cached channel.
 
-For 4.9, explicitly include Main once to bootstrap `irTiming49`, verify its
-exact image/reboot and fresh full feed, then update the selected receivers.
-Saved rules default to Standard; decoder options require complete 409 kits.
-Before reverting to 4.8, Apply Standard to both current/default rules and finish
-any pairing transaction. 4.8 cannot read a nonzero decoder byte. Never erase
-identity/pairing/configuration to downgrade. Builds are prepared, not field-tested.
+Each job requires exact role/ID/Main-generation binding, authenticated full MD5
+and size, a persisted reboot token and fresh nonce-bound build identity. Stop
+prevents new dispatches but never cuts a flash. Main additionally needs fresh
+full monitoring with12422 free bytes and a6166-byte block. The6000-byte reserve,
+512-byte response allowance and static firmware budgets are unchanged.
+Unknown outcomes remain unknown; only explicitly untouched RAM rejections may
+wait/retry within30 seconds. Never repeat an ambiguous programming request.
 
-4.8 expands gameplay compatibility: every played gun/front/back kit
-must be on 408. Select Main in the batch so its `arena15V1` decoder
-upgrades first; old boards still use the preserved discovery/OTA envelope for
-updating. No old-game transmit fallbacks or 32-bit IR decoder remain. Saved
-identities, profiles, pairings and history are preserved. Stats are bundled;
-RGB/credit stop after scoped ACKs; state rides the slower heartbeat. See the
-[current packet layouts](docs/protocol.md#current-48-contract).
-The scoped-telemetry hotfix reports paired targets through their gun, ACKs
-unchanged metadata instead of refreshing it, and groups slower health samples.
-Heartbeat remains 500 ms in-game / one second in the lobby. Its quiet match
-budget is 680 ESP-NOW packets/minute per kit, excluding events and network
-overhead—not a hardware measurement. Include Main to bootstrap its
-`scopedTelemetryV1` decoder before receivers, including older 407 builds.
-
-For initial installation or validated recovery, use data USB for the gun or
-target. Connect
-one board at a time, close serial monitors and use stable power:
+For initial installation or validated recovery, connect exactly one board's data
+USB, close serial monitors and use stable power. Both target positions use the
+same normal target image. Build once after source changes and reuse it:
 
 ```sh
+make test
+uv run pio run
 uv run pio device list
 uv run python scripts/flash_checked.py --port YOUR_PORT --role gun
-# For a target instead:
+# Target instead:
 uv run python scripts/flash_checked.py --port YOUR_PORT --role target
 ```
 
-Build once after code changes; reuse the image for each board. The uploader
-saves a private configuration checkpoint and verifies it before normal boot.
-Wait for `stage: complete` before swapping. Do not add another serial reset or
-EEPROM read afterward. [Upload and recovery instructions](docs/maintenance.md).
-
-After that, use **Device debug → Wi-Fi updates** on the laptop. Connect to Main
-by USB, its AP, or home LAN; stop games and select guns, targets or both.
-The laptop caches role images on Main once. Receivers pull them sequentially
-from Main's AP, then reboot; a compatible Main updates itself last. For an older
-Main, include it in the selection: the batch upgrades Main first, verifies its
-reboot and full monitoring feed, then continues the originally selected receivers.
-Receiver-only selection cannot bootstrap an older Main; include Main explicitly.
-The first policy migration advances Main's generation once. Success requires
-the same host, matching flash/job token and expected firmware; an unrelated
-Main change is not accepted. For the 4.4 IR change, update targets first, then
-guns (Main last). Updated targets still receive 4.3 IR during this transition;
-4.3 targets cannot receive 4.4's shorter frames. Complete every gun/front/back
-kit before starting a 4.4 game. No identity, radio format or settings migration
-is needed. See [the exact IR format](docs/protocol.md#ir-hits-and-scores).
-No per-device laptop Wi-Fi switching. Failures stop the queue and have
-clickable error details.
-The Android app controls games; firmware-file uploads run on the laptop.
-For 4.5, include an older Main in the selection. It updates first to install
-the repaired TCP image streamer; then the original receivers update sequentially.
-This does not advance generation or erase identity/pairing. Later batches skip
-exactly matching builds and keep a compatible Main last. No gun/target may be
-left on an older version within a kit used for a new 4.5 game.
-Guns and targets skip only after a fresh, matching version/build fingerprint;
-version labels alone cannot distinguish older hotfixes. Target build verification
-needs the new 4.4 Main capability; include Main once if it needs that upgrade.
-The batch then verifies the original targets without flashing ones already current.
-Main relays its exact running gun image
-directly when it matches, or reuses a verified role cache across batches.
-The console separates cache copying from flashing and reports KB/s and remaining
-time. Older Main builds need one selected Main upgrade to enable these checks.
-Configuration is protected by board-bound A/B records; an EEPROM-only restore
-is not authoritative. See the recovery instructions before changing flash sectors.
+Require exit0 and `stage: complete` before swapping. Known-board recovery also
+requires `--expected-id ID`. Never upload an initializer, rename physical IDs,
+format unknown storage or add a post-boot serial reset/readback. Main needs valid
+mounted journal storage; an unavailable mount requires inspection, not formatting.
+The uploader verifies the image and preserved configuration in the bootloader
+before boot, then observes one startup on the same serial handle.
+[Upload and recovery instructions](docs/maintenance.md).
+The Android app controls games; firmware uploads run on the laptop.
 
 ## Equipment roster
 

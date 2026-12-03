@@ -51,7 +51,7 @@ int main(){setup();assert(wakeGunFromButtons()==AckOk41&&commits==1&&hardware==1
 }
 `);
  const gun=readFileSync('gun/gun.ino','utf8');
- assert.match(gun,/networkRoutes\.service\(radio, fieldConsole\.role,\s*fieldConsole\.power410\.on \|\| started/);
+ assert.match(gun,/networkRoutes\.service\(radio, fieldConsole\.role,\s*fieldConsole\.power410\.on/); // Standby fixes the arena channel.
  const wake=block(gun,'bool handleWakeHold()');assert.match(wake,/blueButtonPressed\(\)/);assert.doesNotMatch(wake,/analogRead|radio\.send|requestPacked/);
 });
 function compile(name,input){mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/'+name,'-'],{input});execFileSync('.build/'+name);}
@@ -182,27 +182,25 @@ const int led=15,laser=14;int blue=0,aim=1,starts=0,stops=0;std::function<void()
 void digitalWrite(int pin,int level){assert(pin==led||pin==laser);(pin==led?blue:aim)=level;}
 struct Ticker{void attach_ms(uint16_t,std::function<void()> callback){tick=callback;++starts;}void detach(){tick=nullptr;++stops;}};
 namespace lasergame{${timer}}
-struct Power{bool on=false;};struct Cache{bool active=false,receiving=false;bool busy()const{return active;}};
-struct{Power power410;Cache cache;uint32_t relayToken=0;uint8_t relayState=0;bool relaySelf=false;}fieldConsole;
+struct Power{bool on=false;};struct{Power power410;}fieldConsole;
 struct{bool lowPower=false;}connection;struct{void clear(){}}soundQueue41;struct{void block(){}}triggerGate42;
 struct{bool lit=true;void noBacklight(){lit=false;}void backlight(){lit=true;}}lcd;
 struct{bool sleeping=false;void sleep(){sleeping=true;}void wakeUp(){sleeping=false;}void volume(int level){assert(level==22);}}myDFPlayer;
 int volume=22;bool needRefreshAll=false;void serviceDisplay41(){}
 ${block(runtime,'void gunPowerHardware410(')}
 ${block(gun,'void gererAttenteDeConnexion(')}
-${block(gun,'bool showTransferStatus(')}
 int main(){
  lasergame::blueUpdate49().start(led,100);assert(starts==1);tick();assert(blue);
  fieldConsole.power410.on=true;gunPowerHardware410();assert(blue==HIGH&&!aim&&!lcd.lit&&myDFPlayer.sleeping&&connection.lowPower&&!tick&&stops==1);
- for(int i=0;i<100;i++){gererAttenteDeConnexion();assert(blue==HIGH);assert(!showTransferStatus());assert(blue==HIGH&&!lcd.lit);}
- fieldConsole.cache.active=fieldConsole.cache.receiving=true;for(int i=0;i<100;i++){assert(showTransferStatus());assert(starts==2&&!lcd.lit);tick();assert(blue==HIGH);tick();assert(blue==LOW);gererAttenteDeConnexion();assert(blue==LOW);}
+ for(int i=0;i<100;i++){gererAttenteDeConnexion();assert(blue==HIGH&&!lcd.lit);}
+ lasergame::blueUpdate49().start(led,100);for(int i=0;i<100;i++){assert(starts==2&&!lcd.lit);tick();assert(blue==HIGH);tick();assert(blue==LOW);gererAttenteDeConnexion();assert(blue==LOW);}
  lasergame::blueUpdate49().start(led,800);assert(starts==3&&!blue);tick();assert(blue);lasergame::blueUpdate49().start(led,100);assert(starts==4&&!blue);
  lasergame::blueUpdate49().stop();assert(blue==HIGH&&!tick&&!lcd.lit);
- fieldConsole.cache.active=fieldConsole.cache.receiving=false;fieldConsole.power410.on=false;gunPowerHardware410();assert(blue==LOW&&lcd.lit&&!myDFPlayer.sleeping&&!connection.lowPower&&needRefreshAll);
- gererAttenteDeConnexion();assert(blue==LOW);fieldConsole.cache.active=fieldConsole.cache.receiving=true;assert(showTransferStatus()&&starts==5);tick();assert(blue==HIGH);tick();assert(blue==LOW);
+ fieldConsole.power410.on=false;gunPowerHardware410();assert(blue==LOW&&lcd.lit&&!myDFPlayer.sleeping&&!connection.lowPower&&needRefreshAll);
+ gererAttenteDeConnexion();assert(blue==LOW);lasergame::blueUpdate49().start(led,100);assert(starts==5);tick();assert(blue==HIGH);tick();assert(blue==LOW);
 }
 `);
- assert.match(gun,/relayReceiver\.begin\([^;]*"gun", player, led,/);
+ assert.match(gun,/homeReceiver\.begin\([^;]*"gun",\s*player,\s*led,/);
  assert.match(gun,/maintenance\.begin\([^;]*radio\.channel,led\)/);
  const target=readFileSync('plastron/plastron.ino','utf8');
  assert.match(target,/if\(power410\.on\)/);

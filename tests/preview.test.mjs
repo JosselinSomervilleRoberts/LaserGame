@@ -108,7 +108,7 @@ test('Main self-update pauses monitor IO and locks connection changes',async t=>
   for(const path of ['/api/disconnect','/api/connect','/api/control'])assert.equal((await post(url+path,{})).status,409);
   assert.equal(closed,0);
 });
-test('power cleanup and completed-receiver transitions never resume ordinary monitoring mid-batch',async t=>{
+test('parallel waves and completed-receiver transitions never resume ordinary monitoring mid-batch',async t=>{
   let active=false,reads=0;
   const job={state:'power-on',index:0,hostPlayer:5,devices:[{kind:'target',id:17,state:'complete'}]};
   const usb={port:'mock',request:async path=>{++reads;return {status:path==='/api/session'?202:200,text:JSON.stringify({demo:false,protocol:5,hostPlayer:5,devices:[]})};},close(){}};
@@ -116,9 +116,9 @@ test('power cleanup and completed-receiver transitions never resume ordinary mon
   const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:'mock'}],openUsb:()=>usb,makeUpdater:()=>updater}));
   await post(url+'/api/connect',{transport:'usb',port:'mock',password:'test-password',confirmReset:true});
   await post(url+'/api/ota/fleet',{confirmed:true,keys:['target:17']});const before=reads;
-  for(const state of ['stopping-test','power-on','power-off','uploading','verifying']){
+  for(const state of ['preparing','uploading','verifying']){
     job.state=state;
-    for(let client=0;client<3;++client){const reply=await fetch(url+'/api/devices');assert.equal(reply.status,503);assert.equal((await reply.json()).error.code,'UPDATE_PREPARING');}
+    for(let client=0;client<3;++client){const reply=await fetch(url+'/api/devices');assert.equal(reply.status,503);assert.equal((await reply.json()).error.code,'RECEIVER_UPDATING');}
     assert.equal(reads,before,'Ordinary monitor clients must not compete with update-owned reads');
   }
   active=false;job.state='complete';assert.equal((await fetch(url+'/api/devices')).status,200);assert.equal(reads,before+1);

@@ -23,7 +23,7 @@ using lasergame::GameDescriptor42;using lasergame::Fleet;using lasergame::Mac;
 using lasergame::Packet;using lasergame::RuntimeState42;using lasergame::EpochClock;
 using lasergame::Scores;using lasergame::Device;using lasergame::gunMac;
 struct {GameDescriptor42 descriptor42;lasergame::StartJob44 startJob44;Fleet fleet;struct{struct{Packet packet;}items[9];}commands;struct{bool busy()const{return false;}}cache;
-  uint32_t relayToken=0;uint8_t relayState=0;struct{uint32_t generation=7;}role;}fieldConsole;
+  bool updateBusy()const{return false;}struct{uint32_t generation=7;}role;}fieldConsole;
 struct {void send(const Mac&,const Packet&){}void broadcast(const Packet&){}}radio;
 bool started=false,admin=true;uint8_t player=1,descriptorPart42=0,descriptorPullPeer42=0,minimumClockEpoch42=0;
 uint32_t descriptorAt42=0,descriptorRequestAt42=0,descriptorPullAt42=0,shotsRequestAt42=0;

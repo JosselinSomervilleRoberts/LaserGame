@@ -107,73 +107,52 @@ before starting a new game. Existing 3.x equipment needs
 this one USB migration. The old ArduinoOTA tools remain available for recovery
 on their original maintenance networks; the new relay does not pretend old
 firmware understands receiver pull.
-For 4.3 to 4.4, use the normal Wi-Fi relay with games stopped: targets first,
-then guns, Main last. New targets temporarily receive both 4.3 and 4.4 IR;
-old targets cannot decode the shorter frame. Pairing identities are unchanged.
+Older4.3–4.12 boards need the normal checked USB image before direct home OTA.
+Discovery identifies them without claiming that they understand the new pull.
+Pairing identities are preserved; complete each kit before playing.
 A first gun migration ends an incompatible legacy round; ordinary updates of
 current firmware do not erase its running-round flag. A truly blank/replacement
 board requires separate, explicitly authorized identity provisioning.
 
-## Subsequent fleet updates
+## Direct home Wi-Fi OTA
 
-Current4.12 images also require `otaLifecycleV1` on an explicitly selected Main.
-This hotfix keeps socket expiry enabled for ordinary/deferred replies, retains
-partial writes and releases completed image files promptly. The12422-byte dispatch
-guard and6000-byte network reserve remain unchanged. Before/after/rejection memory
-observations are retained in each laptop OTA row; a passing build is not live batch
-acceptance. Install Main first when the marker is missing, with exact build/reboot
-and fresh full-feed verification. Never add an unselected Main or bypass low RAM.
+Current releases are gun416 and target414; gameplay floors are independently412.
+The temporary Main cache/relay transport and its UI option are removed after the
+complete physical inventory's413 migration. Older boards need checked USB first.
+No initializer, pairing reset, storage format or unselected Main is added.
 
-4.11 requires an explicitly selected older Main to install `deviceTools411`
-before receivers. Multi-device batches stop testing and use low power on supported
-online targets only, then restore target normal power after all flash work settles.
-Guns, including Main, retain their explicit power setting. Old boards
-cannot enter standby until upgraded. Lost replies stop without command replay;
-incomplete restoration is visible. Blue fast OTA blinking overrides low-power blue.
-Target standby blanks the strip, holds red/green and keeps blue on. Sleeping
-targets report directly so a normal-power owner cannot hide their presence.
+Keep equipment in confirmed standby with stable power. Main/API remains awake;
+sleeping followers do not elect themselves. Standby fixes the arena channel and
+permits only Main's known same-channel home reconnect. Wake Main explicitly for
+new discovery if its router moved. Low power is not deep sleep or a battery sensor.
 
-1. Build the normal gun/target images.
-2. Connect the laptop console to Main through USB, its AP, or home LAN.
-3. Stop games. Open Device debug → Wi-Fi updates; select devices and confirm power.
-4. The laptop sends each role image once to Main's flash cache.
-5. Each receiver joins Main's AP, pulls its authenticated job image into OTA
-   staging, verifies its digest and reboots. Main goes last after bootstrap.
-6. Fresh firmware/job reports confirm success; Main also needs a fresh full feed.
-   A failure stops remaining jobs;
-   click the failed row for details. Do not retry an ambiguous upload blindly.
+Select equipment in Device debug → Wi-Fi updates. Main and laptop must share the
+configured2.4-GHz home subnet. Receivers stop IR/ESP-NOW, join home with DHCP and
+pull password/token/role/ID/Main-generation-bound immutable images from the laptop,
+at most three at once. No laptop Wi-Fi switching or internet is required.
+After staging exact size/full MD5, each board journals its flash token and reboots.
+Fresh reboot/token/version and nonce-bound build identity precede the next wave.
+Main updates last and also needs exact running MD5/size plus fresh full monitoring
+with12422 free bytes and a6166-byte block. The6000-byte reserve is unchanged.
 
-No buttons, exposed GPIO or per-target laptop Wi-Fi switching are needed.
-For a pre-4.3 Main, include Main in the selection. The batch upgrades Main first,
-verifies its exact token/firmware and full-feed recovery, then continues the
-original receivers. It never adds an unselected Main. Future compatible batches
-keep Main last. A passing SHA-bound memory-budget report is required before
-Wi-Fi or checked USB uploads; rebuilding cannot bypass the static DRAM limit.
-The phone app handles games; builds/image uploads run on the laptop.
-During a Wi-Fi transfer, the receiver's blue connection LED blinks. Main shows
-`Receive`, `Send T<ID>` or `Reboot T<ID>` with progress on its LCD. USB bootloader
-uploads show progress on the laptop, not through application-controlled LEDs.
-Keep batteries charged and USB recovery available. Never remove power during
-flash programming. ESP8266 OTA is staging plus bootloader copy, not A/B rollback.
+Stop bars future dispatches; already dispatched flashes settle. Lost replies and
+uncertain outcomes are never automatically repeated. Only an explicit untouched
+RAM rejection may wait within30 seconds after scope verification. Main's post-boot
+RAM/full-feed acceptance also waits read-only within30 seconds, without reflashing.
+Blue fast OTA blink overrides standby blue, then restores it. Power settings,
+owner/sibling/full pairing tokens, factory identities, scores and history survive.
 
-Flash layout: application/staging below 0x200000; cache 0x200000..0x3f8000;
-EEPROM mirror remains 0x3fb000; SDK/RF sectors above. Configuration banks A/B
-use 0x3f8000 and 0x3fa000; cache ends exclusively before A. Cache mounts without autoformat.
-The legacy 0x3f9000 sector is preserved, not included in the cache.
-Only verified completely erased storage may be initialized. Unknown non-empty
-storage is rejected. Images are limited to 900,000 bytes per role, with cache
-and SDK staging checks. Job phase boundaries are journaled, not byte ticks.
+Gun and target release numbers do not need to match. Only incompatible behaviour
+raises their separate gameplay floors. For a gun-only change, select Guns and leave
+unchanged targets alone. The Android app handles games; firmware uploads run on
+the laptop. Initial installs/recovery use the checked single-handle USB procedure.
 
-Configuration commits validate factory binding, immutable identity, generation
-and CRCs, write/verify the inactive bank with a final commit marker, then replace
-the mirror. The active copy is never erased. Boot restores an interrupted mirror
-before reading identity. Guns store 1152 bytes; targets remain 256, and old
-256/768-byte gun records migrate without moving legacy audio/identity/score bytes.
-Unknown non-empty banks are not formatted. If the very first ownership write
-is interrupted, the original mirror remains intact but writes are blocked until
-inspection. A valid owned bank permits recovery of an interrupted inactive bank.
-This protects configuration, not firmware rollback. Host fault-injection tests
-do not substitute for power/RF acceptance on the actual equipment.
+LittleFS remains at0x200000..0x3f8000 for journals/results; old verified image files
+may remain unused and are not erased. Mounts never autoformat. Unknown/unmounted
+storage blocks dispatch and requires inspection. Gun EEPROM remains1152 bytes,
+targets256; mirror0x3fb000, factory-bound A/B0x3f8000/0x3fa000 and legacy0x3f9000
+are preserved. Boot recovery uses the highest complete verified journal, not an
+EEPROM-only restore. OTA staging is not an A/B firmware rollback guarantee.
 
 ## Diagnostics
 

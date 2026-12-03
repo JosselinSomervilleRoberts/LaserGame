@@ -93,26 +93,23 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
   const command=path==='/api/command'&&method==='POST'?decodeCommand(body):null;
   if(command?.version>=3&&config.mainPlayer!==undefined&&(command.mainPlayer!==config.mainPlayer||command.mainTerm!==config.mainTerm))
     throw new ConnectionError('SOURCE_CHANGED','Main changed before dispatch; nothing was sent');
-  const imageBegin=method==='POST'&&path==='/api/image'&&config.password&&new URLSearchParams(body).has('kind');
-  const cacheWrite=method==='POST'&&config.password&&['/api/image','/api/chunk','/api/blob'].includes(path);
-  if(cacheWrite){
-    // One minimal, non-pooled TCP transaction per committed chunk. No chunked
+  if(method==='POST'&&config.password&&path==='/api/home'){
+    // One minimal, non-pooled TCP transaction per private write. No chunked
     // request framing, compression negotiation or implicit socket reuse.
     const bytes=Buffer.isBuffer(body)?body:Buffer.from(body??'');
     try{return await new Promise((resolve,reject)=>{
-      const request=httpRequest(config.origin+path,{method:'POST',agent:false,signal:AbortSignal.timeout(imageBegin?30000:12000),headers:{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64'),'X-LaserGame-Control':'1','Content-Type':'application/x-www-form-urlencoded',...headers,'Content-Length':String(bytes.length),Connection:'close'}},response=>{
+      const request=httpRequest(config.origin+path,{method:'POST',agent:false,signal:AbortSignal.timeout(3000),headers:{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64'),'X-LaserGame-Control':'1','Content-Type':'application/x-www-form-urlencoded',...headers,'Content-Length':String(bytes.length),Connection:'close'}},response=>{
         const chunks=[];let length=0;
-        response.on('data',chunk=>{length+=chunk.length;if(length>65536){response.destroy();reject(new ConnectionError('RESPONSE_TOO_LARGE','Cache reply exceeds 64 KB'));return;}chunks.push(chunk);});
-        response.on('error',reject);response.on('aborted',()=>reject(new Error('Cache reply interrupted')));
+        response.on('data',chunk=>{length+=chunk.length;if(length>65536){response.destroy();reject(new ConnectionError('RESPONSE_TOO_LARGE','Update reply exceeds 64 KB'));return;}chunks.push(chunk);});
+        response.on('error',reject);response.on('aborted',()=>reject(new Error('Update reply interrupted')));
         response.on('end',()=>resolve({status:response.statusCode,text:Buffer.concat(chunks).toString('utf8')}));
       });
       request.on('socket',socket=>socket.setNoDelay(true));request.on('error',reject);request.end(bytes);
-    });}catch(error){if(imageBegin&&error.name==='AbortError')throw new ConnectionError('CACHE_TIMEOUT','Main cache initialization timed out; no request was repeated');throw transportError(error);}
+    });}catch(error){throw transportError(error);}
   }
   try {
-    response=await fetch(config.origin+path,{method,redirect:'error',signal:AbortSignal.timeout(command?7000:imageBegin?30000:cacheWrite?12000:['/api/monitor','/api/devices','/api/result'].includes(path)?8000:3000),headers:{...(config.password?{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64')}:{}),...(method==='POST'?{'Content-Type':command?CONTROL_MIME:'application/x-www-form-urlencoded','X-LaserGame-Control':'1'}:{}),...headers},body});
+    response=await fetch(config.origin+path,{method,redirect:'error',signal:AbortSignal.timeout(command?7000:['/api/monitor','/api/devices','/api/result'].includes(path)?8000:3000),headers:{...(config.password?{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64')}:{}),...(method==='POST'?{'Content-Type':command?CONTROL_MIME:'application/x-www-form-urlencoded','X-LaserGame-Control':'1'}:{}),...headers},body});
   } catch(error) {
-    if(imageBegin&&['TimeoutError','AbortError'].includes(error.name))throw new ConnectionError('CACHE_TIMEOUT','Main did not finish cache initialization within 30 seconds. The request was not repeated; inspect Main before retrying.');
     throw transportError(error);
   }
   if(command){

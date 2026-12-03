@@ -1,4 +1,43 @@
-# Game API · 4.12
+# Game API · gun 4.16 / target 4.14
+
+Home OTA is direct-only. Main journals at most three receiver jobs but never
+stores/streams their images. Gun/target release labels are independent; both
+gameplay floors remain412. Boards below413 need checked USB first.
+
+Private POST `/api/home` takes exactly `kind,id,token,job,scope`. Scope is the
+expected `MainID,generation`; job is seven decimal comma-separated values:
+server IPv4 octets, port, exact image size and role release. Only the same home
+subnet is allowed, never an arbitrary URL/redirect or arena192.168.4/24 endpoint.
+Main requires stopped games/testing, fresh migrated receivers, the12422-byte
+RAM guard and an immutable serviced-loop request before journalling dispatch.
+A lost reply never repeats that dispatch. An explicit503 untouched RAM rejection
+may wait within30 seconds with fresh scope checks; no reserve is lowered.
+
+Private GET `/api/home?t=TOKEN` is at most512 bytes. State1/2 is pending/dispatched,
+4 failed/interrupted,5 matching reboot/version with fresh presence. A nonce-bound
+build identity is still required. POST `action=cancel,token` can cancel only a
+never-sent job. Both Main and laptop journals retain interruptions, never replay.
+
+GET `/api/ota` gives Main/generation, running full MD5/size, last flash token,
+self identity, journal readiness and heap/maxBlock/monitorBytes, below512 bytes.
+The read-only `/api/relay` compatibility name contains empty legacy slots; it
+cannot cache, dispatch or serve an image. All old image/chunk/blob/dispatch/pull
+routes are removed. Packed LGM5's historical cache/relay slots remain zero.
+
+Laptop `/api/ota/fleet` uses home transport only. It serves authenticated immutable
+images on a private LAN port, while UI/control endpoints remain loopback-only.
+Up to three downloads settle before build verification and the next wave. Main
+goes last and must prove exact image/reboot and fresh full feed with12422 heap /
+6166 block; transient post-boot RAM waits read-only for at most30 seconds.
+Power settings, pairings, identities, scores and history are not reset by OTA.
+Standby fixes the arena channel; a cached same-channel home reconnect remains
+possible. Blue OTA blinking temporarily overrides the standby indication.
+
+## Historical notes through 4.12
+
+The following relay tiers describe removed transport, not current instructions.
+Their retained-write/native15-second TCP protections still apply to current
+packed/status/deferred responses. Checked USB and direct-job recovery remain.
 
 The `otaLifecycleV1` Main hotfix retains native15-second TCP inactivity limits
 when ESPAsyncWebServer resets them to zero. Relay status and deferred write
@@ -441,7 +480,7 @@ membership makes totals unknown. Zero/unknown shots have no accuracy percentage.
 Graphs cannot reconstruct periods when no console was recording and do not
 change scoring, winners, game descriptors or firmware communication.
 
-## Update recovery controls
+## Historical relay recovery controls
 
 `metadataReconcile410:true` identifies bounded refresh after explicit update
 synchronization. Main sends three paced Main-claim/read-only-154 pairs in the

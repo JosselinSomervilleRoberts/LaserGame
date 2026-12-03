@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "compactMonitor": true,
   "controlVersion": 4,
-  "firmware": "4.12",
+  "firmware": "4.16",
   "demo": false,
   "hostPlayer": 9,
   "mainPlayer": 9,
@@ -38,18 +38,18 @@
   "authMode": "wifi",
   "usbApiVersion": 1,
   "relay": {
-    "token": 16777215,
-    "state": 5,
-    "sent": 900000,
-    "bytes": 900000,
-    "error": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+    "token": 0,
+    "state": 0,
+    "sent": 0,
+    "bytes": 0,
+    "error": ""
   },
   "cache": {
     "receiving": false,
     "initializing": false,
-    "received": 4294967295,
-    "total": 4294967295,
-    "error": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    "received": 0,
+    "total": 0,
+    "error": ""
   },
   "match": 65535,
   "meta": {

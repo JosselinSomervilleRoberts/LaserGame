@@ -102,9 +102,9 @@ struct{size_t heap=30000;size_t getFreeHeap()const{return heap;}}ESP;
 bool leaseBusy=false;struct SnapshotResponse{static bool largeBusy(){return leaseBusy;}};
 std::vector<uint8_t> base;
 struct Context{
- ArenaSettings arena;GameDescriptor42 descriptor42;Fleet fleet;struct{struct{Packet packet;}items[kPlayers];}commands;struct{bool mounted=true,busyFlag=false;bool busy()const{return busyFlag;}}cache;
+ ArenaSettings arena;GameDescriptor42 descriptor42;Fleet fleet;struct{struct{Packet packet;}items[kPlayers];}commands;bool storageMounted=true,updateActive=false;
  bool serializeOkay=true;
- void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;bool httpWriteRunning=false;bool relayBusy()const{return false;}
+ void* pendingHttpWrite=nullptr;bool httpWriteRunning=false;bool updateBusy()const{return updateActive;}
  ${block('  class ResultPrint42:')};
  ${fields}
  void setResultError43(const char* value){resultError42=value;}
@@ -127,7 +127,7 @@ int main(int argc,char** argv){assert(argc==2);std::ifstream input(argv[1]);std:
  for(uint32_t now=15000;c.resultPending42&&now<15100;++now)c.serviceResult42(now);assert(!c.resultPending42&&writes==chunks&&biggestWrite<=512);File committed=LittleFS.open("/lg-result.bin","r");assert(Context::validResult42(committed));auto saved=committed.node->bytes;
  ArenaSettings profile;assert(profile.decode(saved.data()+saved.size()-kProfileBytes48-4,kProfileBytes48));assert(!strcmp(profile.playerName(1),"MICHAEL"));c.captureResult42(5000);c.serviceResult42(9000);assert(writes==chunks);
  Context reboot;configure(reboot,0x0900000001000001ULL);reboot.serviceResult42(10000);assert(writes==chunks&&!reboot.resultPending42);
- Context unavailable;configure(unavailable,0x0900000001000002ULL);unavailable.cache.mounted=false;unavailable.captureResult42(1000);unavailable.serviceResult42(15000);assert(!unavailable.resultPending42&&writes==chunks&&LittleFS.files["/lg-result.bin"]->bytes==saved);
+ Context unavailable;configure(unavailable,0x0900000001000002ULL);unavailable.storageMounted=false;unavailable.captureResult42(1000);unavailable.serviceResult42(15000);assert(!unavailable.resultPending42&&writes==chunks&&LittleFS.files["/lg-result.bin"]->bytes==saved);
  Context interrupted;configure(interrupted,0x0900000001000002ULL);interrupted.captureResult42(1000);failWrite=true;interrupted.serviceResult42(15000);failWrite=false;assert(!interrupted.resultPending42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
  Context renameFailure;configure(renameFailure,0x0900000001000003ULL);renameFailure.captureResult42(1000);LittleFS.failRename=true;for(uint32_t now=15000;renameFailure.resultPending42&&now<15100;++now)renameFailure.serviceResult42(now);LittleFS.failRename=false;assert(!renameFailure.resultPending42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
  for(unsigned failure=0;failure<6;++failure){Context blocked;configure(blocked,0x0900000001000010ULL+failure);
@@ -137,7 +137,7 @@ int main(int argc,char** argv){assert(argc==2);std::ifstream input(argv[1]);std:
    assert(!blocked.resultPending42&&!blocked.resultArena42&&LittleFS.files["/lg-result.bin"]->bytes==saved);
    assert(blocked.arena.setPlayerName(1,"LATE"));blocked.captureResult42(3100);assert(!blocked.resultPending42); // Failed freeze never fabricates a later end profile.
  }
- {Context blocked;configure(blocked,0x0900000001000020ULL);blocked.cache.busyFlag=true;const uint32_t at=UINT32_MAX-100;blocked.captureResult42(at);blocked.serviceResult42(at+29999);assert(blocked.resultPending42);blocked.serviceResult42(at+30000);assert(!blocked.resultPending42&&!blocked.resultArena42);}
+ {Context blocked;configure(blocked,0x0900000001000020ULL);blocked.updateActive=true;const uint32_t at=UINT32_MAX-100;blocked.captureResult42(at);blocked.serviceResult42(at+29999);assert(blocked.resultPending42);blocked.serviceResult42(at+30000);assert(!blocked.resultPending42&&!blocked.resultArena42);}
  {Context blocked;configure(blocked,0x0900000001000021ULL);leaseBusy=true;blocked.captureResult42(1000);blocked.serviceResult42(15000);assert(blocked.resultPending42);blocked.serviceResult42(31000);leaseBusy=false;assert(!blocked.resultPending42&&!blocked.resultArena42);}
  {Context destroyed;configure(destroyed,0x0900000001000030ULL);destroyed.captureResult42(1000);assert(outstanding()==1);}
  assert(outstanding()==0&&wrongDeletes==0);
