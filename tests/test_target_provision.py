@@ -43,6 +43,36 @@ class Flash:
         return 0
 
 class ProvisionTests(unittest.TestCase):
+    def test_small_configuration_writes_verify_via_aligned_sector_reads(self):
+        class SectorOnlyFlash(Flash):
+            def read_flash(self, address, size):
+                if address % 4096 or size != 4096:
+                    raise OSError("Short unaligned readback frame")
+                return super().read_flash(address, size)
+        for address, payload in ((0x3f8000, b"LGCF"),
+                                 (0x3f8020, uploader.target_provision_config(PLAN)),
+                                 (0x3f801c, b"WIT1")):
+            flash = SectorOnlyFlash()
+            uploader.spi_program(flash, address, payload)
+            at = address - 0x3f8000
+            self.assertEqual(bytes(flash.blocks[0x3f8000][at:at+len(payload)]), payload)
+            self.assertEqual(flash.events[-1], ('read', 0x3f8000, 4096))
+
+    def test_write_verifier_rejects_cross_sector_ranges_before_programming(self):
+        flash = Flash()
+        with self.assertRaises(ValueError):
+            uploader.spi_program(flash, 0x3f8ffc, b"12345678")
+        self.assertEqual(flash.writes, 0)
+
+    def test_short_sector_readback_stops_without_repeating_the_write(self):
+        flash = Flash()
+        read = flash.read_flash
+        flash.read_flash = lambda address, size: read(address, size)[:-1]
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            uploader.spi_program(flash, 0x3f8000, b"LGCF")
+        self.assertEqual(flash.writes, 1)
+        self.assertFalse(any(event[0] == 'erase' for event in flash.events))
+
     def test_checkpoint_bound_unused_padding_is_preserved_without_weakening_blank_guards(self):
         flash = Flash(); flash.blocks[0x3fb000][167] = flash.blocks[0x3fb000][177] = 64
         before = flash.read_flash(0x3fb000, 4096)
@@ -53,7 +83,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(after[96:232], before[96:232]); self.assertEqual(after[256:], before[256:])
         self.assertEqual(bytes(flash.blocks[0x3f8000][32+96:32+232]), before[96:232])
         self.assertEqual(uploader.inspect_config(after,'target')['id'], 21)
-        for offset in (0, 32, 76, 232, 250):
+        for offset in (0, 32, 76, 96, 115, 116, 135, 232, 250):
             rejected = Flash(); rejected.blocks[0x3fb000][offset] = 64
             data = rejected.read_flash(0x3fb000,4096); exact = {**PLAN,'checkpointSha256':hashlib.sha256(data).hexdigest()}
             with self.assertRaises(ValueError): uploader.provision_blank_target(rejected,data,PLAN['factory'],exact,lambda *_:None)

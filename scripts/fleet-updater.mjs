@@ -4,6 +4,7 @@ import {createHash,randomInt} from 'node:crypto';
 import {planUpdates,canUpdate} from '../web/updates.mjs';
 import {requestHost,ConnectionError} from './real-source.mjs';
 import {firmwareImage,configuredPassword} from './ota-source.mjs';
+import {namedCommand,decodeCommand,CONTROL_MIME} from '../web/control-wire.mjs';
 
 function hostFirmware(data){
   const device=data.devices?.find(d=>d.kind==='gun'&&d.id===data.hostPlayer);
@@ -229,6 +230,86 @@ export class FleetUpdater {
     }
     return data;
   }
+  powerScope411(data){
+    if(data.hostPlayer!==this.job.hostPlayer||data.mainPlayer!==this.job.hostPlayer||data.mainTerm!==this.job.term)
+      throw new ConnectionError('SOURCE_CHANGED','Main changed during update power control; no command repeated');
+    const game=readyGameScope(data),previous=this.job.powerGame411;
+    if(game&&!game.ended||data.devices?.some(d=>d.kind==='gun'&&d.online&&d.playing)||
+       previous&&(!game||game.id!==previous.id||game.ended!==previous.ended))
+      throw new ConnectionError('SOURCE_CHANGED','Game changed during update power control; no command repeated');
+    if(!previous&&game)this.job.powerGame411=game;
+    return data;
+  }
+  async updateControl411(kind,enabled,device=null,cleanup=false){
+    this.checkOpen();if(!cleanup)this.checkStop();
+    const requestId=randomInt(1,0xffffffff),bytes=namedCommand(kind,{version:4,mainPlayer:this.job.hostPlayer,mainTerm:this.job.term,
+      requestId,enabled,...(device?{deviceKind:device.kind,deviceId:device.id}:{})}),command=decodeCommand(bytes);
+    const response=await this.request({},'/api/command',{method:'POST',body:bytes,headers:{'Content-Type':CONTROL_MIME}});
+    let ack;try{ack=JSON.parse(response.text);}catch{throw new ConnectionError('UPDATE_POWER_UNCONFIRMED','Power command reply was unreadable; no command repeated');}
+    const bound=ack.version===4&&ack.requestId===command.requestId&&ack.status===response.status;
+    if(!bound||response.status!==200||ack.code!==0||!Number.isInteger(ack.revision)||ack.revision<1||ack.revision>0xffffff){
+      const error=new ConnectionError('UPDATE_POWER_UNCONFIRMED','Update power control was not fully acknowledged; no command repeated');
+      throw error;
+    }
+    return ack;
+  }
+  async confirmedPower411(keys,enabled,cleanup=false){
+    const deadline=this.now()+5000;
+    for(let attempt=0;attempt<11;attempt++){
+      this.checkOpen();if(!cleanup)this.checkStop();const data=this.powerScope411(await this.snapshot());
+      if(keys.every(key=>data.devices.some(d=>d.kind+':'+d.id===key&&d.online&&d.statusFresh!==false&&d.lowPower===enabled)))return data;
+      if(this.now()>=deadline||attempt===10)break;
+      await this.wait(Math.min(500,deadline-this.now()));
+    }
+    throw new ConnectionError('UPDATE_POWER_UNCONFIRMED','Power ACK received, but fresh equipment power reports are incomplete; no command repeated');
+  }
+  async updatePower411(enabled,cleanup=false,only=null){
+    // Automatic OTA standby never changes a gun, including the API Main.
+    if(only&&only.kind!=='target')return;
+    let data=this.powerScope411(await this.snapshot());this.job.power??={};
+    const restoring=cleanup&&!enabled?this.job.power.standbyTargets??[]:[];
+    if(restoring.length){
+      const deadline=this.now()+30000;
+      for(let attempt=0;;++attempt){
+        const missing=restoring.filter(key=>!data.devices.some(d=>d.kind+':'+d.id===key&&d.online&&d.statusFresh!==false&&(d.lowPower===false||d.firmwareCode>=410&&d.controlReady!==false)));
+        if(!missing.length)break;
+        if(attempt>=60||this.now()>=deadline)throw new ConnectionError('UPDATE_POWER_UNCONFIRMED','Normal-power restoration lacks fresh reports for '+missing.join(', '));
+        await this.wait(Math.min(500,deadline-this.now()));this.checkOpen();data=this.powerScope411(await this.snapshot());
+      }
+    }
+    const candidates=data.devices.filter(d=>d.kind==='target'&&d.online&&(!only||d.id===only.id)&&(!restoring.length||restoring.includes(d.kind+':'+d.id)));
+    const eligible=candidates.filter(d=>{
+      const selected=this.job.devices.find(p=>p.kind==='target'&&p.id===d.id);
+      // Old paired builds can disappear when only their target sleeps. Do not
+      // enable standby until an exact current-build skip or verified upgrade.
+      const safeStandby=d.paired===0||d.paired===false||selected?.state==='skipped'||selected?.receiptVerified===true;
+      return d.firmwareCode>=410&&d.statusFresh!==false&&d.controlReady!==false&&(!enabled||safeStandby);
+    });
+    this.job.power.skipped=candidates.filter(d=>!eligible.includes(d)).map(d=>d.kind+':'+d.id);
+    const keys=eligible.map(d=>d.kind+':'+d.id),needed=eligible.filter(d=>d.lowPower!==enabled);
+    const confirmedKeys=restoring.length?restoring:keys;
+    if(enabled)this.job.power.standbyTargets=[...new Set([...(this.job.power.standbyTargets??[]),...keys])];
+    if(!needed.length){if(restoring.length)await this.confirmedPower411(confirmedKeys,false,cleanup);this.job.power[enabled?'onConfirmed':'offConfirmed']=[...new Set([...(this.job.power[enabled?'onConfirmed':'offConfirmed']??[]),...confirmedKeys])];return data;}
+    this.checkOpen();if(!cleanup)this.checkStop();this.job.state=enabled?'power-on':'power-off';
+    for(const device of needed){
+      this.checkOpen();if(!cleanup)this.checkStop();const current=this.powerScope411(await this.snapshot());
+      if(current.devices.some(d=>d.kind===device.kind&&d.id===device.id&&d.online&&d.statusFresh!==false&&d.lowPower===enabled))continue;
+      await this.updateControl411('lowPower',enabled,device,cleanup);
+    }
+    const confirmed=await this.confirmedPower411(confirmedKeys,enabled,cleanup);
+    this.job.power[enabled?'onConfirmed':'offConfirmed']=[...new Set([...(this.job.power[enabled?'onConfirmed':'offConfirmed']??[]),...confirmedKeys])];return confirmed;
+  }
+  async prepareUpdatePower411(report){
+    if(report.deviceTools411!==true)return;
+    const data=this.powerScope411(await this.snapshot());
+    if(data.testMode===true||data.devices.some(d=>d.online&&d.testMode===true)){
+      this.job.state='stopping-test';await this.updateControl411('testMode',false);
+      const fresh=this.powerScope411(await this.snapshot());
+      if(fresh.testMode===true)throw new ConnectionError('UPDATE_TEST_MODE_UNCONFIRMED','Test mode stop has not been confirmed; no receiver dispatched');
+    }
+    this.job.powerReady411=this.job.powerPrepared411=true;
+    if(this.job.autoPower411&&this.job.devices.some(d=>d.state!=='skipped'))await this.updatePower411(true);
+  }
   async start(input){
     if(this.closed||this.active()){if(!this.active())this.password='';throw new ConnectionError('OTA_BUSY','Updater unavailable or already running');}
     this.password='';
@@ -247,18 +328,19 @@ export class FleetUpdater {
       this.password=password;
       if(typeof password!=='string'||!password||password.length>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Configure the private OTA password on this laptop');
       let plan=repair?[{kind:'gun',id:data.mainPlayer}]:recovery!==undefined?[{kind:'gun',id:recovery,recovery:true}]:null;
-      let metadataReconcile410Required=false,deferReconcile410=false;
+      let metadataReconcile410Required=false,deviceTools411Required=false,deferReconcile410=false;
       if(!repair&&recovery===undefined){
         // A selected Main can install the observer fix before unknown receiver
         // metadata is available. Only Main is admitted here; the full original
         // selection must pass strict readiness after its verified reboot.
         ({data}=await this.readyPlan(data,['gun:'+data.mainPlayer],{allowLocalMain:true},readyBudget));
         metadataReconcile410Required=this.image('gun').metadataReconcile410===true;
-        if(metadataReconcile410Required){
+        const gunManifest=this.image('gun');deviceTools411Required=gunManifest.firmwareCode>=411&&gunManifest.deviceTools411===true;
+        if(metadataReconcile410Required||deviceTools411Required){
           const report=await this.readRelay();
           if(report.mainPlayer!==data.mainPlayer||report.mainTerm!==data.mainTerm)throw new ConnectionError('SOURCE_CHANGED','Main changed during reconciliation preflight');
-          deferReconcile410=report.metadataReconcile410!==true;
-          if(deferReconcile410&&!input.keys.includes('gun:'+data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install metadata reconciliation before receiver updates');
+          deferReconcile410=metadataReconcile410Required&&report.metadataReconcile410!==true||deviceTools411Required&&report.deviceTools411!==true||gunManifest.otaLifecycleV1===true&&report.otaLifecycleV1!==true;
+          if(deferReconcile410&&!input.keys.includes('gun:'+data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install current device controls before receiver updates');
         }
         if(deferReconcile410){
           plan=input.keys.map(key=>{const [kind,id]=key.split(':');return {kind,id:Number(id)};});
@@ -277,13 +359,15 @@ export class FleetUpdater {
         if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
         const firmwareCode=manifest.firmwareCode??400;
         if(!Number.isInteger(firmwareCode)||firmwareCode<100||firmwareCode>65535)throw new ConnectionError('INVALID_FIRMWARE','Invalid image firmware version');
-        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,kitControls49:manifest.kitControls49===true,mainLease410:manifest.mainLease410===true,lowPowerControl410:manifest.lowPowerControl410===true,metadataReconcile410:manifest.metadataReconcile410===true,buildIdentity:manifest.buildIdentity===true});
+        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,kitControls49:manifest.kitControls49===true,mainLease410:manifest.mainLease410===true,lowPowerControl410:manifest.lowPowerControl410===true,metadataReconcile410:manifest.metadataReconcile410===true,deviceTools411:firmwareCode>=411&&manifest.deviceTools411===true,gunOnlyPower412:manifest.gunOnlyPower412===true,buildIdentity:manifest.buildIdentity===true});
       }
+      deviceTools411Required=deviceTools411Required||images.some(image=>image.deviceTools411);
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
       // This is a Main/HTTP capability, not a target decoder marker. A target-
       // only batch still needs the uploader tier from the checked Main image.
       const dispatchMemory49Required=images.some(image=>image.dispatchMemory49)||
         images.some(image=>image.kind==='target'&&image.firmwareCode>=409)&&this.image('gun').dispatchMemory49===true;
+      const otaLifecycleRequired=this.image('gun').otaLifecycleV1===true;
       const sourceFirmware=hostFirmware(data),modernImages=images.some(image=>image.firmwareCode>=403);
       if(recovery>9&&sourceFirmware<408)
         throw new ConnectionError('UPGRADE_MAIN_FIRST','Upgrade the selected Main before recovering gun IDs above 9; the old decoder rejects them');
@@ -305,9 +389,12 @@ export class FleetUpdater {
         if(images.some(image=>image.irTiming49)&&report?.irTiming49!==true)buildBootstrap=true;
         if(images.some(image=>image.healthScope49)&&report?.healthScope49!==true)buildBootstrap=true;
         if(dispatchMemory49Required&&report?.dispatchMemory49!==true)buildBootstrap=true;
+        if(otaLifecycleRequired&&report?.otaLifecycleV1!==true)buildBootstrap=true;
         if(images.some(image=>image.kitControls49)&&report?.kitControls49!==true)buildBootstrap=true;
+        if(images.some(image=>image.gunOnlyPower412)&&report?.gunOnlyPower412!==true)buildBootstrap=true;
         if(images.some(image=>image.firmwareCode>=410)&&(sourceFirmware<410||report?.mainLease410!==true||report?.lowPowerControl410!==true))buildBootstrap=true;
         if(metadataReconcile410Required&&report?.metadataReconcile410!==true)buildBootstrap=true;
+        if(deviceTools411Required&&report?.deviceTools411!==true)buildBootstrap=true;
         if(images.some(image=>image.scopedTelemetryV1)&&report?.scopedTelemetryV1!==true)buildBootstrap=true;
         if(buildBootstrap&&!plan.some(d=>d.kind==='gun'&&d.id===data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install build-aware updates');
       }
@@ -316,14 +403,17 @@ export class FleetUpdater {
       this.job={state:'caching',phase:migrationPending||repair||plan.length===1&&plan[0].kind==='gun'&&plan[0].id===data.mainPlayer?'main':'receivers',bootstrapMain:migrationPending,repairMain:repair,repairFlashToken:data.repairReport?.lastFlashToken,hostPlayer:data.mainPlayer,term:data.mainTerm,sourceFirmware,expectedMainFirmware,migrationPending,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       this.job.bootstrapMain=migrationPending||buildBootstrap;
       this.job.dispatchMemory49Required=dispatchMemory49Required;
+      this.job.otaLifecycleRequired=otaLifecycleRequired;
       this.job.metadataReconcile410Required=metadataReconcile410Required;this.job.deferReconcile410=deferReconcile410;
+      this.job.deviceTools411Required=deviceTools411Required;this.job.autoPower411=!repair&&recovery===undefined&&input.probeCache!==true&&input.keys.length>1&&deviceTools411Required;
+      this.job.powerGame411=readyGameScope(data);
       this.job.jobId=randomInt(1,0xffffffff);
       this.job.probeCache=input.probeCache===true;
       if(knownBuilds&&!repair){
         for(const device of this.job.devices){const image=images.find(i=>i.kind===device.kind),build=knownBuilds.builds.find(b=>b.kind===device.kind&&b.id===device.id);
           if(image?.buildIdentity&&build?.firmwareCode===image.firmwareCode&&build.fingerprint?.toLowerCase()===image.md5.slice(0,16))device.state='skipped';}
       }
-      if(this.job.devices.every(d=>d.state==='skipped')){this.job.state='complete';this.job.cache={progress:100,reused:true,source:'current',copiedBytes:0};return this.status();}
+      if(this.job.devices.every(d=>d.state==='skipped')){this.job.cache={progress:100,reused:true,source:'current',copiedBytes:0};if(!this.job.autoPower411){this.job.state='complete';return this.status();}}
       void this.run(password,images);return this.status();
     }finally{this.starting=false;if(!this.job||['complete','failed','cancelled','cache-ready'].includes(this.job.state))this.password='';}
   }
@@ -336,10 +426,12 @@ export class FleetUpdater {
     this.checkOpen();
     const r=await this.request({password},path,{method:'POST',body:new URLSearchParams(fields).toString()});
     if(![200,202].includes(r.status)){
-      let detail;try{detail=JSON.parse(r.text).error?.message;}catch{}
+      let detail,memory;try{const data=JSON.parse(r.text);detail=data.error?.message;
+        const m=data.memory;if(Number.isInteger(m?.heap)&&m.heap>=0&&m.heap<=81920&&Number.isInteger(m.required)&&m.required>=0&&m.required<=81920&&typeof m.largeSnapshot==='boolean')memory={heap:m.heap,required:m.required,largeSnapshot:m.largeSnapshot};
+      }catch{}
       if(path==='/api/dispatch'&&detail==='Cannot journal update job')
         throw Object.assign(this.storageError(fields.kind,fields.id),{status:r.status,path});
-      throw Object.assign(new Error(detail||'Main rejected '+path+' (HTTP '+r.status+')'),{status:r.status,path});
+      throw Object.assign(new Error(detail||'Main rejected '+path+' (HTTP '+r.status+')'),{status:r.status,path,...(memory?{memory}:{})});
     }
     return JSON.parse(r.text);
   }
@@ -447,6 +539,7 @@ export class FleetUpdater {
     const main=device.kind==='gun'&&device.id===this.job.hostPlayer;
     this.job.phase=main?'main':'receivers';
     const current=main&&!this.job.repairMain?await this.snapshot():await this.relayReport(undefined,!main);
+    if(current.memory)device.mainMemoryBefore=structuredClone(current.memory);
     if(current.mainPlayer!==this.job.hostPlayer||current.mainTerm!==this.job.term||main&&!this.job.repairMain&&current.hostPlayer!==this.job.hostPlayer)throw new Error('Main changed; update queue halted');
     if(main&&this.job.repairMain){
       const self=current.device;
@@ -461,6 +554,7 @@ export class FleetUpdater {
       this.checkStop();
       try{r=await this.post('/api/dispatch',{kind:device.kind,id:device.id,...(this.dispatchManifest?{size:image.bytes.length,md5:image.md5}:{}),...(device.recovery?{recovery:1}:{})},password);break;}
       catch(error){
+        if(error.memory)device.mainMemoryBlocked=structuredClone(error.memory);
         if(!(error.status===409&&['Command pending','Finish the pending game command first'].includes(error.message)||error.status===503&&error.message==='Relay memory busy; wait for status response')||attempt===59)throw error;
         lastRejection=error;
         // An explicit rejection is not an ambiguous dispatch. Recheck authority
@@ -510,6 +604,7 @@ export class FleetUpdater {
     }
     let data;
     if(main){this.job.state=device.state='verifying';data=await this.verifiedMainSnapshot(device,expectedFirmware,recovered);}
+    if(recovered?.memory)device.mainMemoryAfter=structuredClone(recovered.memory);
     device.state='complete';return {report:recovered,data};
   }
   async run(password,images){
@@ -518,6 +613,7 @@ export class FleetUpdater {
       const retained=await this.capabilities();
       let start=0;
       if(this.job.probeCache){await this.cacheImages(password,images,retained);this.job.state='cache-ready';return;}
+      if(this.job.deviceTools411Required&&retained.deviceTools411===true)await this.prepareUpdatePower411(retained);
       if(this.job.bootstrapMain){
         await this.cacheImages(password,images.filter(image=>image.kind==='gun'),retained);
         const verified=await this.updateDevice(0,password,images);
@@ -535,12 +631,19 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed post-reboot metadata preservation');
         if(this.job.dispatchMemory49Required&&verified.report.dispatchMemory49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed dispatch memory isolation');
+        if(this.job.otaLifecycleRequired&&verified.report.otaLifecycleV1!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed bounded OTA connection lifetimes');
         if(images.some(image=>image.kitControls49)&&verified.report.kitControls49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed kit controls and hardware metadata');
+        if(images.some(image=>image.gunOnlyPower412)&&verified.report.gunOnlyPower412!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed gun-only power control');
         if(images.some(image=>image.firmwareCode>=410)&&(verified.report.mainLease410!==true||verified.report.lowPowerControl410!==true))
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed election and low-power controls');
         if(this.job.metadataReconcile410Required&&verified.report.metadataReconcile410!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed metadata reconciliation');
+        if(this.job.deviceTools411Required&&verified.report.deviceTools411!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed per-device power and test tools');
+        if(this.job.deviceTools411Required&&verified.report.deviceTools411===true)this.job.powerReady411=true;
         if(remaining.length){
           this.job.index=1;
           if(this.job.deferReconcile410){
@@ -561,6 +664,7 @@ export class FleetUpdater {
           for(const device of pending){const image=images.find(i=>i.kind===device.kind),build=builds.builds.find(b=>b.kind===device.kind&&b.id===device.id);
             if(image.buildIdentity&&build?.kind===device.kind&&build.firmwareCode===image.firmwareCode&&build.fingerprint?.toLowerCase()===image.md5.slice(0,16))device.state='skipped';}
         }
+        if(this.job.deviceTools411Required&&!this.job.powerPrepared411)await this.prepareUpdatePower411(verified.report);
         if(remaining.length)this.job.phase='receivers';
         const kinds=new Set(this.job.devices.slice(1).filter(d=>d.state!=='skipped').map(d=>d.kind));
         if(kinds.size)await this.cacheImages(password,images.filter(image=>kinds.has(image.kind)),verified.report);
@@ -570,6 +674,7 @@ export class FleetUpdater {
         this.checkStop();
         if(this.job.devices[index].state==='skipped')continue;
         await this.updateDevice(index,password,images);
+        if(this.job.autoPower411&&this.job.powerReady411&&this.job.devices[index].kind==='target')await this.updatePower411(true,false,this.job.devices[index]);
       }
       this.job.state=this.stopRequested?'cancelled':'complete';
     }catch(error){
@@ -578,8 +683,20 @@ export class FleetUpdater {
         error=Object.assign(new Error('Main Gun '+this.job.hostPlayer+' could not reserve update RAM after the bounded wait. No receiver was dispatched. Close extra monitoring clients, then retry.'),{code:'UPDATE_MEMORY_BUSY'});
       const failedPhase=this.job.state;this.job.state=this.stopRequested?'cancelled':'failed';this.job.failedPhase=failedPhase;this.job.error=error.message;
       this.job.errorCode=error.code??null;
-      if(failedPhase!=='caching'&&this.job.devices[this.job.index]&&error.code!=='OTA_STOPPED'){this.job.devices[this.job.index].state='failed';this.job.devices[this.job.index].error=error.message;}
+      if(!['caching','power-on','power-off','stopping-test'].includes(failedPhase)&&this.job.devices[this.job.index]&&this.job.devices[this.job.index].state!=='complete'&&error.code!=='OTA_STOPPED'){this.job.devices[this.job.index].state='failed';this.job.devices[this.job.index].error=error.message;}
     }finally{
+      if(this.job.autoPower411&&this.job.powerReady411){
+        const terminal=this.job.state;this.job.state='power-off';
+        try{
+          const settled=await this.readRelay(true);
+          if(settled.mainPlayer!==this.job.hostPlayer||settled.mainTerm!==this.job.term)throw new ConnectionError('SOURCE_CHANGED','Main changed before power cleanup');
+          if([1,2,3].includes(settled.relay.state))throw new ConnectionError('UPDATE_POWER_UNCONFIRMED','An update is still active; power cleanup was not sent');
+          await this.updatePower411(false,true);this.job.state=terminal;
+        }
+        catch(error){this.job.state=this.stopRequested?'cancelled':'failed';this.job.failedPhase='power-off';
+          this.job.error=(this.job.error?this.job.error+'; ':'')+'Normal-power restoration is incomplete: '+error.message;
+          this.job.errorCode='UPDATE_POWER_UNCONFIRMED';this.job.power??={};this.job.power.restoreError=error.message;}
+      }
       delete this.job.waitReason;
       if(this.stopRequested)for(const d of this.job.devices)if(d.state==='queued'||d.state==='preparing')d.state='cancelled';
       this.password='';

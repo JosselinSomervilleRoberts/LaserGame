@@ -16,10 +16,12 @@ test('actual report scheduler staggers startup, respects marks/wrap and bounds t
 #include "report_delivery.h"
 using namespace lasergame;
 int main(){
+  bool started=true;
   struct Power{bool on=false;};Power power410;struct{Power power410;}fieldConsole;
   const uint16_t gunPeriods[3]={${gunPeriods}},targetPeriods[9]={${targetPeriods}};
   assert(gunPeriods[0]==750&&gunPeriods[1]==10000&&gunPeriods[2]==1000);
   assert(targetPeriods[0]==750&&targetPeriods[1]==10000);
+  started=false;const uint16_t idleGun[3]={${gunPeriods}};assert(idleGun[2]==30000&&targetPeriods[2]==30000);
   power410.on=fieldConsole.power410.on=true;
   const uint16_t lowGun[3]={${gunPeriods}},lowTarget[9]={${targetPeriods}};
   assert(lowGun[0]==3000&&lowGun[1]==30000&&lowTarget[0]==3000&&lowTarget[1]==30000);

@@ -4,6 +4,30 @@ Host tests and builds do not prove RF range, IR/WS2812 timing, power stability,
 DHCP leases or real fleet OTA. See [deployment record](rollout.md) for checks
 actually completed. Do not mark a box merely because its host test passed.
 
+## 4.11 device tools
+
+With explicit operator approval, install Main and all tested boards at411.
+
+- [ ] Reset from low power: every reachable device wakes, unpairs and shows its
+      distinct idle color; identities/siblings/names/history remain unchanged.
+- [ ] Set one gun's power: only that gun and its fresh finalized targets change.
+      An orphan target can change power/color without needing a sibling.
+- [ ] Test Standard/Adaptive/Soft/Confirmed unsafe with independent guns/targets.
+      Valid hits darken for2s and confirm once; anonymous hits invent no shooter.
+      Scores/K/D/lives/ammo stay unchanged. Power a new board on during testing.
+- [ ] Reboot during testing: cached On cannot fire/pair or accept ordinary IR
+      until fresh Main state. Stop testing, then reconnect the original kits.
+- [ ] Start/reset/Make Main stop testing first. Missing exit receipts block the
+      next action; source changes and lost replies never replay it.
+- [ ] During a batch, verify standby, fast blue OTA blink, verified reboot/build
+      and normal-power restoration. Stop uploads must not interrupt active flash.
+- [ ] Automatic standby changes targets only, never gun/Main power. A paired
+      sleeping target stays independently visible with its owner in normal power.
+      Its strip is black, red/green hold their levels, blue stays on; wake resumes
+      normal rendering without changing pairing or factory identity.
+- [ ] Close a status badge and let another expire after15s. The recorded failure
+      and active update remain inspectable; no status overlap on phone/desktop.
+
 ## IR49 comparison
 
 Requires explicit operator authorization, complete409 kits, charged batteries,

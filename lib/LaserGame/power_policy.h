@@ -13,6 +13,17 @@ constexpr uint32_t kLowPowerHeartbeat410=2500,kLowPowerTimeout410=8000,
                    kLowPowerPresence410=3000,kLowPowerHealth410=30000;
 static_assert(kArenaBeaconMs >= 100&&kArenaBeaconMs<=60000, "ESP8266 beacon interval range");
 static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeout or team indicators");
+struct WakeHold {
+  uint32_t started=0;bool holding=false,fired=false;
+  bool poll(bool asleep,bool blue,bool black,uint32_t now){
+    if(!blue||!black){holding=fired=false;return false;}
+    if(!asleep||fired)return false;
+    if(!holding){holding=true;started=now;}
+    if(uint32_t(now-started)<2000)return false;
+    fired=true;return true;
+  }
+  bool consumed()const{return holding||fired;}
+};
 struct DispatchReadFence49 {
   uint32_t at=0;bool waiting=false;
   void busy(uint32_t now){at=now;waiting=true;}
@@ -32,6 +43,11 @@ inline bool updateBlue49(uint32_t now,bool receiving,bool joining=false){
 // Only this tiny GPIO timer runs during updates, with no radio/flash/UI work.
 class UpdateBlueTicker49 {
  public:
+  void idle(int8_t selected,bool on){
+    if(idlePin>=0&&idlePin!=selected&&pin!=idlePin)digitalWrite(idlePin,LOW);
+    idlePin=selected;idleOn=on;
+    if(pin<0&&idlePin>=0)digitalWrite(idlePin,idleOn);
+  }
   void start(int8_t selected,uint16_t interval){
     if(selected<0)return;
     if(pin==selected&&halfPeriod==interval)return;
@@ -39,11 +55,11 @@ class UpdateBlueTicker49 {
     ticker.attach_ms(interval,[this](){level=!level;digitalWrite(pin,level);});
   }
   void stop(){
-    if(pin<0)return;
-    ticker.detach();digitalWrite(pin,LOW);pin=-1;halfPeriod=0;
+    if(pin>=0){ticker.detach();digitalWrite(pin,LOW);pin=-1;halfPeriod=0;}
+    if(idlePin>=0)digitalWrite(idlePin,idleOn);
   }
  private:
-  Ticker ticker;int8_t pin=-1;uint16_t halfPeriod=0;bool level=false;
+  Ticker ticker;int8_t pin=-1,idlePin=-1;uint16_t halfPeriod=0;bool level=false,idleOn=false;
 };
 inline UpdateBlueTicker49& blueUpdate49(){static UpdateBlueTicker49 indicator;return indicator;}
 #endif

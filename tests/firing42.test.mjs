@@ -14,20 +14,25 @@ test('actual held firing counts completed game frames, respects 120 ms, and neve
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:`
 #include <cassert>
 #include <vector>
+#include <algorithm>
+using std::max;
 #include "runtime_state42.h"
 #include "hits.h"
 #include "ir_sender.h"
 #include "sound_events.h"
+#include "test_mode411.h"
 uint32_t clockNow=1000;uint32_t millis(){return clockNow;}
 bool started=true,vivant=true,invincible=false,munitions_illim=false,rapidFire=false,isReloading=false,needRefreshMunitions=false,uiBlocked=false;
 uint8_t player=1,role=1,teamId=0;int munitions=40;uint32_t timeLastShot=0;
 lasergame::RuntimeState42 game42;lasergame::TriggerGate42 gate;
-struct {lasergame::ArenaSettings arena;}fieldConsole;
+struct {lasergame::ArenaSettings arena;lasergame::TestModeController411 test411;struct{bool on=false;}power410;}fieldConsole;
 struct {uint8_t channel=1;}radio;
 struct {bool linked=true;unsigned pairs=0;bool ready()const{return linked;}void requestPairing(uint32_t){++pairs;}}connection;
 struct IrCall{uint32_t at,word;};std::vector<IrCall> emitted;unsigned shotSounds=0,emptySounds=0;
 struct {void sendGeneric(uint16_t,uint32_t,uint16_t,uint32_t,uint16_t,uint32_t,uint16_t,uint32_t,uint32_t period,uint64_t word,uint16_t bits,uint16_t,bool,uint16_t repeats,uint8_t){assert(period==68000&&bits==14&&repeats==0);emitted.push_back({clockNow,uint32_t(word)});clockNow+=68;}}irsend;
 bool uiBlocksActions41(){return uiBlocked;}
+bool testModeEnabled411(){return false;}
+struct{void shot(uint32_t){assert(false);}}testConfirm411;
 void queueSound41(lasergame::SoundEvent41 event){if(event==lasergame::SoundEvent41::Shot)++shotSounds;else if(event==lasergame::SoundEvent41::Empty)++emptySounds;}
 void cancelSound41(lasergame::SoundEvent41){}
 ${source.slice(start,end)}

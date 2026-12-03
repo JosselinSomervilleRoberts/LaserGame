@@ -93,6 +93,15 @@ test('one selection bootstraps Main, verifies its full feed, then updates only t
   assert.equal(h.updater.status().phase,'receivers');assert.deepEqual(h.waits.filter(ms=>ms===45000),[45000]);
   assert.ok(!h.events.some(e=>/usb|reset|open/i.test(e.path??'')),'Self-update must never reopen or reset USB');
 });
+test('OTA lifecycle bootstrap requires its exact Main capability before continuing receivers',async()=>{
+  for(const verified of [false,true]){
+    const h=harness({relayTransform:r=>({...r,...(verified?{otaLifecycleV1:true}:{})})});
+    h.updater.image=kind=>({path:kind,firmwareCode:403,otaLifecycleV1:kind==='gun'});
+    await start(h);assert.equal(h.updater.status().otaLifecycleRequired,true);
+    assert.equal(h.updater.status().state,verified?'complete':'failed');
+    assert.deepEqual(dispatches(h),verified?['gun:5','target:9','gun:2']:['gun:5']);
+  }
+});
 test('bootstrap tolerates only local Main radio-proof loss while retaining fresh HTTP recovery and remote proof gates',async()=>{
   const h=harness();h.devices[0].controlReady=false;await start(h);
   assert.equal(h.updater.status().state,'complete');assert.deepEqual(dispatches(h),['gun:5','target:9','gun:2']);

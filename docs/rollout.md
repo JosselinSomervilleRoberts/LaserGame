@@ -1,5 +1,196 @@
 # Deployment checks
 
+## Update settlement / physical gun wake prepared · 2026-12-03
+
+Job676077429 verified Target4, then failed in power restoration. Ordinary laptop
+monitoring had resumed during power checks and completed-receiver transitions,
+competing with the updater's full-feed reads. Monitoring now stays paused through
+the whole batch, including power cleanup, and during bounded commands. A pending
+command holds its transport route, not score freshness. Ordinary reconnection
+is not pinned to the obsolete recovery generation16; controls/jobs retain exact
+captured Main scope. Main9 was subsequently observed at generation26.
+
+Main9's verified4.12 update1841939050 restored direct visibility of Targets1–7:
+its older410 decoder rejected their new test/idle-color status bits, while paired
+targets could remain visible through older gun reports. Missing metadata remains
+unknown, not fabricated capability or identity. No kit reset was used.
+
+Gun standby now fixes the arena channel and keeps Wi-Fi/API serviced. Holding
+blue+black for2 seconds locally journals only that gun's next power revision;
+it needs no Main reply and consumes the hold until release, without opening a
+menu or waking targets. Delayed old sleep commands cannot overwrite it.
+Prepared Gun412 is621248 bytes, fixed DRAM52804/57344, SHA256
+`a45f7a86898dbb11df18dea1894ab51c3518949f23e739a24734540cf3a7a9f8`.
+Target image remains413232 bytes/SHA256
+`97596de602f5a71394596b8c52442ae44d164ca134dbfa2e822f6d4443ae29c5`.
+All five builds and focused power/monitoring/wake regressions passed. The native
+TCP test uses an enum constant so the no-PIO host model also builds under clang.
+Physical button acceptance and the complete fleet rollout remain separate checks.
+
+Android1.26/code27 passes native tests/lint/assembly and the14-asset import closure;
+the signing certificate is unchanged. [LaserGame-1.26.apk](https://drive.google.com/file/d/1wkqG9nUWFZA-3B6qsWVrgm1F7i3EjzFB/view?usp=drivesdk)
+is256386 bytes, SHA256`361f7891afa507770d7ae340002349f0a9228411dcf842cc34528c91ee5742c5`;
+uploaded/downloaded bytes match. macOS1.13 is reinstalled with verified signature.
+
+## 4.12 OTA lifecycle hotfix prepared · 2026-12-03
+
+The pinned server disables the native client timeout before responding, after
+the API handler set it. Image/packed responses rearmed it, but basic status and
+deferred OTA replies did not. A socket with no send space or outstanding ACK
+timer could retain its request indefinitely. The link-time timeout wrapper now
+maps that zero to15 seconds; explicit nonzero limits and ACK activity survive.
+Relay status and deferred commit replies use the retained/copy-owned response
+path with the existing network reserve. Cached image files close after the last
+read, while pending/TCP copies retain the bytes until acceptance. No premature
+flash success, ambiguous replay, identity write or weaker RAM guard is introduced.
+
+Prepared Gun412:620912 bytes, fixed DRAM52796/57344, SHA256
+`129af4cfbc423dc27e6bfd07a8f35c45e1774e2b41bcefc189e58d9130377ee3`.
+Target412:413232 bytes, fixed DRAM36732/49152, SHA256
+`97596de602f5a71394596b8c52442ae44d164ca134dbfa2e822f6d4443ae29c5`.
+The label remains4.12; exact image/build proof and `otaLifecycleV1`, not the
+version alone, require selected-Main bootstrap before receiver updates.
+595 JavaScript tests,48 Python cases, native executables and all five firmware
+builds passed. Regressions include48 stalled status/dispatch pairs,48 file-stream
+lifetimes, delayed ACKs, zero/partial writes and allocation failures. The timeout
+wrapper is linked into the checked image and called from the pinned server.
+
+This hotfix has not been flashed or verified in a live batch yet. The operator's
+older-image batch1178896365 verified Targets3/6/9/16/17, then rejected Target18
+before dispatch for RAM contention. Later Main7 status showed8344 free bytes and
+a live large-response lease; Gun7 subsequently stopped responding. Discovery
+then found reachable Main Gun9 at192.168.1.99/generation16 on410. These are
+observations, not proof of which retained allocation caused the hardware failure.
+Unknown firmware/update capability labels now say awaiting reports; they do not
+manufacture USB requirements or enabled update proof.
+
+## 4.12 / console1.25 / macOS1.13 · 2026-12-03
+
+Gun-only power is separate from kit/global controls. Target standby blanks RGB,
+holds red/green and keeps blue steady, with OTA blinking taking priority.
+Sleeping links remain visible but never play-ready. Confirmed colors survive
+ordinary disconnect/re-pairing in RAM; menu drafts no longer change RGB.
+Red exits ordinary gun menus, preserving the Main passcode exception, and the
+ready screen counts existing ready-player observations. Notifications overlay
+bottom right without shifting equipment; demo checks verified gun-only and kit
+toggles and identical card position before/after notices.
+
+OTA job2106396460 verified Main Gun7 and Front21/Back22 on412, with exact tokens
+14605057/7199509/4553494 and full-feed recovery. Main7/generation15, terminal
+descriptor040000000c000009, identities, reciprocal siblings and finalized kit
+pairing remained intact. No real game was started. The later full-fleet rollout
+is recorded separately; this entry is not proof that other boards were updated.
+
+All five firmware builds passed once;16 focused checks and native LCD checks
+passed. No repeated full local suite was run after the operator requested fast
+iteration. Physical LED timing and IR/RF range remain bench acceptance items.
+
+| Checked image | Bytes | Fixed DRAM | SHA256 |
+| --- | --- | --- | --- |
+| Gun412 | 619600 | 52796/57344 | `a28c1149ed4cd80dd321b3501c014a39d46f9750afd2e006216872f2c59c7b11` |
+| Target412 | 413216 | 36732/49152 | `5e00894947db80bd6242adf64428bd937283d0235d16bf94e75ed311d3b37ec8` |
+
+macOS1.13 is installed with verified signature. Android1.25/code26 assembled
+successfully; all14 packaged web assets match, and the signing certificate is
+unchanged. [LaserGame-1.25.apk](https://drive.google.com/file/d/12Uga_2O-lhCxvdsfr0B6VRSOCbP7sdBP/view?usp=drivesdk)
+is256298 bytes, SHA256`9722fe18745d3f975f7abbf15fe9e1f491e39e36d4914e14f32710b10e3a7784`.
+Uploaded/downloaded bytes match exactly; phone installation is not claimed.
+
+## Target standby hotfix / Front21 verified · 2026-12-03
+
+Automatic update standby now sends power controls only to targets, never guns
+or Main. Unverified paired builds wait until their checked upgrade before standby;
+there is no global-power fallback or ambiguous-command replay. The laptop backend
+was reloaded between terminal jobs, retaining completed job2629481460.
+
+Target low power blanks the RGB strip on entry and refreshes black every500ms,
+holds red/green levels and shows steady blue, overridden by OTA blinking.
+Sleeping paired targets report/discover Main directly: a normal-power owner
+rejects their different power echo and cannot safely relay their status.
+Normal IR, heartbeat rates, pins, pairings and EEPROM layout are unchanged.
+
+Front21's USB inspection found valid factory-bound A/B generations13/12, a
+matching mirror, sibling22, saved owner7 and valid LP10 On ticket71. Its data
+was not erased; the old target firmware's standby policy explained red going
+off after startup. The operator then explicitly requested an immediate fix.
+The normal checked USB upload preserved that configuration, verified image and
+pre-boot sector hashes, observed one4.11 boot on the same handle, and completed
+with exit0. No provisioning, override or extra serial reopen was used.
+
+Prepared target413136 bytes /36724 fixed DRAM, SHA256
+`25fe710d0bb8dbfc81629e879dbfbbc02f59bd2307078a48920b986e6960337b`.
+Main7/generation15 subsequently reported Front21 online with lowPower=true,
+sibling22 and owner7 while Main and Back22 remained normal power. This verifies
+the reporting fix in that state, not physical LED timing, IR/RF range or power
+life. Back22 has not received this hotfix in this pass. Evidence is private
+`.build/target21-standby-hotfix-flash.log`. All five builds/pinned IR checks and
+589 JS /48 Python plus native regressions passed before deployment. No extra
+tests were started after the operator requested immediate flashing.
+
+## Front Target21 recovered by explicit sector replacement · 2026-12-03
+
+The operator explicitly waived preservation of this board's old EEPROM sector
+and approved Front21/sibling Back22 recovery. Factory E8:DB:84:98:6E:40 and real
+4-MB flash were verified. Earlier ROM/stub comparisons showed changing bits in
+the old mirror; this did not establish a dead chip. The first write reached an
+exact pending Bank A payload, then short unaligned readback failed before its
+commit marker, mirror erase, firmware programming or normal boot.
+
+Three later aligned reads of Bank A matched the exact factory-bound header and
+Front21/Back22 payload. Bank B was erased and the preserved legacy sector was
+stable. The verifier now reads aligned sectors for small writes; regressions
+cover headers, payloads, markers, truncated reads and cross-sector refusal.
+48 Python tests and586 JavaScript tests plus native suites passed.
+
+Completion did not replay Bank A's payload. It verified and committed that
+pending journal, replaced only the waived0x3fb000 sector, verified repeated new
+mirror reads and preserved Bank B/0x3f9000, then uploaded the already-checked
+normal413040-byte target411 image at115200 baud. Image MD5 and configuration
+checks passed before one normal boot on the same handle. Exit0 and stagecomplete
+reported Front21, sibling22, unpaired gun0. No initializer, full-chip erase,
+other board update or extra post-boot serial reopen occurred.
+
+Private evidence: `.build/target21-completion-2026-12-03.log` and factory-bound
+capture1796256766014088000. Image SHA256 remains
+`a24560901a12608b727b86e9e36c122a00893207160ec5c903d390488f32db92`.
+Old raw captures remain available but are not stable recovery checkpoints.
+Main was unreachable, so this proves USB recovery/boot, not radio pairing,
+LED output, RF/IR range or long-term flash health. No further write was repeated.
+
+## 4.11 prepared / console1.23 · 2026-12-03
+
+Independent test mode, per-device power/color, atomic reset/wake, dismissible
+15-second notices and multi-device OTA standby/restoration are prepared. No board
+was flashed, reset, provisioned, paired or used for a real game in this pass.
+USB Target21 remains unrecovered; its unstable-read inspection below still applies.
+Include an older Main explicitly for deviceTools411 bootstrap; all played kits
+need411. Physical LED/IR/power/reconnect acceptance is still pending.
+
+The interrupted test fixture extracted a forward declaration rather than the
+test-mode function. It and three ordinary-path fixtures now exercise the actual
+cached-mode guards. Power ACKs validate version/request/revision; new regressions
+cover malformed replies and Main/game changes without command replay. Blank
+target provisioning treats the new96..135 receipts as meaningful, preserving
+only unused136..231 padding. Existing identities/journals are not reformatted.
+
+Release verification:586 JavaScript tests,45 Python tests, native suites, all
+five PlatformIO environments and435 pinned-library IR frames passed. Android
+1.23/code24 unit tests/lint/build and14 exact packaged assets passed; signing
+certificate remains2e9d6c2ca3b8ddc2094e030f673b6fe95d282c2cab1ae31caf5163f5214d2bb7.
+The installed macOS1.12 signature verifies; the backend uses this checkout.
+Demo desktop1280x720 and phone390x844 checks cover testing, per-target setup,
+power icons and2x8 swatches, with no browser errors or real device commands.
+
+| Prepared image | Bytes | Fixed DRAM | SHA256 |
+| --- | --- | --- | --- |
+| Gun411 | 619280 | 52848/57344 | `7b2d692543ebbac0af2bc2428d6ff75d79f1f7b536f9a37f182ece365924eaa9` |
+| Target411 | 413040 | 36724/49152 | `a24560901a12608b727b86e9e36c122a00893207160ec5c903d390488f32db92` |
+
+[LaserGame-1.23.apk](https://drive.google.com/file/d/1Rm9IvMEz0itLBn1e9hsJ4GmkGnrHw06B/view?usp=drivesdk)
+is255858 bytes, SHA256`0c2a7b6f50bbf31fe30dda3b2d7600390ac49d6b78ed00bbd6b1100da98f596e`.
+Uploaded/downloaded bytes match exactly. Previous shared APKs remain unchanged.
+This is build/package verification, not phone installation or fleet acceptance.
+
 ## 4.10 verified online equipment and low power · 2026-12-02
 
 The operator deliberately powered off the other equipment, leaving Guns7/9

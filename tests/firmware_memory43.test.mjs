@@ -37,6 +37,7 @@ int main(){Context c;c.fleet.receive(gunMac(2),Packet(Telemetry,0),10000);c.flee
   const [full,brief]=compile('test_relay_memory43',cpp).split('\n');const data=JSON.parse(full),scope=JSON.parse(brief);
   assert.deepEqual(data.memory,{heap:6500,maxBlock:3000,monitorBytes:800,apClients:2,largeSnapshot:false});assert.equal(data.dispatchImageGuard,true);
   assert.equal(data.runtimeMemoryV3,true);
+  assert.equal(data.otaLifecycleV1,true);
   assert.equal(data.fleetMemoryV2,true);assert.equal(data.txPeerCount,6);
   assert.equal(data.relayFailureReport,true);
   assert.deepEqual(data.cachedImages,{gun:{size:4096,md5:'0123456789abcdef0123456789abcdef'},target:null});
@@ -45,6 +46,7 @@ int main(){Context c;c.fleet.receive(gunMac(2),Packet(Telemetry,0),10000);c.flee
   for(const key of ['mainPlayer','mainTerm','lastFlashToken','device'])assert.deepEqual(scope[key],data[key]);
   for(const key of ['token','state','sent','bytes','error'])assert.deepEqual(scope.relay[key],data.relay[key]);
   assert.ok(brief.length<512&&brief.length<full.length/2);assert.equal('cachedImages' in scope,false);assert.equal('runningImage' in scope,false);
+  assert.deepEqual(scope.memory,{heap:6500,maxBlock:3000,monitorBytes:800});
 });
 test('verified migration checkpoints its successful self job once, atomically, with no normal-boot authority exception',()=>{
   compile('test_self_job_checkpoint43',`

@@ -14,6 +14,7 @@
 #include <flash_audit.h>
 #include <hardware_metadata42.h>
 #include <kit_control49.h>
+#include <test_mode411.h>
 #include <hits.h>
 #include <maintenance.h>
 #include <network_routes.h>
@@ -28,6 +29,7 @@ constexpr uint8_t kPowerLed = 14, kAliveLed = 12, kLinkLed = 13;
 constexpr uint8_t kLedCount = 9;
 static_assert(kLedCount <= 12, "Reassess IR timing before increasing the LED strip");
 CRGB leds[kLedCount];
+CRGB lastAppliedColor41;bool hasAppliedColor41=false;
 // Enough for IR14 plus a few noise edges, not long household remote frames.
 // A saved capture remains immutable while IRQ collection resumes immediately.
 IRrecv irrecv(kRecvPin, 40, 15, true);
@@ -44,11 +46,16 @@ lasergame::MainLease410 mainLease410;
 lasergame::NetworkRoutes networkRoutes;
 lasergame::RelayReceiver relayReceiver;
 lasergame::LowPowerState410 power410;
+lasergame::TestModeRuntime411 test411;
+lasergame::TestHitDelivery411 testHit411;
+bool testHadHit411=false;
+bool targetTestMode411(){return test411.enabled()&&test411.state.main==mainRole.id&&test411.state.generation==mainRole.generation;}
 bool powerLedsOff410=false;
-const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 mainLease410 lowPowerControl410";
+const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 mainLease410 lowPowerControl410 deviceTools411 testMode411";
 uint8_t selfId = 0;
 uint8_t resetIdleHue49=0;
-uint8_t targetIdleHue49(){return resetIdleHue49;}
+lasergame::TargetColourState411 idleColour411;
+uint8_t targetIdleHue49(){return idleColour411.ticket?idleColour411.hue:resetIdleHue49;}
 uint32_t lastLedUpdate = 0, lastHit = 0, lastTelemetry = 0;
 uint32_t deathAnimationStarted = 0;
 bool wasAlive = true, deathAnimation = false, hadHit = false;
@@ -65,7 +72,7 @@ lasergame::ReportDiscovery47 reportDiscovery47;
 uint32_t reportingPeers47[lasergame::kPlayers]={};
 uint32_t ownerScopeBoot47=0;bool reportingMainKnown47=false;
 lasergame::Mac reportingOwner47;uint32_t reportingToken47=0;
-bool reportingThroughGun47(){return connection.online&&connection.paired&&!connection.pending&&connection.transactionPhase==3&&
+bool reportingThroughGun47(){return !power410.on&&!test411.state.on()&&connection.online&&connection.paired&&!connection.pending&&connection.transactionPhase==3&&
   ownerScopeBoot47&&ownerScopeBoot47==metadataDelivery47.observerBoot(connection.gun.bytes[5]);}
 void targetMetadataReport47(const lasergame::Packet& packet,uint32_t now){
   const int8_t slot=lasergame::targetMetadataSlot47(packet.idMessage);lasergame::RadioReport47 report;report.packet=packet;
@@ -109,19 +116,31 @@ void savePairing() {
 }
 
 void showLeds(uint32_t now) {
+  lasergame::blueUpdate49().idle(kLinkLed,power410.on);
   if(power410.on){
-    digitalWrite(kPowerLed,LOW);digitalWrite(kAliveLed,LOW);digitalWrite(kLinkLed,LOW);lasergame::blueUpdate49().stop();
-    if(!powerLedsOff410){fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();powerLedsOff410=true;}
+    // Keep red/green levels unchanged. Refresh black to clear a missed/later frame.
+    lasergame::blueUpdate49().stop();
+    if(!powerLedsOff410||lasergame::elapsed(now,lastLedUpdate,500)){
+      fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();powerLedsOff410=true;lastLedUpdate=now;
+    }
     return;
   }
   powerLedsOff410=false;digitalWrite(kPowerLed,HIGH);
+  if(targetTestMode411()){
+    digitalWrite(kAliveLed,LOW);digitalWrite(kLinkLed,LOW);
+    if(!lasergame::targetLedFrameDue49(now,lastLedUpdate,lastIrActivity))return;
+    lastLedUpdate=now;
+    const bool dark=testHadHit411&&!lasergame::elapsed(now,testHit411.started,lasergame::kTestDarkMs411);
+    fill_solid(leds,kLedCount,dark?CRGB::Black:hasAppliedColor41?lastAppliedColor41:CRGB(CHSV(targetIdleHue49(),255,120)));
+    FastLED.show();return;
+  }
   const bool usable = connection.online && connection.paired && !connection.pending && connection.transactionPhase==3;
-  const uint8_t hue = usable ? uint8_t(connection.state) : targetIdleHue49();
   const bool colorKnown =
       colorOwner41 == connection.gun && colorToken41 == connection.preparedToken;
-  const CRGB color =
-      colorKnown ? CRGB(uint8_t(teamColor41 >> 16), uint8_t(teamColor41 >> 8), uint8_t(teamColor41))
-                 : CRGB(CHSV(hue, 255, 180));
+  if(usable&&(connection.state&(1u<<8))&&colorKnown){
+    lastAppliedColor41=CRGB(uint8_t(teamColor41>>16),uint8_t(teamColor41>>8),uint8_t(teamColor41));hasAppliedColor41=true;
+  }
+  const CRGB color=hasAppliedColor41?lastAppliedColor41:CRGB(CHSV(targetIdleHue49(),255,120));
   const bool alive = connection.state & (1 << 9);
   const bool lights = connection.state & (1 << 11);
   digitalWrite(kLinkLed, LOW);
@@ -139,7 +158,7 @@ void showLeds(uint32_t now) {
   fill_solid(leds, kLedCount, CRGB::Black);
   if (!usable) {
     if (connection.position == 2 || (now / (connection.pending ? 140 : 400)) % 2)
-      fill_solid(leds, kLedCount, CRGB(CHSV(targetIdleHue49(), 255, 120)));
+      fill_solid(leds, kLedCount, color);
   } else if (deathAnimation && !alive && lights) {
     const uint32_t age = now - deathAnimationStarted;
     if (age < 200) {
@@ -156,11 +175,66 @@ void showLeds(uint32_t now) {
   FastLED.show();
 }
 
+lasergame::AckCode41 applyTargetTest411(const lasergame::Packet& packet){
+  using namespace lasergame;
+  if(packet.term!=mainRole.generation)return AckNotMain41;
+  uint8_t bytes[kTestRecordBytes411];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(kTargetTestOffset411+i);
+  TestModeState411 next;bool duplicate=false;const auto code=next.decode20(bytes)?next.check(mainRole.id,packet,duplicate):AckStorage41;
+  if(code!=AckOk41)return code;
+  const bool on=packet.value&1;bool wake=on&&(!next.on()||(packet.value&kTestWake411));
+  if(on&&(connection.pending||hitDelivery.pending))return AckBusy41;
+  if(!duplicate){
+    if(wake){uint8_t power[kPowerRecordBytes410];for(size_t i=0;i<sizeof(power);++i)power[i]=EEPROM.read(kTargetPowerOffset410+i);
+      const auto status=stagePowerOff411(power,mainRole.id,packet.term,packet.value>>8);
+      // A later explicit per-device sleep choice wins over an older test entry.
+      if(status==AckConflict41){LowPowerState410 newer;
+        if(!newer.decode(power)||newer.main!=mainRole.id||newer.generation!=packet.term||newer.ticket<=uint32_t(packet.value>>8))return status;
+        wake=false;
+      }else if(status!=AckOk41)return status;
+      if(wake)for(size_t i=0;i<sizeof(power);++i)EEPROM.write(kTargetPowerOffset410+i,power[i]);}
+    next.main=mainRole.id;next.generation=packet.term;next.ticket=packet.value>>8;next.flags=uint8_t(packet.value);next.encode20(bytes);
+    for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(kTargetTestOffset411+i,bytes[i]);
+    uint8_t role[8];encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
+    // Explicit stopped test intent releases a stale round reservation, never
+    // its saved owner, physical sibling, finalized pairing or full token.
+    if(on)EEPROM.write(26,0);
+    if(!commitStorage())return AckStorage41;
+    mainRole.dirty=false;
+    if(wake){uint8_t power[kPowerRecordBytes410];for(size_t i=0;i<sizeof(power);++i)power[i]=EEPROM.read(kTargetPowerOffset410+i);
+      power410.decode(power);connection.lowPower=power410.on;if(!power410.on)irrecv.enableIRIn();}
+  }
+  const bool wasEnabled=targetTestMode411(),linksChange=wasEnabled!=next.on();
+  const bool changed=test411.state.value()!=next.value()||test411.state.generation!=next.generation||(!wasEnabled&&next.on());
+  test411.apply(next);
+  if(changed){testHit411.clear();testHadHit411=false;unsafeConfirm49.reset();if(!power410.on)irrecv.resume();
+    if(linksChange){connection.online=connection.accepted=false;connection.out.count=0;deathAnimation=false;wasAlive=true;}
+    if(on){connection.state&=~uint32_t(1<<10);connection.proposedState&=~uint32_t(1<<10);connection.match=0;}
+    reports41.mark(2,millis()-30000);}
+  showLeds(millis());return AckOk41;
+}
+void handleTestIr411(uint32_t now){
+  using namespace lasergame;
+  if(testHit411.pending||(testHadHit411&&!elapsed(now,testHit411.started,kTestDarkMs411))){unsafeConfirm49.reset();return;}
+  const auto& state=test411.state;Shot shot;uint32_t value=0;uint8_t shooter=0;
+  if(state.unsafe()){
+    uint16_t frame=0;if(!unsafeIrShape49(irrecv,results,frame,state.decoder())){unsafeConfirm49.reset();return;}
+    const uint16_t scope=uint16_t(state.ticket)?uint16_t(state.ticket):1;
+    if(!unsafeConfirm49.accept(frame,state.main,state.ticket,scope,now,state.decoder()==3))return;
+    // Unsafe capture alone cannot name a player. Attribute only a complete
+    // strict-CRC shot; never guess a shooter from damaged/erased fields.
+    if(decodeIr14Strict(frame,shot)&&shot.weapon)shooter=shot.player;
+  }else{
+    unsafeConfirm49.reset();if(!decodeIrCapture44(irrecv,results,shot,value,state.repair(),state.decoder())||!shot.weapon)return;
+    shooter=shot.player;
+  }
+  if(testHit411.begin(shooter,state,now))testHadHit411=true;
+}
 void handleIr(uint32_t now) {
   // decode() leaves results untouched when no capture is available. Never let
   // an old raw buffer become another hit on the next loop iteration.
   results = decode_results{};
   const bool decoded = irrecv.decode(&results);
+  if(test411.state.on()){if(targetTestMode411()&&results.rawbuf)handleTestIr411(now);return;}
   // save_buffer=true rearms in decode(). A second resume() here would discard
   // any next frame that started while we were reading the immutable copy.
   // Unsafe remains unattributed, but noise pulses and household remote frames
@@ -224,6 +298,7 @@ void setup() {
   resetIdleHue49=connection.baseHue;
   uint8_t resetBytes49[lasergame::kTargetResetBytes49];for(size_t i=0;i<sizeof(resetBytes49);++i)resetBytes49[i]=EEPROM.read(lasergame::kTargetResetOffset49+i);
   lasergame::TargetResetFence49 resetFence49;if(resetFence49.decode(resetBytes49)&&resetFence49.generation)resetIdleHue49=resetFence49.hue;
+  {uint8_t bytes[lasergame::kTargetColourBytes411];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetColourOffset411+i);idleColour411.decode(bytes);}
   connection.sibling = lasergame::Mac(sibling);
   if (!lasergame::isTarget(lasergame::Mac(self)) || !lasergame::isTarget(connection.sibling) ||
       lasergame::Mac(self) == connection.sibling ||
@@ -263,6 +338,7 @@ void setup() {
   lasergame::loadRole(mainRole);
   lasergame::saveRole(mainRole);
   {uint8_t bytes[lasergame::kPowerRecordBytes410];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetPowerOffset410+i);power410.decode(bytes);connection.lowPower=power410.on;}
+  {uint8_t bytes[lasergame::kTestRecordBytes411];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetTestOffset411+i);test411.load(bytes);}
   mainLease410.begin(mainRole,millis());
   Serial.print(FPSTR(imageIdentity));
   Serial.printf_P(PSTR(" ID=%u position=%u sibling=%u gun=%u\n"), selfId,
@@ -345,6 +421,14 @@ void loop() {
   lasergame::Received event;
   uint8_t processed = 0;
   while (processed++ < 16 && radio.pop(event)) {
+    if(event.packet.idMessage==lasergame::kTestState411){
+      if(mainRole.controls(event.from,event.packet)&&lasergame::testStateShape411(event.packet)){
+        const auto code=applyTargetTest411(event.packet);
+        if(code!=lasergame::AckOk41||test411.acknowledgeAllowed())radio.send(event.from,lasergame::testStateAck411(event.packet,code));
+      }
+      continue;
+    }
+    if(event.packet.idMessage==lasergame::kTestHitAck411){testHit411.acknowledge(event.from,event.packet,mainRole);continue;}
     if(event.packet.idMessage==lasergame::kMetadataRequest47){
       if(lasergame::isGun(event.from)&&!event.packet.session()&&!event.packet.value&&(!event.packet.term||event.packet.term==reportBoot47))
         {metadataDelivery47.reconnect(event.from.bytes[5],now);targetHealth47(now);reports41.mark(1,now);}
@@ -363,6 +447,7 @@ void loop() {
         if(metadataDelivery47.observerBoot(peer+1)!=boot){
           metadataDelivery47.reconnect(peer+1,now,boot);reportDiscovery47.need(peer+1,now);
           if(event.from==connection.gun||peer+1==mainRole.id)reportingMainKnown47=false;
+          if(peer+1==mainRole.id){test411.ackCopies=0;reports41.mark(2,now-30000);}
         }
         if(event.from==connection.gun&&event.packet.idMessage==lasergame::kKitScope47&&event.packet.value==connection.preparedToken&&
            uint8_t(event.packet.session()>>(connection.position==2?8:0))==selfId&&
@@ -385,30 +470,64 @@ void loop() {
       lasergame::TargetResetFence49 fence;bool duplicate=false;
       auto status=!lasergame::storageGuard().failed&&fence.decode(bytes)?fence.check(mainRole.id,event.packet,duplicate):lasergame::AckStorage41;
       if(status==lasergame::AckOk41&&!duplicate){
+        uint8_t power[lasergame::kPowerRecordBytes410],test[lasergame::kTestRecordBytes411],colour[lasergame::kTargetColourBytes411];
+        for(size_t i=0;i<sizeof(power);++i)power[i]=EEPROM.read(lasergame::kTargetPowerOffset410+i);
+        for(size_t i=0;i<sizeof(test);++i)test[i]=EEPROM.read(lasergame::kTargetTestOffset411+i);
+        for(size_t i=0;i<sizeof(colour);++i)colour[i]=EEPROM.read(lasergame::kTargetColourOffset411+i);
+        const uint32_t ticket=event.packet.value>>8;lasergame::TargetColourState411 nextColour;bool colourDuplicate=false;
+        auto colourPacket=event.packet;colourPacket.idMessage=lasergame::kTargetColourCommand411;colourPacket.inSession(lasergame::kTargetColourScope411);
+        status=lasergame::stagePowerOff411(power,mainRole.id,event.packet.term,ticket);
+        if(status==lasergame::AckOk41)status=lasergame::stageTestOff411(test,mainRole.id,event.packet.term,ticket);
+        if(status==lasergame::AckOk41)status=nextColour.decode(colour)?nextColour.check(mainRole.id,colourPacket,colourDuplicate):lasergame::AckStorage41;
+        if(status!=lasergame::AckOk41){radio.send(event.from,lasergame::kitResetAck49(event.packet,status));continue;}
+        nextColour.main=mainRole.id;nextColour.generation=event.packet.term;nextColour.ticket=ticket;nextColour.hue=uint8_t(event.packet.value);nextColour.encode(colour);
         fence.generation=event.packet.term;fence.ticket=event.packet.value>>8;fence.main=mainRole.id;fence.hue=uint8_t(event.packet.value);
         fence.encode(bytes);for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(lasergame::kTargetResetOffset49+i,bytes[i]);
+        for(size_t i=0;i<sizeof(power);++i)EEPROM.write(lasergame::kTargetPowerOffset410+i,power[i]);
+        for(size_t i=0;i<sizeof(test);++i)EEPROM.write(lasergame::kTargetTestOffset411+i,test[i]);
+        for(size_t i=0;i<sizeof(colour);++i)EEPROM.write(lasergame::kTargetColourOffset411+i,colour[i]);
         uint8_t role[8];lasergame::encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
-        resetIdleHue49=fence.hue;connection.unpair();connection.match=0;connection.out.count=0;
+        connection.unpair();connection.match=0;connection.out.count=0;
         hitDelivery=lasergame::HitDelivery();unsafeConfirm49.reset();deathAnimation=false;wasAlive=true;
         colorToken41=teamColor41=0;colorOwner41=lasergame::Mac();colorReceipt47=lasergame::ColorReceipt47();
-        savePairing();if(!lasergame::storageGuard().failed&&!lasergame::commitStorage())status=lasergame::AckStorage41;
-        if(lasergame::storageGuard().failed)status=lasergame::AckStorage41;
-        else mainRole.dirty=false;
+        uint8_t pair[24];connection.encodePairRecord(pair);EEPROM.write(26,0);
+        for(size_t i=0;i<sizeof(pair);++i)EEPROM.write(32+i,pair[i]);for(size_t i=0;i<6;++i)EEPROM.write(12+i,0);
+        if(!lasergame::commitStorage())status=lasergame::AckStorage41;
+        else{
+          mainRole.dirty=false;memcpy(savedPairRecord,pair,sizeof(pair));savedGun=lasergame::Mac();resetIdleHue49=fence.hue;idleColour411=nextColour;
+          power410.decode(power);connection.lowPower=false;test411.state.decode20(test);test411.stop();testHit411=lasergame::TestHitDelivery411();testHadHit411=false;hasAppliedColor41=false;
+          irrecv.enableIRIn();showLeds(millis());
+        }
       }
       radio.send(event.from,lasergame::kitResetAck49(event.packet,status));continue;
+    }
+    if(event.packet.idMessage==lasergame::kTargetColourCommand411){
+      if(!mainRole.controls(event.from,event.packet)||!lasergame::targetColourShape411(event.packet))continue;
+      uint8_t bytes[lasergame::kTargetColourBytes411];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetColourOffset411+i);
+      lasergame::TargetColourState411 next;bool duplicate=false;auto code=next.decode(bytes)?next.check(mainRole.id,event.packet,duplicate):lasergame::AckStorage41;
+      if(code==lasergame::AckOk41&&!duplicate){
+        if(connection.reservedForRound())code=lasergame::AckBusy41;
+        else{
+          next.main=mainRole.id;next.generation=event.packet.term;next.ticket=event.packet.value>>8;next.hue=uint8_t(event.packet.value);next.encode(bytes);
+          for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(lasergame::kTargetColourOffset411+i,bytes[i]);
+          uint8_t role[8];lasergame::encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
+          if(!lasergame::commitStorage())code=lasergame::AckStorage41;else{mainRole.dirty=false;idleColour411=next;hasAppliedColor41=false;showLeds(now);}
+        }
+      }
+      radio.send(event.from,lasergame::targetColourAck411(event.packet,code));continue;
     }
     if(event.packet.idMessage==lasergame::kLowPowerCommand410){
       if(!mainRole.controls(event.from,event.packet)||!lasergame::lowPowerShape410(event.packet))continue;
       uint8_t bytes[lasergame::kPowerRecordBytes410];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kTargetPowerOffset410+i);
       lasergame::LowPowerState410 next;bool duplicate=false;auto code=next.decode(bytes)?next.check(mainRole.id,event.packet,duplicate):lasergame::AckStorage41;
       if(code==lasergame::AckOk41&&!duplicate){
-        if(connection.reservedForRound()||connection.pending)code=lasergame::AckBusy41;
+        if((event.packet.value&1)&&(connection.reservedForRound()||connection.pending))code=lasergame::AckBusy41;
         else{
           next.main=mainRole.id;next.generation=event.packet.term;next.ticket=event.packet.value>>8;next.on=event.packet.value&1;next.encode(bytes);
           for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(lasergame::kTargetPowerOffset410+i,bytes[i]);
           uint8_t role[8];lasergame::encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
           if(!lasergame::commitStorage())code=lasergame::AckStorage41;
-          else{mainRole.dirty=false;power410=next;connection.lowPower=next.on;if(next.on)irrecv.disableIRIn();else irrecv.enableIRIn();showLeds(now);}
+          else{mainRole.dirty=false;power410=next;connection.lowPower=next.on;if(next.on){irrecv.disableIRIn();powerLedsOff410=false;}else irrecv.enableIRIn();showLeds(millis());}
         }
       }
       radio.send(event.from,lasergame::lowPowerAck410(event.packet,code));continue;
@@ -452,7 +571,7 @@ void loop() {
       FastLED.show();
       digitalWrite(kAliveLed, LOW);
       relayReceiver.begin(mainRole.id, radio.channel, event.packet.value, "target", selfId,
-                          power410.on?-1:kLinkLed);
+                          kLinkLed);
       return;
     }
     updateMode.owner = lasergame::gunMac(mainRole.id);
@@ -479,6 +598,7 @@ void loop() {
         teamColor41=colorReceipt47.value();colorToken41=connection.preparedToken;colorOwner41=event.from;radio.sendReport(event.from,ack);
       }
     }
+    if(test411.state.on())continue;
     connection.receive(event.from, event.packet, now);
     if(hitDelivery.pending&&hitDelivery.match!=connection.match)hitDelivery.pending=false;
     savePairing();  // Persist phase/owner before an application commit echo leaves.
@@ -501,10 +621,10 @@ void loop() {
     fill_solid(leds, kLedCount, CRGB::Black);
     FastLED.show();
     maintenanceMode = true;
-    maintenance.begin("target", selfId, uint8_t(updateMode.token), mainRole.id, radio.channel,power410.on?-1:kLinkLed);
+    maintenance.begin("target", selfId, uint8_t(updateMode.token), mainRole.id, radio.channel,kLinkLed);
     return;
   }
-  connection.tick(now);
+  if(!test411.state.on())connection.tick(now);
   radio.flush(connection.out);
   static bool reportedOnline = false;
   if (reportedOnline != connection.online) {
@@ -512,14 +632,15 @@ void loop() {
     Serial.printf("Target %u link=%s gun=%u\n", selfId, reportedOnline ? "online" : "offline",
                   connection.gun.bytes[5]);
   }
-  savePairing();
+  if(!test411.state.on())savePairing();
   if (!digitalRead(kRecvPin)) lastIrActivity = now;
   if(!power410.on)handleIr(now);
-  if (connection.online)
+  if (connection.online&&!test411.state.on())
     hitDelivery.tick(connection.gun, connection.out, now);
   else
     hitDelivery.pending = false;
   radio.flush(connection.out);
+  {lasergame::Packet packet;if(targetTestMode411()&&!power410.on&&testHit411.next(now,packet))radio.broadcast(packet);}
   showLeds(now);
   const uint32_t liveStatus =
       connection.baseHue |
@@ -527,12 +648,14 @@ void loop() {
       (uint32_t(connection.position == 2) << 9) | (uint32_t(connection.paired) << 10) |
       (uint32_t(connection.transactionPhase == 3 && connection.paired && !connection.pending)
        << 11) |
-      (uint32_t(power410.on) << 12)|(uint32_t(connection.gun.bytes[5]) << 16);
+      (uint32_t(power410.on) << 12)|(uint32_t(targetTestMode411())<<13)|
+      (uint32_t(targetTestMode411()&&testHadHit411&&!lasergame::elapsed(now,testHit411.started,lasergame::kTestDarkMs411))<<14)|
+      (1u<<15)|(uint32_t(connection.gun.bytes[5]) << 16)|(uint32_t(targetIdleHue49())<<24);
   static lasergame::ChangeReport statusChanges;
   const bool throughGun=reportingThroughGun47();
   if(!reportingMainKnown47){
     uint8_t peer=mainRole.id;
-    if(lasergame::isGun(connection.gun)&&connection.online)peer=connection.gun.bytes[5];
+    if(!power410.on&&lasergame::isGun(connection.gun)&&connection.online)peer=connection.gun.bytes[5];
     reportDiscovery47.need(peer,now);
   }
   uint8_t missing=0;if(reportDiscovery47.next(now,missing))radio.send(lasergame::gunMac(missing),lasergame::Packet(lasergame::kMetadataRequest47,0));
@@ -551,7 +674,7 @@ void loop() {
     radio.broadcast(lasergame::Packet(lasergame::Telemetry, liveStatus));
     reports41.mark(0, now);
   }
-  const uint16_t periods[9] = {uint16_t(power410.on?3000:750),uint16_t(power410.on?30000:10000),0,0,250,250,250,250,250};
+  const uint16_t periods[9] = {uint16_t(power410.on?3000:750),uint16_t(power410.on?30000:10000),30000,0,250,250,250,250,250};
   uint8_t report;
   if (reports41.next(periods, now, report)) {
     switch (report) {
@@ -560,6 +683,9 @@ void loop() {
         break;
       case 1:
         targetHealth47(now);
+        break;
+      case 2:
+        if(test411.reportReady()&&(!test411.state.on()||targetTestMode411()))radio.broadcast(lasergame::testStateReport411(test411,mainRole));
         break;
       case 4: {
         lasergame::Packet caps(lasergame::Capabilities,
@@ -590,9 +716,10 @@ void loop() {
       }
     }
   }
-  {static uint32_t value=UINT32_MAX,term=0,changedAt=0,at=0;const uint32_t next=power410.value();
-    if(value!=next||term!=mainRole.generation){value=next;term=mainRole.generation;changedAt=now;at=now-3000;}
+  {static uint32_t value=UINT32_MAX,term=0,changedAt=0,at=0;static uint8_t owner=0;const uint32_t next=power410.value();
+    const uint32_t generation=power410.ticket?power410.generation:mainRole.generation;const uint8_t main=power410.ticket?power410.main:mainRole.id;
+    if(value!=next||term!=generation||owner!=main){value=next;term=generation;owner=main;changedAt=now;at=now-3000;}
     const uint32_t period=power410.on||!lasergame::elapsed(now,changedAt,20000)?3000:30000;
-    if(lasergame::elapsed(now,at,period)){at=now;lasergame::Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410);radio.broadcast(report);}}
+    if(power410.valid&&lasergame::elapsed(now,at,period)){at=now;lasergame::Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410|owner);radio.broadcast(report);}}
   delay(1);
 }

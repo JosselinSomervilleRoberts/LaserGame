@@ -20,11 +20,11 @@ int main(){for(uint32_t now=0;now<4000;now++){
 `});execFileSync('.build/test_status_led49');
   const gun=readFileSync('gun/gun.ino','utf8'),target=readFileSync('plastron/plastron.ino','utf8');
   const normal=gun.slice(gun.indexOf('void gererAttenteDeConnexion()'),gun.indexOf('\nvoid affichage()'));
-  assert.match(normal,/digitalWrite\(led,fieldConsole.power410.on\?HIGH:LOW\)/);assert.doesNotMatch(normal,/ledState/);
+  assert.match(normal,/blueUpdate49\(\)\.idle\(led,fieldConsole.power410.on\)/);assert.doesNotMatch(normal,/ledState/);
   const setup=target.slice(target.indexOf('void setup()'),target.indexOf('\nvoid loop()'));
   assert.ok(setup.indexOf('digitalWrite(kPowerLed, HIGH)')<setup.indexOf('initializeInstalledImage()'));
   const transfer=gun.slice(gun.indexOf('bool showTransferStatus()'),gun.indexOf('bool serviceMainFlash()'));
-  assert.match(transfer,/if\(fieldConsole.cache.receiving&&!fieldConsole.power410.on\)lasergame::blueUpdate49\(\)\.start\(led,100\);else lasergame::blueUpdate49\(\)\.stop\(\)/);
+  assert.match(transfer,/if\(fieldConsole.cache.receiving\)lasergame::blueUpdate49\(\)\.start\(led,100\);else lasergame::blueUpdate49\(\)\.stop\(\)/);
 });
 
 test('OTA-only blue timer cannot alias steady-on with slow chunk callbacks and releases on every stop',()=>{
@@ -44,6 +44,11 @@ int main(){UpdateBlueTicker49 blue;blue.start(-1,100);assert(!starts);blue.start
  tick();assert(pinValue);blue.start(15,100);assert(starts==2&&stops==1&&period==100&&!pinValue);
  for(int callback=0;callback<30;callback++){blue.start(15,100);assert(starts==2);tick();assert(pinValue);tick();assert(!pinValue);}
  blue.stop();assert(stops==2&&!pinValue&&!tick);blue.stop();assert(stops==2);blue.start(13,100);assert(starts==3);blue.stop();assert(!pinValue&&!tick);
+ blue.idle(15,true);assert(pinValue);blue.start(15,100);assert(!pinValue);blue.idle(15,true);assert(!pinValue);tick();assert(pinValue);tick();assert(!pinValue);
+ blue.stop();assert(pinValue&&!tick);blue.stop();assert(pinValue);blue.idle(15,false);assert(!pinValue);
+ blue.idle(13,true);assert(pinValue);blue.start(13,100);assert(!pinValue);
+ tick();assert(pinValue);tick();assert(!pinValue);blue.stop();assert(pinValue&&!tick);
+ blue.idle(13,false);assert(!pinValue);
 }
 `});execFileSync('.build/test_blue_timer49');
   const receiver=readFileSync('lib/LaserGame/relay_receiver.h','utf8');

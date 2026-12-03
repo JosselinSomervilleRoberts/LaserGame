@@ -1,4 +1,62 @@
-# Radio contract v5 update envelope / firmware 4.10
+# Radio contract v5 update envelope / firmware 4.12
+
+## Current4.12 additions
+
+Control17 kind3 is gun-only (ID1–15); kind1 remains gun+fresh kit, kind2 target.
+Gun/target actual power is separate from heartbeat liveness. Targets retain an
+8-second link limit while a validated owner uses low-power2.5-second pings;
+normal rates remain unchanged. STBY never means play-ready and does not repeat
+pairing finalization. Ready LCD counts current ready kits; red exits ordinary
+menus without Apply, while passcode red remains usable.
+
+RGB is sent only after confirmed team selection and matching state echoes, not
+from the menu draft. Targets retain last applied RGB in RAM through ordinary
+disconnect/re-pairing. Explicit reset/idle-color Apply clears that display latch;
+reboot starts with saved idle hue until fresh RGB. No color heartbeat writes,
+factory-hue changes, new packets, longer IR or storage extension are introduced.
+Played Main/gun/front/back require412. Select Main to bootstrap gunOnlyPower412
+before receivers, with exact image/reboot/full-feed proof and unchanged reserve.
+
+## Current 4.11 additions
+
+Played Main/gun/front/back kits require411. IR14, pins, carrier, 68-ms commands,
+80-ms fire floor and normal heartbeat rates are unchanged. Bootstrap only an
+explicitly selected Main via `deviceTools411` before the original receivers.
+
+Independent testing uses separate12-byte messages163 state,164 hit,165 hit ACK,
+168 state ACK and169 state report. State carries ticket24<<8 plus flags, captured
+Main generation in term and session0x5411. Flags are On bit0, decoder bits1–2,
+repair3, unsafe4, Lives5 and initial-wake6. Off is zero. Reports use session
+0x5410|MainID; ACKs echo value/term and put AckCode in session. Main paces claim/
+state pairs at25ms within six seconds; active testing is announced every3s for
+newly powered boards. Mode proof never refreshes presence or writes heartbeats.
+
+Test hits carry the mode ticket and delivery sequence in value, generation in
+term, shooter bits0–3/Main bits4–7 in session. Bit15 marks an unattributed hit
+with shooter zero. Up to four copies80ms apart expire after600ms. Targets darken
+for2s; valid shooters ACK and suppress duplicate sounds. No test event changes
+competitive points, K/D, lives, ammo or shot ledgers. Unsafe envelopes still use
+the selected decoder; invalid attribution never invents a shooter.
+
+TM11 receipts occupy gun1116..1135/target96..115; CL11 idle-color receipts use
+target116..135. Color command166/ACK167 uses session0x4311 and ticket24<<8|hue.
+All are guarded board-bound checkpoints; unknown occupied records fail closed.
+Reset commits unpair, testing Off, normal power and idle color together before
+its receipt. Cached testing On stays dormant after boot and suppresses ordinary
+pairing/IR until fresh current-Main state; starting a game requires known Off.
+Blue OTA blinking overrides steady gun low-power indication, then restores it.
+The target standby hotfix blanks its RGB strip on entry and refreshes black every
+500ms, holds red/green levels and uses steady blue with the same OTA priority.
+Sleeping paired targets use existing direct reports/discovery instead of relying
+on a normal-power owner whose heartbeat rejects their different power echo.
+No new packet, faster heartbeat or flash write is added. Automatic update standby
+uses targeted commands only for targets; gun/Main power is never changed.
+The gun standby hotfix validates Pong sender/challenge/match and stores each
+peer's actual power separately from liveness. A different power bit no longer
+marks a reachable target offline. Sleeping kits cannot play; finalization repair
+does not repeat merely because a finalized target sleeps. LCD uses STBY/CONN/DECO.
+Two target mode reports and an idle gun report every30s make the calculated quiet
+kit budget684/min playing and398/min lobby, excluding shared Main/events/HTTP.
 
 ## Current 4.10 additions
 

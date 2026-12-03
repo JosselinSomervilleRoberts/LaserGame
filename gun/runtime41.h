@@ -564,10 +564,10 @@ void serviceSettings41(uint32_t now) {
 }
 
 void serviceTargetColor41(uint32_t now) {
-  const auto* team =
-      fieldConsole.arena.team(!started && display41.teamRequired ? display41.teamDraft : teamId);
+  if(!equipeChosen||display41.teamRequired)return;
+  const auto* team = fieldConsole.arena.team(teamId);
   if (!team) return;
-  for(uint8_t i=0;i<2;++i){const auto& peer=connection.peers[i];if(!peer.online||!peer.committed){colorDelivery47.disconnect(i);continue;}
+  for(uint8_t i=0;i<2;++i){const auto& peer=connection.peers[i];if(!peer.online||!peer.committed){colorDelivery47.disconnect(i);continue;}if(!peer.stateEchoed)continue;
     {lasergame::RadioReport47 report;
       if(colorDelivery47.next(i,peer.mac,team->color(),connection.commitToken,reportBoot47,now,report))radio.sendReport(peer.mac,report);
     }
@@ -592,8 +592,8 @@ bool setVolume44(uint8_t next) {
 }
 void gunPowerHardware410(){
   connection.lowPower=fieldConsole.power410.on;
+  lasergame::blueUpdate49().idle(led,fieldConsole.power410.on);
   lasergame::blueUpdate49().stop();
-  digitalWrite(led,fieldConsole.power410.on?HIGH:LOW);
   if(fieldConsole.power410.on){soundQueue41.clear();triggerGate42.block();digitalWrite(laser,LOW);lcd.noBacklight();myDFPlayer.sleep();}
   else{myDFPlayer.wakeUp();myDFPlayer.volume(volume);lcd.backlight();needRefreshAll=true;}
 }
@@ -611,13 +611,27 @@ lasergame::AckCode41 applyGunPower410(const Packet& packet){
   fieldConsole.role.dirty=false;fieldConsole.power410=current;fieldConsole.powerExpected410=current.value();gunPowerHardware410();return AckOk41;
 }
 void publishPower410(uint32_t now){
-  static uint32_t value=UINT32_MAX,term=0,changedAt=0,at=0;
+  static uint32_t value=UINT32_MAX,term=0,changedAt=0,at=0;static uint8_t owner=0;
+  if(!fieldConsole.power410.valid)return;
   const uint32_t next=fieldConsole.power410.value();
-  if(next!=value||term!=fieldConsole.role.generation){value=next;term=fieldConsole.role.generation;changedAt=now;at=now-3000;}
+  const uint32_t generation=fieldConsole.power410.ticket?fieldConsole.power410.generation:fieldConsole.role.generation;
+  const uint8_t main=fieldConsole.power410.ticket?fieldConsole.power410.main:fieldConsole.role.id;
+  if(next!=value||term!=generation||owner!=main){value=next;term=generation;owner=main;changedAt=now;at=now-3000;}
   const uint32_t period=fieldConsole.power410.on||!lasergame::elapsed(now,changedAt,20000)?3000:30000;
   if(!lasergame::elapsed(now,at,period))return;at=now;
-  Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410);
+  Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410|owner);
   fieldConsole.observe({lasergame::Mac(addressSelf),report},now);radio.broadcast(report);
+}
+lasergame::AckCode41 wakeGunFromButtons(){
+  using namespace lasergame;
+  if(!fieldConsole.power410.on)return AckOk41;
+  if(storageGuard().failed||!fieldConsole.power410.valid)return AckStorage41;
+  uint32_t minimum=fieldConsole.power410.ticket;
+  if(game42.localRevision>minimum)minimum=game42.localRevision;
+  if(game42.globalRevision>minimum)minimum=game42.globalRevision;
+  if(minimum>=0xffffff)return AckStorage41;
+  Packet wake(kLowPowerCommand410,(minimum+1)<<8);wake.term=fieldConsole.role.generation;wake.inSession(kLowPowerScope410);
+  return applyGunPower410(wake); // One local guarded commit; no Main request or kit command.
 }
 bool resetGunState49(uint8_t color,uint32_t ticket){
   if(started||!ticket||ticket>lasergame::kRevisionMax42||ticket<=game42.localRevision)return false;
@@ -625,8 +639,15 @@ bool resetGunState49(uint8_t color,uint32_t ticket){
   lasergame::TargetResetFence49 fence;if(!fence.decode(receipt))return false;
   lasergame::Packet request(lasergame::kKitReset49,(ticket<<8)|color);request.term=fieldConsole.role.generation;request.inSession(lasergame::kKitResetScope49);
   bool duplicate=false;if(fence.check(fieldConsole.role.id,request,duplicate)!=lasergame::AckOk41||duplicate)return false;
+  uint8_t power[lasergame::kPowerRecordBytes410],test[lasergame::kTestRecordBytes411];
+  for(size_t i=0;i<sizeof(power);++i)power[i]=EEPROM.read(lasergame::kGunPowerOffset410+i);
+  for(size_t i=0;i<sizeof(test);++i)test[i]=EEPROM.read(lasergame::kGunTestOffset411+i);
+  if(lasergame::stagePowerOff411(power,fieldConsole.role.id,fieldConsole.role.generation,ticket)!=lasergame::AckOk41||
+     lasergame::stageTestOff411(test,fieldConsole.role.id,fieldConsole.role.generation,ticket)!=lasergame::AckOk41)return false;
   fence.main=fieldConsole.role.id;fence.generation=fieldConsole.role.generation;fence.ticket=ticket;fence.hue=color;fence.encode(receipt);
   for(size_t i=0;i<sizeof(receipt);++i)EEPROM.write(lasergame::kGunResetOffset49+i,receipt[i]);
+  for(size_t i=0;i<sizeof(power);++i)EEPROM.write(lasergame::kGunPowerOffset410+i,power[i]);
+  for(size_t i=0;i<sizeof(test);++i)EEPROM.write(lasergame::kGunTestOffset411+i,test[i]);
   uint8_t role[8];lasergame::encodeMain(fieldConsole.role,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
   game42.localRevision=ticket;game42.stop();game42.disabled=game42.adminPaused=game42.globalPaused=false;
   game42.alive=vivant=true;vie=kAliveValue42;game42.ammo=munitions=munitionsMax[weapon];game42.cheats=0;
@@ -634,15 +655,18 @@ bool resetGunState49(uint8_t color,uint32_t ticket){
   invincible=munitions_illim=rapidFire=isReloading=false;hue=color;
   EEPROM.write(99,color);EEPROM.write(190,0);EEPROM.write(191,0);EEPROM.write(192,0);
   EEPROM.write(198,kAliveValue42);EEPROM.write(199,respawnsRestants);
+  EEPROM.write(231,1);
   soundQueue41.clear();triggerGate42.block();display41.closeMenu();digitalWrite(laser,LOW);
-  deconnecter();if(lasergame::storageGuard().failed)return false;fieldConsole.role.dirty=false;return true;
+  deconnecter();if(lasergame::storageGuard().failed)return false;
+  fieldConsole.role.dirty=false;fieldConsole.power410.decode(power);fieldConsole.powerExpected410=fieldConsole.power410.value();
+  fieldConsole.test411.mode.state.decode20(test);fieldConsole.test411.mode.stop();light_on=true;gunPowerHardware410();return true;
 }
 lasergame::CommandResult41 handleCommand41(const lasergame::ControlView41& c) {
   using namespace lasergame;
   const uint32_t now = millis();
   if(c.operation==LowPower410){
-    if(c.size!=1||c.payload[0]>1||!c.expectedRevision||c.expectedRevision>0xffffff)return {400,AckInvalid41,0};
-    Packet packet(kLowPowerCommand410,(c.expectedRevision<<8)|c.payload[0]);packet.term=fieldConsole.role.generation;packet.inSession(kLowPowerScope410);
+    if((c.size!=1&&c.size!=3)||c.payload[c.size-1]>1||!c.expectedRevision||c.expectedRevision>0xffffff)return {400,AckInvalid41,0};
+    Packet packet(kLowPowerCommand410,(c.expectedRevision<<8)|c.payload[c.size-1]);packet.term=fieldConsole.role.generation;packet.inSession(kLowPowerScope410);
     const auto code=applyGunPower410(packet);return {uint16_t(code==AckOk41?200:code==AckStorage41?500:409),code,c.expectedRevision};
   }
   if(fieldConsole.power410.on&&c.operation==TestSound41)return {409,AckBusy41,0};

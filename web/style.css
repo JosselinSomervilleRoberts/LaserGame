@@ -87,4 +87,22 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 @media(max-width:760px){.ffa-players{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #teamChoice{padding-inline:12px;color:var(--text)}
 #teamChoice option{background:var(--raised);color:var(--text)}
+.communication-notifications{position:fixed;inset:auto 20px 20px auto;z-index:1000;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:min(360px,calc(100vw - 32px));max-height:50dvh;overflow-y:auto;pointer-events:none;margin:0;padding:0;border:0;background:transparent}
+.communication-notifications[hidden]{display:none}
+.communication-badge{display:flex;align-items:flex-start;gap:8px;width:fit-content;max-width:100%;margin:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 6px 24px #0004;pointer-events:auto}
+.communication-badge[hidden]{display:none}
+.communication-badge .communication-message{margin:0;padding:8px 12px;border:0;border-radius:0;background:none;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.communication-dismiss{display:grid;place-items:center;width:32px;height:32px;flex:none;margin:2px 2px 0 0;padding:6px;border:0;border-radius:6px;background:none;color:var(--secondary);cursor:pointer}
+.communication-dismiss:hover{background:var(--raised);color:var(--text)}
+.communication-dismiss svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8}
+.power-button{flex:none;width:32px;height:32px;padding:6px}.power-button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8}.power-button.is-low-power{color:var(--warn)}.power-button.is-normal-power{color:var(--good)}.power-button.is-unknown-power{color:var(--muted)}
+.equipment-card header{flex-direction:row;align-items:flex-start}.equipment-details{display:grid;gap:4px;flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer}.equipment-details>span:last-child{font-size:12px;color:var(--secondary)}
+.signal{align-content:start}.signal-inspect{display:grid;align-content:start;gap:4px;min-width:0;padding:0;border:0;background:none;color:inherit;text-align:left;font:inherit}.signal>button.signal-inspect{cursor:pointer}.signal .power-button{justify-self:start;margin-top:4px}
+.target-presence{display:grid!important;grid-template-columns:minmax(0,1fr) 32px!important;align-items:center;border-inline-start:3px solid var(--target-idle-color,var(--line));padding-inline-start:8px}.target-inspect{display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;padding:4px 0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;font:inherit}.target-inspect small{grid-column:2/-1}
+.target-dialog{width:min(480px,calc(100vw - 32px))}
+.target-setup-heading,.target-color-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}.target-color-choices{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin-block:16px}.target-color-choices button{aspect-ratio:1;border:2px solid transparent;border-radius:6px;background:var(--swatch);cursor:pointer}.target-color-choices button[aria-pressed=true]{outline:2px solid var(--text);outline-offset:2px}
+.teams-dialog{width:min(860px,calc(100vw - 32px))}
+.team-editor-row{grid-template-columns:24px minmax(80px,1fr) 188px 36px 88px 90px 64px}
+.team-editor-row .color-swatches{grid-template-columns:repeat(8,20px);grid-template-rows:repeat(2,20px);width:188px}
+@media(max-width:760px){.team-editor-row{grid-template-columns:24px minmax(80px,1fr) 64px}.team-editor-row input[data-team-name]{grid-column:2/4;grid-row:1}.team-editor-row .color-swatches{grid-column:1/-1;grid-row:2}.team-editor-row input[type=color]{grid-column:1;grid-row:3;width:36px}.team-editor-row input[data-team-hex]{grid-column:2;grid-row:3;margin-left:0;width:100%}.team-editor-row>.check-label{grid-column:2;grid-row:4}.team-editor-row>.button{grid-column:3;grid-row:4}}
 .main-selection{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}

@@ -1,5 +1,11 @@
 # Working on LaserGame
 
+OTA `otaLifecycleV1` preserves the native15-second socket timeout even when the
+pinned server resets it to zero. Status/deferred replies retain short writes and
+the network reserve; image files release after their last read. Bootstrap only
+selected Main with exact build/marker/reboot/full-feed proof. Keep per-job RAM
+observations, unknown-capability labels and the12422-byte dispatch guard.
+
 This is a personal ESP8266 laser-tag project, not a Mistral project. Local
 firmware builds and host tests are appropriate. Do not use a GPU cluster.
 
@@ -235,6 +241,33 @@ firmware builds and host tests are appropriate. Do not use a GPU cluster.
     profiles/body share one tagged allocation and release on every terminal path.
 
 ## Initial USB flash on assembled equipment
+
+4.12: played kits require412. Control17 kind3 changes only the gun; kind1 remains
+kit and kind2 target. Bootstrap selected Main via gunOnlyPower412. Preserve radio/
+IR lengths, pins, EEPROM and reserves. Validate owner power from Ping and retain
+8-second target liveness for a sleeping owner. Never publish menu-draft RGB;
+targets keep last applied RGB in RAM across ordinary disconnect/re-pairing,
+clearing only for explicit reset/idle-color Apply. No heartbeat color writes.
+Ready LCD counts existing fresh reports; red exits menus without applying drafts,
+except passcode red input. Notifications overlay bottom-right without layout shifts.
+
+4.11: played kits require411. Independent testing preserves pairings and never
+changes competitive ledgers; cached On is dormant until fresh current-Main state.
+Start/reset/Main handoff/global power stop testing first; direct callers must
+retry explicitly after that exit, never replay their old mutation. Reset journals
+unpair/wake/test Off/idle color together. TM11 uses gun1116..1135/target96..115;
+CL11 target116..135. Preserve identity/sibling/factory hue; blank provisioning
+treats0..135 as meaningful. New mode/power proofs do not refresh presence.
+OTA fast blue overrides low-power steady blue; restore it after transfer.
+Multi-device updates restore normal power only after the relay settles, with
+exact scope/ACKs and no ambiguous command replay. Bootstrap selected Main via
+deviceTools411; never add Main or weaken memory reserves.
+Automatic update standby is targets-only; never change gun/Main power. Target
+standby blanks/refreshes the RGB strip, holds red/green and shows steady blue
+except during OTA blink. Sleeping targets report directly, not through a
+normal-power gun. Guns separate peer standby from liveness: validate nonce/match,
+retain connection/finalization, display STBY and block play for sleeping targets.
+Do not re-finalize a ready transaction on every standby heartbeat. Keep normal rates.
 
 4.9: all played Main/gun/front/back need409. Rules byte15 selects Standard0,
 Adaptive1, Soft erasures2, or Confirmed unsafe3 (Lives + unsafe only); target

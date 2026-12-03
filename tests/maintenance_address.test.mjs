@@ -28,6 +28,7 @@ test('actual maintenance allocator excludes associated and failed clients and re
 #include "local_api.h"
 #include "start_job.h"
 #include "power_policy.h"
+#include "test_mode411.h"
 using namespace lasergame;
 struct String:std::string {
   using std::string::string;String(const std::string& text):std::string(text){}
@@ -60,6 +61,8 @@ int opens=0,writes=0;
 struct File{explicit operator bool()const{return true;}size_t write(const uint8_t*,size_t size){++writes;return size;}void close(){}};
 struct {File open(const char*,const char*){++opens;return {};}}LittleFS;
 struct Context {
+  TestModeController411 test411;struct TestResult{uint16_t status;AckCode41 code;uint32_t revision;};
+  TestResult beginTestTransition411(uint8_t,uint32_t){assert(false);return {409,AckBusy41,0};}
   bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}
   Fleet fleet;ReportState47 reporting47;StartJob44 startJob44;uint8_t selfId=9;Mac host=gunMac(9);
   GameDescriptor42 descriptor42;
@@ -86,7 +89,9 @@ int main(){
   for(bool overlap:{false,true}){reset();opens=writes=0;Context context;
     if(overlap)snapshotBusy=true;else ESP.heap=11509;
     const auto result=context.dispatchAction("target","18");
-    assert(result.status==503&&result.body=="Relay memory busy; wait for status response");
+    assert(result.status==503&&result.body.find("Relay memory busy; wait for status response")!=String::npos);
+    assert(result.body.find("\\\"required\\\":12422")!=String::npos);
+    assert(result.body.find(overlap?"\\\"largeSnapshot\\\":true":"\\\"largeSnapshot\\\":false")!=String::npos);
     assert(opens==0&&writes==0&&context.commands==0&&sdkReads==0&&!context.relayToken);
     assert(context.dispatchReadFence49.active(10000));
     ESP.heap=14000;snapshotBusy=false;

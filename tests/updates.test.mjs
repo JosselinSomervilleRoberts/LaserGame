@@ -1,10 +1,33 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused} from '../web/updates.mjs';
+import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused,updateAvailability} from '../web/updates.mjs';
 import {FleetUpdater} from '../scripts/fleet-updater.mjs';
 import {ConnectionError} from '../scripts/real-source.mjs';
 import {broadcastAddresses} from '../scripts/discover.mjs';
 const base={kind:'gun',id:5,online:true,playing:false,protocol:5,updateReady:true,sharedUpdateReady:true,age:0,firmwareCode:400};
+test('dispatch RAM rejections retain exact measurements without treating them as success',async()=>{
+  const memory={heap:11000,required:12422,largeSnapshot:false};let calls=0;
+  const updater=new FleetUpdater({request:async()=>{++calls;return {status:503,text:JSON.stringify({error:{message:'Relay memory busy; wait for status response'},memory})};}});
+  await assert.rejects(updater.post('/api/dispatch',{kind:'target',id:17},'test'),error=>{
+    assert.equal(error.status,503);assert.deepEqual(error.memory,memory);return true;
+  });assert.equal(calls,1);
+});
+test('missing update observations never claim current equipment is disabled or requires USB',()=>{
+  assert.equal(updateAvailability({...base,kind:'target',id:17,firmwareCode:412,updateReady:false}),'Awaiting update capability');
+  for(const firmwareCode of [0,null,undefined])assert.equal(updateAvailability({...base,firmwareCode,updateReady:false}),'Awaiting firmware report');
+  assert.equal(updateAvailability({...base,statusFresh:false,updateReady:false}),'Awaiting status report');
+  assert.equal(updateAvailability({...base,sharedUpdateReady:false}),'Awaiting relay capability');
+  assert.equal(updateAvailability({...base,firmwareCode:399,updateReady:false}),'USB installation required');
+  assert.equal(updateAvailability(base),'Ready');
+  assert.equal(canUpdate({...base,updateReady:false}),false);
+});
+test('power/cleanup and completed-receiver transitions retain a fresh paused topology',()=>{
+  for(const state of ['stopping-test','power-on','power-off','uploading','verifying']){
+    const job={state,hostPlayer:9,devices:[{kind:'target',id:17,state:'complete'}]};
+    assert.equal(updateMonitoringPaused(job,1000,'UPDATE_PREPARING',1001),true);
+    assert.equal(updateMonitoringPaused(job,1000,'UPDATE_PREPARING',11000),false);
+  }
+});
 test('only active device gets a spinner; success and errors are explicit',()=>{
   assert.equal(updateStatus({state:'queued'},{}).icon,'queued');
   assert.equal(updateStatus({state:'uploading'},{upload:{state:'uploading',progress:43}}).label,'Uploading · 43%');

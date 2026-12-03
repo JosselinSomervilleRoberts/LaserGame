@@ -1,4 +1,61 @@
-# Game API · 4.10
+# Game API · 4.12
+
+The `otaLifecycleV1` Main hotfix retains native15-second TCP inactivity limits
+when ESPAsyncWebServer resets them to zero. Relay status and deferred write
+replies use the same retained, copy-owning response path as packed monitoring;
+every queued copy preserves the6000-byte reserve. Cached image files close after
+their last read, not after a delayed final ACK. No IR/radio or storage change.
+Bootstrap only an explicitly selected Main and verify its exact build, marker,
+reboot and full feed before receivers. The firmware label alone is insufficient.
+Scoped relay status includes heap/maxBlock/monitorBytes. A RAM dispatch rejection
+records its exact heap, required12422 and largeSnapshot flag; the laptop retains
+per-device before/after/rejection observations using existing reads, not polling.
+Unknown firmware/capability reports are awaiting data, not disabled or USB-required.
+Normal laptop monitoring stays paused through every update phase, including power
+preparation/restoration and a completed receiver's transition. Scoped command
+replies also exclude normal monitoring and hold the route only for their bounded
+duration; stale scores remain unknown. Gun standby never scans/retunes. Local
+blue+black wake after two seconds commits only the gun's next power revision,
+without a Main request, pairing reset or target power change.
+Standby restoration retains the complete set of touched targets across reboots
+and metadata loss. It waits up to30 seconds for missing readiness, never silently
+drops a target, and confirms Off for every captured ID before batch completion.
+
+4.12 extends control17 with `[3,gunId,on]` for gun-only power; kind1 remains kit,
+kind2 target. Main and that gun require412. The gun-image/relay `gunOnlyPower412`
+marker bootstraps only an explicitly selected Main before receivers, with exact
+image/reboot/full-feed proof. All frame sizes remain unchanged; played kits need412.
+UI column toggles address single devices, card-header toggles address kits, and
+the global header addresses all. Mixed/unknown state explicitly selects normal.
+Notifications float at bottom right, not inside form/table layout.
+
+4.11 preserves LGC4/LGA4/LGM5 sizes and adds Main-owned lobby device tools:
+
+- Operation17 also accepts `[kind,id,on]` (kind1 gun/2 target). A gun includes
+  only its fresh finalized targets; a target works independently of its sibling.
+- Operation18 accepts `[targetId,idleHue]`, hue0–240 in steps16. It preserves
+  factory pairing hue/identity and acknowledges only after persistence.
+- Operation19 accepts `[on]` for independent testing, bounded to six seconds.
+  Main captures the applied IR settings, persists intent and requires exact
+  receipts. Start/reset/Main handoff/global power stop testing before proceeding.
+
+These operations have target0/expected revision0. New Start/reset/test tools need
+411 kits. LGM5 record byte3 adds testing On/known in bits3/4; unknown is null.
+Target status bits13/14 show testing/dark, bit15 marks idle hue in bits24–31.
+`testMode`/`testDark` require fresh known reports, never implied by an old frame.
+`deviceTools411` requires an explicitly selected Main bootstrap, exact build,
+verified reboot and fresh full feed before receiver updates. Multi-device updates
+automatically use supported-target standby, never gun/Main power commands, and
+restore target normal power only after
+the relay settles; failed restoration remains a failure, not an upload success.
+Power ACKs require version4, exact request ID and a valid persisted revision.
+No lost or malformed command reply is automatically replayed.
+
+Current4.11 target low power blanks the RGB strip, holds red/green levels and
+shows steady blue, with OTA blinking taking priority. Sleeping paired targets
+report independently, since a normal-power gun cannot confirm their power echo.
+This supersedes the earlier all-target-LEDs-off policy below; physical red/green
+are held indications, not fresh link proof during standby.
 
 4.10 adds LGC4 operation 17: global target 0, expected revision 0, one boolean
 payload byte (On 1/Off 0). It is a Main-owned lobby transaction with a 6-second

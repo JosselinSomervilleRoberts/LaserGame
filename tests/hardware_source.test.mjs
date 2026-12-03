@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+function block(source,marker){const start=source.indexOf(marker);assert.ok(start>=0);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}assert.fail(marker);}
 test('gun ADC reads remain behind the Wi-Fi-safe blue-button sampler',()=>{
   const source=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   assert.equal((source.match(/analogRead\(/g)??[]).length,1);
@@ -31,7 +32,8 @@ test('IR14 receiver uses only a fresh capture and preserves servicing before LED
   assert.match(target,/results = decode_results\{\};\s*const bool decoded = irrecv.decode\(&results\);/);
   assert.match(target,/decodeIrCapture44\(irrecv, results, shot, value, bool\(connection.state & \(1u << 16\)\),decoder\)/);
   assert.match(target,/IRrecv irrecv\(kRecvPin, 40, 15, true\)/);
-  assert.doesNotMatch(target,/irrecv\.resume\(\)/); // Saved-buffer decode already rearms; don't clear the next IRQ capture.
+  assert.doesNotMatch(block(target,'void handleIr('),/irrecv\.resume\(\)/); // Saved-buffer decode already rearms; don't clear the next IRQ capture.
+  assert.match(block(target,'lasergame::AckCode41 applyTargetTest411('),/if\(changed\)[\s\S]*irrecv\.resume\(\)/); // A deliberate mode transition discards captures from the previous mode.
 });
 test('LCD connection labels use each target link independently without weakening kit readiness',()=>{
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');

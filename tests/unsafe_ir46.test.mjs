@@ -26,6 +26,7 @@ test('actual unsafe path rejects pulse noise and accepts only fresh shot-shaped 
 #include "connection.h"
 #include "hits.h"
 #include "ir14.h"
+#include "test_mode411.h"
 using namespace lasergame;
 constexpr uint16_t kStartOffset=1,kRawTick=2,kNecHdrMark=8960,kNecHdrSpace=4480,kNecBitMark=560,kNecOneSpace=1680,kNecZeroSpace=560;
 struct decode_results{uint16_t* rawbuf=nullptr;uint16_t rawlen=0;bool overflow=false,repeat=false;};decode_results results;
@@ -39,6 +40,8 @@ namespace lasergame{
 }
 struct{void tune(uint8_t){}}radio;
 TargetConnection connection;HitDelivery hitDelivery;UnsafeIrConfirm49 unsafeConfirm49;bool hadHit=false;uint32_t lastHit=0;
+TestModeRuntime411 test411;
+bool targetTestMode411(){return false;}void handleTestIr411(uint32_t){assert(false);}
 ${body(source,'void handleIr(')}
 int main(){connection.gun=gunMac(1);connection.preparedToken=7;connection.online=true;connection.match=42;connection.state=targetState(0,true,true,true,true,0,false,true);
  pulses[1]=4480;pulses[2]=2240;const uint16_t frame=encodeIr14(false,2,7)^1; // Corrupt CRC, real shot envelope.

@@ -8,7 +8,7 @@ test('actual upload indicator and LCD progress are bounded and suppress duplicat
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const blink=receiver.slice(receiver.indexOf('inline bool uploadBlink'),receiver.indexOf('inline bool recordFlashResult'));
   const start=gun.indexOf('void showUploadProgress(uint32_t done, uint32_t total) {');
-  const progress=gun.slice(start,gun.indexOf('\nbool handleDisconnectHold()',start));
+  const progress=gun.slice(start,gun.indexOf('\nbool handleWakeHold()',start));
   const fixture=`
 #include <cassert>
 #include <cstdint>
@@ -23,7 +23,6 @@ void digitalWrite(uint8_t,bool){}
 ${blink}
 namespace lasergame {using ::uploadBlink;}
 namespace lasergame {struct Blue{void start(int,uint16_t){}};Blue& blueUpdate49(){static Blue blue;return blue;}}
-struct{struct{bool on=false;}power410;}fieldConsole;
 int draws=0;uint8_t units=0;
 lasergame::DisplayState41 display41;lasergame::LcdDiff41 diff;std::string title;
 void drawFrame41(const lasergame::LcdFrame41& frame){
@@ -54,5 +53,5 @@ int main(){
   assert.match(gun,/Update\.onProgress\(showUploadProgress\)/);
   assert.match(gun,/Update\.begin\(meta\.bytes,\s*U_FLASH\)/);
   const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
-  assert.match(target,/relayReceiver\.begin\([\s\S]*"target",\s*selfId,\s*power410\.on\?-1:kLinkLed\)/);
+  assert.match(target,/relayReceiver\.begin\([\s\S]*"target",\s*selfId,\s*kLinkLed\)/);
 });

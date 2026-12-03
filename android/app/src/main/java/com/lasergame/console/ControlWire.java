@@ -194,7 +194,14 @@ final class ControlWire {
         if(u32(bytes,12)!=0)throw invalid("Main selection");
         break;
       case 17:
-        if(u8(bytes,header)>1||u32(bytes,12)!=0)throw invalid("low power");
+        if(u32(bytes,12)!=0||(length==1?u8(bytes,header)>1:
+            (u8(bytes,header)!=1&&u8(bytes,header)!=2&&u8(bytes,header)!=3)||u8(bytes,header+1)<1||u8(bytes,header+1)>(u8(bytes,header)==2?254:15)||u8(bytes,header+2)>1))throw invalid("low power");
+        break;
+      case 18:
+        if(u32(bytes,12)!=0||u8(bytes,header)<1||u8(bytes,header)>254||u8(bytes,header+1)%16!=0)throw invalid("target setup");
+        break;
+      case 19:
+        if(u32(bytes,12)!=0||u8(bytes,header)>1)throw invalid("testing mode");
         break;
       default:
         break;
@@ -256,6 +263,10 @@ final class ControlWire {
       case 16:
         return version==4&&player&&size==0;
       case 17:
+        return version==4&&target==0&&(size==1||size==3);
+      case 18:
+        return version==4&&target==0&&size==2;
+      case 19:
         return version==4&&target==0&&size==1;
       default:
         return false;

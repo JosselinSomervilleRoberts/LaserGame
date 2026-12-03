@@ -2,6 +2,75 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync,existsSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+test('server response timeout reset cannot retain stalled OTA/status requests across a batch',()=>{
+  const wrapper=readFileSync('lib/LaserGame/tcp_idle_timeout.cpp','utf8').replace('#include <ESPAsyncTCP.h>','');
+  // Host CI runs before PIO installs libraries. Firmware CI repeats this with
+  // the pinned native poll and validates the actual server's timeout reset.
+  let poll='void _poll(std::shared_ptr<ACErrorTracker>&,tcp_pcb*){if(_rx_since_timeout&&uint32_t(millis()-_rx_last_packet)>=_rx_since_timeout*1000)_close();}';
+  if(existsSync('.pio/libdeps/gun/ESPAsyncTCP/src/ESPAsyncTCP.cpp')){
+    const tcp=readFileSync('.pio/libdeps/gun/ESPAsyncTCP/src/ESPAsyncTCP.cpp','utf8');
+    const start=tcp.indexOf('void AsyncClient::_poll('),end=tcp.indexOf('\n}',start)+2;
+    assert.ok(start>=0&&end>start);poll=tcp.slice(start,end).replace('void AsyncClient::_poll','void _poll');
+    const server=readFileSync('.pio/libdeps/gun/ESPAsyncWebServer/src/WebRequest.cpp','utf8');
+    assert.match(server,/_client->setRxTimeout\(0\);\s*_response->_respond\(this\)/);
+  }
+  assert.match(readFileSync('platformio.ini','utf8'),/-Wl,--wrap=_ZN11AsyncClient12setRxTimeoutEj/);
+  mkdirSync('.build',{recursive:true});
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_tcp_idle_timeout','-'],{input:`
+#include <cassert>
+#include <memory>
+#include <cstdint>
+#include <initializer_list>
+#include "power_policy.h"
+uint32_t now=0;uint32_t millis(){return now;}
+struct tcp_pcb{};enum{ERR_OK=0};
+#define ASYNC_TCP_DEBUG(...)
+struct ACErrorTracker{void setCloseError(int){}};
+struct AsyncClient;
+extern "C" void __wrap__ZN11AsyncClient12setRxTimeoutEj(AsyncClient*,uint32_t);
+struct AsyncClient{
+  bool _close_pcb=false,_pcb_busy=false,noDelay=false,open=true;
+  uint32_t _ack_timeout=5000,_pcb_sent_at=0,_rx_since_timeout=0,_rx_last_packet=0;
+  static unsigned retained;unsigned closed=0,called=0;
+  void (*_timeout_cb)(void*,AsyncClient*,uint32_t)=nullptr;void* _timeout_cb_arg=nullptr;
+  void (*_poll_cb)(void*,AsyncClient*)=[](void*,AsyncClient* c){if(c->canSend())++c->called;};void* _poll_cb_arg=nullptr;
+  AsyncClient(){++retained;_rx_last_packet=now;}
+  ~AsyncClient(){if(open)--retained;}
+  bool canSend()const{return false;}
+  void _close(){if(open){open=false;--retained;++closed;}}
+  void setNoDelay(bool value){noDelay=value;}
+  void setRxTimeout(uint32_t value){__wrap__ZN11AsyncClient12setRxTimeoutEj(this,value);}
+  ${poll}
+};unsigned AsyncClient::retained=0;
+extern "C" void __real__ZN11AsyncClient12setRxTimeoutEj(AsyncClient* client,uint32_t seconds){client->_rx_since_timeout=seconds;}
+${wrapper}
+int main(){
+  auto tracker=std::make_shared<ACErrorTracker>();
+  // Reproduce the library order, not merely a call to boundApiClient().
+  {AsyncClient old;lasergame::boundApiClient(&old);__real__ZN11AsyncClient12setRxTimeoutEj(&old,0);
+   now=60000;old._poll(tracker,nullptr);assert(old.open&&!old.called);}
+  for(unsigned device=0;device<48;++device){
+    now=uint32_t(device)*20000;AsyncClient status,dispatch;
+    for(auto* client:{&status,&dispatch}){
+      lasergame::boundApiClient(client);client->setRxTimeout(0);
+      assert(client->_rx_since_timeout==15&&client->noDelay);
+    }
+    assert(AsyncClient::retained==2);now+=14999;
+    status._poll(tracker,nullptr);dispatch._poll(tracker,nullptr);assert(AsyncClient::retained==2);
+    ++now;status._poll(tracker,nullptr);dispatch._poll(tracker,nullptr);
+    assert(AsyncClient::retained==0&&status.closed==1&&dispatch.closed==1&&!status.called&&!dispatch.called);
+  }
+  now=0;{AsyncClient progressing;progressing.setRxTimeout(0);
+   for(now=0;now<180000;now+=1000){progressing._rx_last_packet=now;progressing._poll(tracker,nullptr);assert(progressing.open);}}
+  now=UINT32_MAX-1000;{AsyncClient wrap;wrap.setRxTimeout(0);now=13998;wrap._poll(tracker,nullptr);assert(wrap.open);
+   ++now;wrap._poll(tracker,nullptr);assert(!wrap.open);}
+  now=0;{AsyncClient explicitLimit;explicitLimit.setRxTimeout(3);assert(explicitLimit._rx_since_timeout==3);
+   now=3000;explicitLimit._poll(tracker,nullptr);assert(!explicitLimit.open);}
+  assert(AsyncClient::retained==0);
+}
+`});
+  execFileSync('.build/test_tcp_idle_timeout');
+});
 function compile(name,cpp){mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/'+name,'-'],{input:cpp});return execFileSync('.build/'+name,{encoding:'utf8'});}
 test('steady kit traffic halves without weakening finalized ACKs, state changes or reboot recovery',()=>{
   const source=readFileSync('tests/test_protocol.cpp','utf8');

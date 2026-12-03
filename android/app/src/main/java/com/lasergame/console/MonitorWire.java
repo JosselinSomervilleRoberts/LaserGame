@@ -152,6 +152,10 @@ final class MonitorWire {
       @SuppressWarnings("unchecked") Map<String,Object> device=(Map<String,Object>)value;
       if("gun".equals(device.get("kind"))&&device.get("id").equals(result.get("mainPlayer"))){power=device.get("lowPower");break;}
     }result.put("lowPower",power);}
+    if(expanded&&f.u16(14)>=411){Object testing=null;for(Object value:reports){
+      @SuppressWarnings("unchecked") Map<String,Object> device=(Map<String,Object>)value;
+      if("gun".equals(device.get("kind"))&&device.get("id").equals(result.get("mainPlayer"))){testing=device.get("testMode");break;}
+    }result.put("testMode",testing);}
     if (latest)
       validateSiblings(reports);
     List<Object> trace = new ArrayList<>(events);
@@ -165,9 +169,9 @@ final class MonitorWire {
   }
 
   private static Map<String, Object> device(Frame f, int at, boolean modern, boolean latest) {
-    boolean expanded=f.u8(3)==5,powerAware=expanded&&f.u16(14)>=410;int players=expanded?15:9;
+    boolean expanded=f.u8(3)==5,powerAware=expanded&&f.u16(14)>=410,toolsAware=expanded&&f.u16(14)>=411;int players=expanded?15:9;
     int kind = f.u8(at), id = f.u8(at + 1), flags = f.u16(at + 4);
-    if (!identity(kind, id,players) || (expanded?f.u8(at+3)>(powerAware?7:1):f.u8(at + 3) != 0) || f.u8(at + 11) != 0
+    if (!identity(kind, id,players) || (expanded?f.u8(at+3)>(toolsAware?31:powerAware?7:1):f.u8(at + 3) != 0) || f.u8(at + 11) != 0
         || !latest && (flags & 0x8000) != 0 || (bit(flags, 1) && !bit(flags, 14))
         || (bit(flags, 6) && !bit(flags, 5)) || (bit(flags, 9) && !bit(flags, 8)))
       throw invalid("device flags/identity");
@@ -175,7 +179,7 @@ final class MonitorWire {
     boolean gun = kind == 1, known = bit(flags, 14), fresh = bit(flags, 1);
     if (known
         && (gun ? ((status >>> (expanded?17:16)) & (expanded?127:255)) > (modern ? 99 : 50)
-                : (status & (powerAware?0xff00e000L:0xff00f000L)) != 0 || (status & 255) % (expanded?16:32) != 0
+                : (toolsAware?(!bit(status,15)?(status>>>24)!=0:(status>>>24)%16!=0)||(bit(status,14)&&!bit(status,13)):(status & (powerAware?0xff00e000L:0xff00f000L)) != 0) || (status & 255) % (expanded?16:32) != 0
                     || ((status >>> 16) & 255) > players))
       throw invalid("telemetry");
     String type = gun ? "gun" : "target";
@@ -189,6 +193,7 @@ final class MonitorWire {
         bit(flags, 3) ? f.u32(at + 36) : null);
     if(expanded&&(f.u8(at+3)&1)!=0)result.put("kitControls49",true);
     if(powerAware)result.put("lowPower",f.u16(at+6)>=410&&bit(flags,0)&&fresh&&(f.u8(at+3)&4)!=0?(f.u8(at+3)&2)!=0:null);
+    if(toolsAware)result.put("testMode",f.u16(at+6)>=411&&bit(flags,0)&&fresh&&(f.u8(at+3)&16)!=0?(f.u8(at+3)&8)!=0:null);
     if (gun) {
       result.put("team", latest && !known ? null : (status >>> 13) & (expanded?15:7));
       result.put("remainingMs", bit(flags, 7) ? f.u32(at + 40) : null);
@@ -217,6 +222,7 @@ final class MonitorWire {
       result.put("paired", known ? (bit(status, 10) ? 1 : 0) : null);
       result.put("finalized", known ? bit(status, 11) : null);
       result.put("linked", fresh && bit(status, 8) ? 1 : 0);
+      if(toolsAware){result.put("idleHue",f.u16(at+6)>=411&&bit(flags,0)&&fresh&&bit(status,15)?status>>>24:null);result.put("testDark",Boolean.TRUE.equals(result.get("testMode"))&&fresh?bit(status,14):null);}
     }
     return result;
   }

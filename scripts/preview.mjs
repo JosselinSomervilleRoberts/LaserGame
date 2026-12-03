@@ -39,7 +39,7 @@ export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=1500
 }
 export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
   let real=null;
-  let lastValidated=null,lastCapturedAt=null,commandBusy=false;
+  let lastValidated=null,lastCapturedAt=null,commandBusy=false,commandSending=false;
   const debugEvents=[];
   let updateSource=null;
   const updater=makeUpdater({initialJob:initialUpdateJob,binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
@@ -56,7 +56,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
   const disconnect=()=>{real?.usb?.close();real=null;connectionGeneration++;clearPoll();};
   const route=()=>real?{transport:real.transport,kind:real.kind??(real.usb?'usb':'home'),origin:real.origin??null,
     port:real.usb?.port??null,hostPlayer:real.player??null,ssid:real.ssid??null}:null;
-  const healthy=()=>!!real&&!real.usb?.closed&&(updater.active()||now()-(real.lastSeenAt??-Infinity)<5000);
+  const healthy=()=>!!real&&!real.usb?.closed&&(updater.active()||commandBusy||now()-(real.lastSeenAt??-Infinity)<5000);
   const learn=(data,source)=>{
     source.controlVersion=[1,2,3,4].includes(data.controlVersion)?data.controlVersion:0;source.controlReady43=gameControlReady43(data);source.mainPlayer=data.mainPlayer;source.mainTerm=data.mainTerm;source.lastSeenAt=now();source.diagnosticOnly=false;source.monitoringError=null;
     source.ssid=source.kind==='home'&&data.home?.connected?data.home.ssid??null:source.kind==='gun'?data.ap?.ssid??null:null;
@@ -130,6 +130,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     inventory:(lastValidated?.devices??[]).map(device=>{const allowed=['kind','id','mac','factoryMac','sibling','position','online','statusFresh','firmwareCode','gun','paired','linked','finalized','rx','drops','heap','gap','uptime'];const item=Object.fromEntries(allowed.filter(key=>device[key]!==undefined).map(key=>[key,device[key]]));if(!healthy()||lastCapturedAt&&Date.now()-Date.parse(lastCapturedAt)>=4000){item.online=false;item.statusFresh=false;}return item;}),
     log:debugEvents.map(item=>item.event)});
   const monitorPause=()=>{
+    if(commandSending)return new ConnectionError('BUSY','Main is applying a command; monitoring resumes after its bounded reply');
     if(!updater.active())return null;
     if(updater.starting)return new ConnectionError('UPDATE_PREPARING','Checking firmware eligibility; monitoring resumes after the update');
     const job=updater.status(),device=job.devices?.[job.index];
@@ -137,7 +138,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(job.state==='preparing')return new ConnectionError('UPDATE_PREPARING','Preparing firmware dispatch; monitoring resumes after the update');
     if(device?.kind==='gun'&&device.id===job.hostPlayer&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring will resume after its verified reboot');
     if(device&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('RECEIVER_UPDATING','Main is streaming receiver firmware; monitoring resumes after the receiver is verified');
-    return null;
+    return new ConnectionError('UPDATE_PREPARING','Update power checks and cleanup are still active; monitoring resumes after the whole batch settles');
   };
   const cachedPoll=()=>{
     const elapsed=Math.max(0,now()-pollCache.at)/1000;
@@ -228,12 +229,13 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
         const bytes=Buffer.concat(chunks,length);let command;
         try{command=decodeCommand(bytes);if(command.version!==4)throw new Error('Use LGC4 controls');}catch(error){throw new ConnectionError('INVALID_REQUEST',error.message);}
         if(command.mainPlayer!==mainPlayer||command.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','The command was prepared for a different Main; nothing was sent');
+        commandSending=true;
         clearPoll();
         const result=source.usb?await source.usb.request(path,{method:'POST',body:bytes}):await requestHost(source,path,{method:'POST',body:bytes});
         if(real!==source||connectionGeneration!==epoch||source.mainPlayer!==mainPlayer||source.mainTerm!==mainTerm)throw new ConnectionError('SOURCE_CHANGED','Source or Main changed while sending the command; it was not repeated');
         clearPoll();reply(result.status,result.text,'application/json');
       }catch(error){failure(['INVALID_REQUEST','UPGRADE_REQUIRED'].includes(error.code)?400:502,error);}
-      finally{clearTimeout(bodyDeadline);if(ownsCommand)commandBusy=false;}
+      finally{clearTimeout(bodyDeadline);if(ownsCommand)commandBusy=commandSending=false;}
       return;
     }
     let body='';

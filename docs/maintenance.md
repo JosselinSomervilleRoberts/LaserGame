@@ -39,10 +39,10 @@ bytes 256..4095. Bank B, 0x3f9000 and SDK sectors remain untouched. Programming,
 configuration checks and one normal boot reuse the same handle. This is not a
 recovery shortcut for a configured/unknown board and never uploads an initializer.
 
-An inspected blank target with nonblank unused bytes96..231 additionally needs
+An inspected blank target with nonblank unused bytes136..231 additionally needs
 `checkpointSha256`, the exact SHA256 of its complete4096-byte mirror, in that
 factory-bound plan. Those unused bytes are preserved in both the new bank and
-mirror; current target fields0..95 and232..255 must still be uniformly zero or
+mirror; current target fields0..135 and232..255 must still be uniformly zero or
 erased. This does not relax erased-bank or legacy-recovery checks. Inconsistent
 repeated reads, including on the same serial handle, stop provisioning before
 any write: stabilize power/flash access and inspect again rather than force it.
@@ -66,6 +66,10 @@ use the target image. This works with Main off and needs no Wi-Fi connection.
 Guns and targets have separate ID spaces; target siblings need not be consecutive.
 
 The uploader uses one serial handle throughout:
+
+Small configuration writes are verified through aligned full-sector reads,
+then an exact range comparison. This avoids short unaligned stub readbacks;
+whole journal/mirror verification and no-replay guards remain unchanged.
 
 1. Enter the bootloader; verify the role, stored ID/sibling and real 4-MB flash.
 2. Save the full 4-KB configuration sector at 0x3fb000 to an ignored,
@@ -111,6 +115,23 @@ current firmware do not erase its running-round flag. A truly blank/replacement
 board requires separate, explicitly authorized identity provisioning.
 
 ## Subsequent fleet updates
+
+Current4.12 images also require `otaLifecycleV1` on an explicitly selected Main.
+This hotfix keeps socket expiry enabled for ordinary/deferred replies, retains
+partial writes and releases completed image files promptly. The12422-byte dispatch
+guard and6000-byte network reserve remain unchanged. Before/after/rejection memory
+observations are retained in each laptop OTA row; a passing build is not live batch
+acceptance. Install Main first when the marker is missing, with exact build/reboot
+and fresh full-feed verification. Never add an unselected Main or bypass low RAM.
+
+4.11 requires an explicitly selected older Main to install `deviceTools411`
+before receivers. Multi-device batches stop testing and use low power on supported
+online targets only, then restore target normal power after all flash work settles.
+Guns, including Main, retain their explicit power setting. Old boards
+cannot enter standby until upgraded. Lost replies stop without command replay;
+incomplete restoration is visible. Blue fast OTA blinking overrides low-power blue.
+Target standby blanks the strip, holds red/green and keeps blue on. Sleeping
+targets report directly so a normal-power owner cannot hide their presence.
 
 1. Build the normal gun/target images.
 2. Connect the laptop console to Main through USB, its AP, or home LAN.

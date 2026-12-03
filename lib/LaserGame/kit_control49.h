@@ -12,7 +12,8 @@ constexpr uint16_t kLowPowerScope410=0x5010;
 constexpr size_t kTargetPowerOffset410=76,kGunPowerOffset410=1096,kPowerRecordBytes410=20;
 inline bool lowPowerShape410(const Packet& packet,bool command=true){
   return packet.reserved[0]==kProtocolVersion&&packet.idMessage==(command?kLowPowerCommand410:kLowPowerReport410)&&
-    packet.session()==kLowPowerScope410&&packet.term&&uint8_t(packet.value)<=1&&(!command||(packet.value>>8));
+    (command?packet.session()==kLowPowerScope410:(packet.session()&0xfff0u)==kLowPowerScope410)&&
+    packet.term&&uint8_t(packet.value)<=1&&(!command||(packet.value>>8));
 }
 struct LowPowerState410 {
   uint32_t generation=0,ticket=0;uint8_t main=0;bool on=false,valid=true;
@@ -40,6 +41,17 @@ struct LowPowerState410 {
 };
 inline Packet lowPowerAck410(const Packet& packet,AckCode41 code){
   Packet ack(kLowPowerAck410,packet.value);ack.term=packet.term;ack.inSession(uint16_t(code));return ack;
+}
+// Stage power restoration in the caller's single guarded checkpoint. Reset
+// and test-mode entry must not acknowledge wake before that checkpoint exists.
+inline AckCode41 stagePowerOff411(uint8_t* bytes,uint8_t main,uint32_t generation,uint32_t ticket){
+  if(!bytes||!validPlayer48(main)||!generation||!ticket||ticket>0xffffff)return AckInvalid41;
+  LowPowerState410 state;bool duplicate=false;
+  Packet packet(kLowPowerCommand410,ticket<<8);packet.term=generation;packet.inSession(kLowPowerScope410);
+  const auto code=state.decode(bytes)?state.check(main,packet,duplicate):AckStorage41;
+  if(code!=AckOk41)return code;
+  state.main=main;state.generation=generation;state.ticket=ticket;state.on=false;state.encode(bytes);
+  return AckOk41;
 }
 static_assert(kTargetPowerOffset410+kPowerRecordBytes410<=232&&kGunPowerOffset410+kPowerRecordBytes410<=1152,"Low power preserves identity/role/legacy bytes");
 inline bool kitResetShape49(const Packet& packet){
@@ -86,6 +98,35 @@ struct TargetResetFence49 {
     return AckOk41;
   }
 };
+constexpr uint8_t kTargetColourCommand411=166,kTargetColourAck411=167;
+constexpr uint16_t kTargetColourScope411=0x4311;
+constexpr size_t kTargetColourOffset411=116,kTargetColourBytes411=20;
+inline bool targetColourShape411(const Packet& packet){
+  return packet.reserved[0]==kProtocolVersion&&packet.idMessage==kTargetColourCommand411&&
+    packet.session()==kTargetColourScope411&&packet.term&&(packet.value>>8)&&uint8_t(packet.value)%16==0;
+}
+struct TargetColourState411:TargetResetFence49 {
+  bool decode(const uint8_t* bytes){
+    bool zero=true,erased=true;for(size_t i=0;i<kTargetColourBytes411;++i){zero=zero&&!bytes[i];erased=erased&&bytes[i]==255;}
+    if(zero||erased){*this=TargetColourState411();return true;}
+    if(memcmp(bytes,"CL11",4)||bytes[14]||bytes[15]||controlRead32(bytes+16)!=controlCrc41(bytes,16))return false;
+    generation=controlRead32(bytes+4);ticket=controlRead32(bytes+8);main=bytes[12];hue=bytes[13];
+    return generation&&ticket&&ticket<=0xffffff&&validPlayer48(main)&&hue%16==0;
+  }
+  void encode(uint8_t* bytes)const{
+    memcpy(bytes,"CL11",4);controlWrite32(bytes+4,generation);controlWrite32(bytes+8,ticket);
+    bytes[12]=main;bytes[13]=hue;bytes[14]=bytes[15]=0;controlWrite32(bytes+16,controlCrc41(bytes,16));
+  }
+  AckCode41 check(uint8_t sender,const Packet& packet,bool& duplicate)const{
+    duplicate=false;if(!targetColourShape411(packet))return AckInvalid41;
+    Packet reset=packet;reset.idMessage=kKitReset49;reset.inSession(kKitResetScope49);
+    return TargetResetFence49::check(sender,reset,duplicate);
+  }
+};
+inline Packet targetColourAck411(const Packet& packet,AckCode41 code){
+  Packet ack(kTargetColourAck411,packet.value);ack.term=packet.term;ack.inSession(uint16_t(code));return ack;
+}
+static_assert(kTargetColourOffset411+kTargetColourBytes411<=232,"Target idle colour preserves identity and Main bytes");
 static_assert(kTargetResetOffset49+kTargetResetBytes49<=232,"Keep target identity and Main bytes intact");
 static_assert(kGunResetOffset49+kTargetResetBytes49<=1152,"Keep gun reset receipt within the existing journal");
 } // namespace lasergame

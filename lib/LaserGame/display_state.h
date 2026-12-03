@@ -102,12 +102,14 @@ inline RuleField41 ruleField41(uint8_t field) {
 }
 struct DisplayView41 {
   uint8_t gun = 1, main = 1, team = 0, frontId = 0, backId = 0, ammo = 0, capacity = 40;
+  uint8_t readyPlayers = 0;
   uint16_t respawns = 0;
   const char* name = "PLAYER";
   const char* teamName = "PINK";
   const char* otherName = "UNKNOWN";
   bool front = false, back = false;
   bool frontOnline = false, backOnline = false; // Link display is independent of final kit readiness.
+  bool frontLowPower = false, backLowPower = false;
   bool playing = false, alive = true, clockKnown = false, untimed = false, reloading = false,
        livesMode = false;
   bool gameActive = false, gamePaused = false;
@@ -361,7 +363,7 @@ class DisplayState41 {
     if (menu != Menu41::Closed && menu != Menu41::Team) return DisplayMode41::Menu;
     if(result!=RoundResult49::None&&!view.playing)return DisplayMode41::Result;
     // Let the two-second identity splash show while the saved kit initially reconnects.
-    if ((!view.front || !view.back) && !bootActive) return DisplayMode41::Missing;
+    if ((!view.front || !view.back || view.frontLowPower || view.backLowPower) && !bootActive) return DisplayMode41::Missing;
     if (noticeActive) return DisplayMode41::Notice;
     if (view.playing && view.alive && view.reloading) return DisplayMode41::Reload;
     if (bootActive) return DisplayMode41::Boot;
