@@ -4,6 +4,23 @@ import {readFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 function compile(name,input){mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/'+name,'-'],{input});execFileSync('.build/'+name);}
 function block(source,marker){const start=source.indexOf(marker);assert(start>=0);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}throw new Error(marker);}
+test('sleeping paired targets report independently when a normal-power gun cannot relay their status',()=>{
+ const source=readFileSync('plastron/plastron.ino','utf8');
+ compile('test_target_standby_reporting410',`
+#include <cassert>
+#include "connection.h"
+#include "test_mode411.h"
+lasergame::TargetConnection connection;lasergame::TestModeRuntime411 test411;
+struct{bool on=false;}power410;uint32_t ownerScopeBoot47=123;
+struct{uint32_t observerBoot(uint8_t){return 123;}}metadataDelivery47;
+${block(source,'bool reportingThroughGun47()')}
+int main(){connection.online=connection.paired=true;connection.transactionPhase=3;connection.gun=lasergame::gunMac(7);
+ assert(reportingThroughGun47());power410.on=true;assert(!reportingThroughGun47());
+ power410.on=false;assert(reportingThroughGun47());ownerScopeBoot47=0;assert(!reportingThroughGun47());
+}
+`);
+ assert.match(source,/if\(!power410\.on&&lasergame::isGun\(connection\.gun\)&&connection\.online\)peer=/);
+});
 test('low-power receipts survive reboot, reject corrupted/stale intent and retain exact duplicate proofs',()=>{
  compile('test_low_power_receipt410',`
 #include <cassert>

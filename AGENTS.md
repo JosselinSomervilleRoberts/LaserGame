@@ -247,6 +247,10 @@ OTA fast blue overrides low-power steady blue; restore it after transfer.
 Multi-device updates restore normal power only after the relay settles, with
 exact scope/ACKs and no ambiguous command replay. Bootstrap selected Main via
 deviceTools411; never add Main or weaken memory reserves.
+Automatic update standby is targets-only; never change gun/Main power. Target
+standby blanks/refreshes the RGB strip, holds red/green and shows steady blue
+except during OTA blink. Sleeping targets report directly, not through a
+normal-power gun that rejects their mismatched power echo. Keep normal rates.
 
 4.9: all played Main/gun/front/back need409. Rules byte15 selects Standard0,
 Adaptive1, Soft erasures2, or Confirmed unsafe3 (Lives + unsafe only); target

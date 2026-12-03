@@ -71,7 +71,7 @@ lasergame::ReportDiscovery47 reportDiscovery47;
 uint32_t reportingPeers47[lasergame::kPlayers]={};
 uint32_t ownerScopeBoot47=0;bool reportingMainKnown47=false;
 lasergame::Mac reportingOwner47;uint32_t reportingToken47=0;
-bool reportingThroughGun47(){return !test411.state.on()&&connection.online&&connection.paired&&!connection.pending&&connection.transactionPhase==3&&
+bool reportingThroughGun47(){return !power410.on&&!test411.state.on()&&connection.online&&connection.paired&&!connection.pending&&connection.transactionPhase==3&&
   ownerScopeBoot47&&ownerScopeBoot47==metadataDelivery47.observerBoot(connection.gun.bytes[5]);}
 void targetMetadataReport47(const lasergame::Packet& packet,uint32_t now){
   const int8_t slot=lasergame::targetMetadataSlot47(packet.idMessage);lasergame::RadioReport47 report;report.packet=packet;
@@ -115,9 +115,13 @@ void savePairing() {
 }
 
 void showLeds(uint32_t now) {
+  lasergame::blueUpdate49().idle(kLinkLed,power410.on);
   if(power410.on){
-    digitalWrite(kPowerLed,LOW);digitalWrite(kAliveLed,LOW);digitalWrite(kLinkLed,LOW);lasergame::blueUpdate49().stop();
-    if(!powerLedsOff410){fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();powerLedsOff410=true;}
+    // Keep red/green levels unchanged. Refresh black to clear a missed/later frame.
+    lasergame::blueUpdate49().stop();
+    if(!powerLedsOff410||lasergame::elapsed(now,lastLedUpdate,500)){
+      fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();powerLedsOff410=true;lastLedUpdate=now;
+    }
     return;
   }
   powerLedsOff410=false;digitalWrite(kPowerLed,HIGH);
@@ -522,7 +526,7 @@ void loop() {
           for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(lasergame::kTargetPowerOffset410+i,bytes[i]);
           uint8_t role[8];lasergame::encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
           if(!lasergame::commitStorage())code=lasergame::AckStorage41;
-          else{mainRole.dirty=false;power410=next;connection.lowPower=next.on;if(next.on)irrecv.disableIRIn();else irrecv.enableIRIn();showLeds(now);}
+          else{mainRole.dirty=false;power410=next;connection.lowPower=next.on;if(next.on){irrecv.disableIRIn();powerLedsOff410=false;}else irrecv.enableIRIn();showLeds(millis());}
         }
       }
       radio.send(event.from,lasergame::lowPowerAck410(event.packet,code));continue;
@@ -650,7 +654,7 @@ void loop() {
   const bool throughGun=reportingThroughGun47();
   if(!reportingMainKnown47){
     uint8_t peer=mainRole.id;
-    if(lasergame::isGun(connection.gun)&&connection.online)peer=connection.gun.bytes[5];
+    if(!power410.on&&lasergame::isGun(connection.gun)&&connection.online)peer=connection.gun.bytes[5];
     reportDiscovery47.need(peer,now);
   }
   uint8_t missing=0;if(reportDiscovery47.next(now,missing))radio.send(lasergame::gunMac(missing),lasergame::Packet(lasergame::kMetadataRequest47,0));

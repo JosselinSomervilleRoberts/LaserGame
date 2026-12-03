@@ -16,10 +16,17 @@ Target status bits13/14 show testing/dark, bit15 marks idle hue in bits24–31.
 `testMode`/`testDark` require fresh known reports, never implied by an old frame.
 `deviceTools411` requires an explicitly selected Main bootstrap, exact build,
 verified reboot and fresh full feed before receiver updates. Multi-device updates
-automatically use supported-board standby and restore normal power only after
+automatically use supported-target standby, never gun/Main power commands, and
+restore target normal power only after
 the relay settles; failed restoration remains a failure, not an upload success.
 Power ACKs require version4, exact request ID and a valid persisted revision.
 No lost or malformed command reply is automatically replayed.
+
+Current4.11 target low power blanks the RGB strip, holds red/green levels and
+shows steady blue, with OTA blinking taking priority. Sleeping paired targets
+report independently, since a normal-power gun cannot confirm their power echo.
+This supersedes the earlier all-target-LEDs-off policy below; physical red/green
+are held indications, not fresh link proof during standby.
 
 4.10 adds LGC4 operation 17: global target 0, expected revision 0, one boolean
 payload byte (On 1/Off 0). It is a Main-owned lobby transaction with a 6-second

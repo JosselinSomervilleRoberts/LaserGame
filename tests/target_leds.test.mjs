@@ -33,7 +33,8 @@ void fill_solid(CRGB* leds,uint8_t count,CRGB color) { for(uint8_t i=0;i<count;+
 int draws=0;struct { void show(){++draws;} } FastLED;
 constexpr uint8_t kPowerLed=14,kLinkLed=13,kAliveLed=12,kLedCount=9;
 struct{bool on=false;}power410;bool powerLedsOff410=false;
-namespace lasergame{struct Blue{void stop(){}};Blue& blueUpdate49(){static Blue blue;return blue;}}
+void digitalWrite(uint8_t pin,bool value);
+namespace lasergame{struct Blue{void idle(uint8_t pin,bool on){digitalWrite(pin,on);}void stop(){}};Blue& blueUpdate49(){static Blue blue;return blue;}}
 int pins[17]={}; void digitalWrite(uint8_t pin,bool value) { pins[pin]=value; }
 struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1,transactionPhase=3;uint32_t state=0,preparedToken=123;lasergame::Mac gun=lasergame::gunMac(3); } connection;
 uint8_t resetIdleHue49=160;uint8_t targetIdleHue49(){return resetIdleHue49;}
@@ -74,8 +75,15 @@ int main() {
   reset(1);connection.paired=connection.online=true;connection.transactionPhase=2;showLeds(300);assert(pins[kAliveLed]==0&&pins[kLinkLed]==0);
   showLeds(450);assert(pins[kAliveLed]==1); // Commit-ready is blinking, never a finalized link.
   reset(1);resetIdleHue49=240;showLeds(450);assert(leds[0].hue==240&&connection.baseHue==160);
-  power410.on=true;const int before=draws;showLeds(500);assert(lit()==0&&pins[kPowerLed]==0&&pins[kAliveLed]==0&&pins[kLinkLed]==0&&draws==before+1);
-  showLeds(550);assert(draws==before+1);power410.on=false;showLeds(600);assert(pins[kPowerLed]==1);
+  for(int red=0;red<2;++red)for(int green=0;green<2;++green){
+    reset(1);showLeds(450);pins[kPowerLed]=red;pins[kAliveLed]=green;
+    power410.on=true;const int before=draws;showLeds(500);
+    assert(lit()==0&&pins[kPowerLed]==red&&pins[kAliveLed]==green&&pins[kLinkLed]==1&&draws==before+1);
+    showLeds(550);assert(draws==before+1);
+    leds[0]=CRGB(CHSV(32,255,180));showLeds(1000);assert(lit()==0&&draws==before+2);
+    assert(pins[kPowerLed]==red&&pins[kAliveLed]==green&&pins[kLinkLed]==1);
+    power410.on=false;showLeds(1050);assert(pins[kPowerLed]==1&&pins[kLinkLed]==0);
+  }
   reset(1);connection.online=connection.paired=true;colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x123456;
   showLeds(500);assert(lit()==4&&leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56);
   colorToken41=124;showLeds(550);assert(leds[0].value==180&&leds[0].red==0); // Stale token cannot apply another kit's RGB.

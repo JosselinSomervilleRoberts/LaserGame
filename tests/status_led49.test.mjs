@@ -46,6 +46,9 @@ int main(){UpdateBlueTicker49 blue;blue.start(-1,100);assert(!starts);blue.start
  blue.stop();assert(stops==2&&!pinValue&&!tick);blue.stop();assert(stops==2);blue.start(13,100);assert(starts==3);blue.stop();assert(!pinValue&&!tick);
  blue.idle(15,true);assert(pinValue);blue.start(15,100);assert(!pinValue);blue.idle(15,true);assert(!pinValue);tick();assert(pinValue);tick();assert(!pinValue);
  blue.stop();assert(pinValue&&!tick);blue.stop();assert(pinValue);blue.idle(15,false);assert(!pinValue);
+ blue.idle(13,true);assert(pinValue);blue.start(13,100);assert(!pinValue);
+ tick();assert(pinValue);tick();assert(!pinValue);blue.stop();assert(pinValue&&!tick);
+ blue.idle(13,false);assert(!pinValue);
 }
 `});execFileSync('.build/test_blue_timer49');
   const receiver=readFileSync('lib/LaserGame/relay_receiver.h','utf8');

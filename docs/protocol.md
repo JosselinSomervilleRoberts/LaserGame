@@ -28,6 +28,12 @@ Reset commits unpair, testing Off, normal power and idle color together before
 its receipt. Cached testing On stays dormant after boot and suppresses ordinary
 pairing/IR until fresh current-Main state; starting a game requires known Off.
 Blue OTA blinking overrides steady gun low-power indication, then restores it.
+The target standby hotfix blanks its RGB strip on entry and refreshes black every
+500ms, holds red/green levels and uses steady blue with the same OTA priority.
+Sleeping paired targets use existing direct reports/discovery instead of relying
+on a normal-power owner whose heartbeat rejects their different power echo.
+No new packet, faster heartbeat or flash write is added. Automatic update standby
+uses targeted commands only for targets; gun/Main power is never changed.
 Two target mode reports and an idle gun report every30s make the calculated quiet
 kit budget684/min playing and398/min lobby, excluding shared Main/events/HTTP.
 

@@ -21,6 +21,10 @@ With explicit operator approval, install Main and all tested boards at411.
       next action; source changes and lost replies never replay it.
 - [ ] During a batch, verify standby, fast blue OTA blink, verified reboot/build
       and normal-power restoration. Stop uploads must not interrupt active flash.
+- [ ] Automatic standby changes targets only, never gun/Main power. A paired
+      sleeping target stays independently visible with its owner in normal power.
+      Its strip is black, red/green hold their levels, blue stays on; wake resumes
+      normal rendering without changing pairing or factory identity.
 - [ ] Close a status badge and let another expire after15s. The recorded failure
       and active update remain inspectable; no status overlap on phone/desktop.
 

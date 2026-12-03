@@ -118,15 +118,17 @@ Communication notices can be closed and expire after 15 seconds without clearing
 their recorded outcomes or active operations. Team swatches use two rows of eight.
 
 Low power is a confirmed lobby operation. It turns off
-every controlled target LED and IR reception, and quiets gun lighting, display
+target RGB strips and IR reception, and quiets gun lighting, display
 backlight and audio; the gun's blue LED stays on as its power indicator.
-Target LEDs remain off. Heartbeats slow to 2.5 seconds, presence to 3 seconds and
+Targets hold red/green at their previous levels and show steady blue. Red/green
+are not fresh link proof during standby. Heartbeats slow to 2.5 seconds, presence to 3 seconds and
 health samples to 30 seconds. Wi-Fi stays awake so OTA remains available; this
 is not deep sleep or a measured battery-life guarantee. Start requires Main and
 every selected gun/front/back to report 4.11 and known low-power Off. If an Off
 operation is partial, explicitly use Off again to repair unavailable reports;
 unknown state never counts as Off. During OTA, fast blue blinking takes priority
-over the gun's steady low-power indicator.
+over the steady low-power indicator. Sleeping targets report directly to Main,
+so a normal-power owner gun cannot hide them from monitoring.
 
 **Test mode** in the header makes guns and targets independent, preserving saved
 pairings. Guns fire with unlimited ammo and no competitive counters. Targets use
@@ -259,8 +261,9 @@ A changed router channel still requires stopping the game before retuning.
 
 For 4.11, explicitly include an older Main to bootstrap `deviceTools411`, verify
 its exact build/reboot/full feed, then continue the original selection. Multi-device
-updates stop testing, put supported online boards into low power, update, and
-restore normal power after the flash settles. Older receivers can enter standby
+updates stop testing, put supported online targets into low power, update, and
+restore targets to normal power after the flash settles. Guns, including Main,
+keep their explicit power setting. Older receivers can enter standby
 only after their upgrade. Unavailable boards are listed, not claimed changed.
 An ambiguous power reply stops the batch without repeating that command.
 

@@ -118,9 +118,12 @@ board requires separate, explicitly authorized identity provisioning.
 
 4.11 requires an explicitly selected older Main to install `deviceTools411`
 before receivers. Multi-device batches stop testing and use low power on supported
-online boards, then restore normal power after all flash work settles. Old boards
+online targets only, then restore target normal power after all flash work settles.
+Guns, including Main, retain their explicit power setting. Old boards
 cannot enter standby until upgraded. Lost replies stop without command replay;
 incomplete restoration is visible. Blue fast OTA blinking overrides low-power blue.
+Target standby blanks the strip, holds red/green and keeps blue on. Sleeping
+targets report directly so a normal-power owner cannot hide their presence.
 
 1. Build the normal gun/target images.
 2. Connect the laptop console to Main through USB, its AP, or home LAN.

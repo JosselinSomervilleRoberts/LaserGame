@@ -1,5 +1,36 @@
 # Deployment checks
 
+## Target standby hotfix / Front21 verified · 2026-12-03
+
+Automatic update standby now sends power controls only to targets, never guns
+or Main. Unverified paired builds wait until their checked upgrade before standby;
+there is no global-power fallback or ambiguous-command replay. The laptop backend
+was reloaded between terminal jobs, retaining completed job2629481460.
+
+Target low power blanks the RGB strip on entry and refreshes black every500ms,
+holds red/green levels and shows steady blue, overridden by OTA blinking.
+Sleeping paired targets report/discover Main directly: a normal-power owner
+rejects their different power echo and cannot safely relay their status.
+Normal IR, heartbeat rates, pins, pairings and EEPROM layout are unchanged.
+
+Front21's USB inspection found valid factory-bound A/B generations13/12, a
+matching mirror, sibling22, saved owner7 and valid LP10 On ticket71. Its data
+was not erased; the old target firmware's standby policy explained red going
+off after startup. The operator then explicitly requested an immediate fix.
+The normal checked USB upload preserved that configuration, verified image and
+pre-boot sector hashes, observed one4.11 boot on the same handle, and completed
+with exit0. No provisioning, override or extra serial reopen was used.
+
+Prepared target413136 bytes /36724 fixed DRAM, SHA256
+`25fe710d0bb8dbfc81629e879dbfbbc02f59bd2307078a48920b986e6960337b`.
+Main7/generation15 subsequently reported Front21 online with lowPower=true,
+sibling22 and owner7 while Main and Back22 remained normal power. This verifies
+the reporting fix in that state, not physical LED timing, IR/RF range or power
+life. Back22 has not received this hotfix in this pass. Evidence is private
+`.build/target21-standby-hotfix-flash.log`. All five builds/pinned IR checks and
+589 JS /48 Python plus native regressions passed before deployment. No extra
+tests were started after the operator requested immediate flashing.
+
 ## Front Target21 recovered by explicit sector replacement · 2026-12-03
 
 The operator explicitly waived preservation of this board's old EEPROM sector

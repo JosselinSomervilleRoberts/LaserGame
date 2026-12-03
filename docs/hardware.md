@@ -30,8 +30,10 @@ while receiving/programming an update, and slowly at800-ms half-periods while
 joining update Wi-Fi. Serving another board's image does not light Main blue.
 The original gun PCB has one MCU-controlled status LED (D8); kit readiness is
 shown on its LCD, not by leaving this blue LED on.
-Low-power mode is the gun-only exception: blue stays steadily on while the LCD
-backlight is off. Targets keep all controlled LEDs off in low power.
+Low-power mode is the exception: gun blue stays steadily on while the LCD
+backlight is off. Current4.11 targets blank the RGB strip, hold red/green at their
+previous levels and keep blue on. Those held levels are not fresh pairing proof.
+Fast OTA blinking takes priority over steady blue on both roles.
 
 The original target EasyEDA schematic wires L1 through R_LED1 to D5/GPIO14:
 the red LED is firmware-controlled, not connected directly across power.
