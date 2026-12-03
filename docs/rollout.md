@@ -1,5 +1,37 @@
 # Deployment checks
 
+## 4.12 OTA lifecycle hotfix prepared · 2026-12-03
+
+The pinned server disables the native client timeout before responding, after
+the API handler set it. Image/packed responses rearmed it, but basic status and
+deferred OTA replies did not. A socket with no send space or outstanding ACK
+timer could retain its request indefinitely. The link-time timeout wrapper now
+maps that zero to15 seconds; explicit nonzero limits and ACK activity survive.
+Relay status and deferred commit replies use the retained/copy-owned response
+path with the existing network reserve. Cached image files close after the last
+read, while pending/TCP copies retain the bytes until acceptance. No premature
+flash success, ambiguous replay, identity write or weaker RAM guard is introduced.
+
+Prepared Gun412:620912 bytes, fixed DRAM52796/57344, SHA256
+`129af4cfbc423dc27e6bfd07a8f35c45e1774e2b41bcefc189e58d9130377ee3`.
+Target412:413232 bytes, fixed DRAM36732/49152, SHA256
+`97596de602f5a71394596b8c52442ae44d164ca134dbfa2e822f6d4443ae29c5`.
+The label remains4.12; exact image/build proof and `otaLifecycleV1`, not the
+version alone, require selected-Main bootstrap before receiver updates.
+595 JavaScript tests,48 Python cases, native executables and all five firmware
+builds passed. Regressions include48 stalled status/dispatch pairs,48 file-stream
+lifetimes, delayed ACKs, zero/partial writes and allocation failures. The timeout
+wrapper is linked into the checked image and called from the pinned server.
+
+This hotfix has not been flashed or verified in a live batch yet. The operator's
+older-image batch1178896365 verified Targets3/6/9/16/17, then rejected Target18
+before dispatch for RAM contention. Later Main7 status showed8344 free bytes and
+a live large-response lease; Gun7 subsequently stopped responding. Discovery
+then found reachable Main Gun9 at192.168.1.99/generation16 on410. These are
+observations, not proof of which retained allocation caused the hardware failure.
+Unknown firmware/update capability labels now say awaiting reports; they do not
+manufacture USB requirements or enabled update proof.
+
 ## 4.12 / console1.25 / macOS1.13 · 2026-12-03
 
 Gun-only power is separate from kit/global controls. Target standby blanks RGB,

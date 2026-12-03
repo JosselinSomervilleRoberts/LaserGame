@@ -43,7 +43,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412 otaLifecycleV1";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6

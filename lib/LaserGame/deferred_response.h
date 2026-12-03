@@ -1,5 +1,6 @@
 #pragma once
 #include <ESPAsyncWebServer.h>
+#include "snapshot_response.h"
 
 namespace lasergame {
 // Install a response before returning from the TCP callback, but send neither
@@ -10,15 +11,25 @@ class DeferredApiResponse : public AsyncWebServerResponse {
   explicit DeferredApiResponse(const char* type="application/json"):contentType(type){}
   ~DeferredApiResponse() override { delete result; }
   void complete(uint16_t status,const String& body) {
-    result=new AsyncBasicResponse(status,contentType,body);
+    if(result||failed)return;
+    if(ESP.getFreeHeap()<body.length()+6512){failed=true;if(owner)owner->client()->close();return;}
+    result=new(std::nothrow) SnapshotResponse(body.length(),contentType);
+    if(!result||!result->valid()||result->write(reinterpret_cast<const uint8_t*>(body.c_str()),body.length())!=body.length()||!result->complete()){
+      delete result;result=nullptr;failed=true;
+      if(owner)owner->client()->close();
+      return;
+    }
+    result->setCode(status);
     if(owner)_respond(owner);
   }
   bool _sourceValid() const override { return true; }
   bool _started() const override { return started; }
-  bool _finished() const override { return started && result->_finished(); }
-  bool _failed() const override { return started && result->_failed(); }
+  bool _finished() const override { return failed || (started && result->_finished()); }
+  bool _failed() const override { return failed || (started && result->_failed()); }
   void _respond(AsyncWebServerRequest* request) override {
     owner=request;
+    boundApiClient(request->client());
+    if(failed){request->client()->close();return;}
     if(result && !started) { started=true;result->_respond(request); }
   }
   size_t _ack(AsyncWebServerRequest* request,size_t length,uint32_t time) override {
@@ -26,9 +37,9 @@ class DeferredApiResponse : public AsyncWebServerResponse {
     return result->_ack(request,length,time);
   }
  private:
-  AsyncBasicResponse* result=nullptr;
+  SnapshotResponse* result=nullptr;
   AsyncWebServerRequest* owner=nullptr;
-  bool started=false;
+  bool started=false,failed=false;
   const char* contentType;
 };
 }

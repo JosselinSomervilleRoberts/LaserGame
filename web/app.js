@@ -5,7 +5,7 @@ import {CONFIGURED_GUNS} from './equipment-config.mjs';
 import {lcdIconLegend} from './lcd-icon-view.mjs';
 import {createDemoSource,demoStatsPreview} from './demo.mjs';
 import {apiFetch as fetch,isAndroid} from './transport.mjs';
-import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused} from './updates.mjs';
+import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused,updateAvailability} from './updates.mjs';
 import {CONTROL_MIME,namedCommand,decodeCommand,ACK_MESSAGES,nameValue,colorValue,validRules,rulesBytes,rulesFromBytes,rulesEqual} from './control-wire.mjs';
 import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS,presetRules,rgbaTint,killAccuracy,kdRatio,validArena,playerName,playerTeam,colorSynced,setupSynced,kitReady42,lowPowerStartReason,lifeState,gameRowStyle,gameValueKnown,gameStatsKnown,scopeGameReports,rankGamePlayers,teamStandings,matchClock,formatClock,settingsConfirmed} from './arena.mjs';
 
@@ -970,7 +970,7 @@ function renderUpdateSelection(){
   if(retryUpdateScope)for(const d of otaJob.devices??[])if(updateSelection.has(d.kind+':'+d.id)&&!choices.some(x=>x.kind===d.kind&&x.id===d.id))choices.push({kind:d.kind,id:d.id,online:false,statusFresh:false,seen:true});
   put('updateDeviceChoices',choices.sort((a,b)=>a.kind.localeCompare(b.kind)||a.id-b.id).map(d=>{
     const key=d.kind+':'+d.id,allowed=canUpdate(d),name=d.kind==='gun'?gunLabel(d.id):'Target '+d.id;
-    const state=d.seen===false?'Not seen':!d.online?'Offline':typeof d.updateReady!=='boolean'?'Awaiting capability report':!d.updateReady?(Number.isInteger(d.firmwareCode)&&d.firmwareCode<400?'USB installation required':'Updates disabled'):!d.sharedUpdateReady?'One-time OTA migration':d.controlReady===false?'Will re-sync Main':'Ready';
+    const state=updateAvailability(d);
     return '<label class="update-choice"><input type="checkbox" data-update-select="'+key+'"'+(updateSelection.has(key)?' checked':'')+(!allowed?' disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+icon(d.kind)+'</svg><span><strong>'+name+'</strong><small>'+(d.kind==='target'?esc(d.position??'Position unreported')+' target':d.id===meta.hostPlayer?'Host · updated last':'Gun firmware')+'</small></span><span class="eligibility">'+state+'</span></label>';
   }).join(''));
   const count=devices.filter(d=>canUpdate(d)&&updateSelection.has(d.kind+':'+d.id)).length;

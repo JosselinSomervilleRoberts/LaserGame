@@ -1,5 +1,17 @@
 # Game API · 4.12
 
+The `otaLifecycleV1` Main hotfix retains native15-second TCP inactivity limits
+when ESPAsyncWebServer resets them to zero. Relay status and deferred write
+replies use the same retained, copy-owning response path as packed monitoring;
+every queued copy preserves the6000-byte reserve. Cached image files close after
+their last read, not after a delayed final ACK. No IR/radio or storage change.
+Bootstrap only an explicitly selected Main and verify its exact build, marker,
+reboot and full feed before receivers. The firmware label alone is insufficient.
+Scoped relay status includes heap/maxBlock/monitorBytes. A RAM dispatch rejection
+records its exact heap, required12422 and largeSnapshot flag; the laptop retains
+per-device before/after/rejection observations using existing reads, not polling.
+Unknown firmware/capability reports are awaiting data, not disabled or USB-required.
+
 4.12 extends control17 with `[3,gunId,on]` for gun-only power; kind1 remains kit,
 kind2 target. Main and that gun require412. The gun-image/relay `gunOnlyPower412`
 marker bootstraps only an explicitly selected Main before receivers, with exact

@@ -68,7 +68,7 @@ class RelayImageResponse : public RetainedResponse {
     _code=200;_contentType="application/octet-stream";_contentLength=bytes;
     _sendContentLength=true;_chunked=false;
   }
-  bool _sourceValid() const override { return (!isCurrent||isCurrent(context,job))&&!failed&&(fromFlash?(_contentLength>=4096&&_contentLength<=900000):bool(file)); }
+  bool _sourceValid() const override { return (!isCurrent||isCurrent(context,job))&&!failed&&_contentLength>=4096&&_contentLength<=900000&&(fromFlash||bool(file)||offset==_contentLength); }
   void responseFailed() override {file.close();if(onFailure)onFailure(context,job);}
   size_t _fillBuffer(uint8_t* buffer, size_t capacity) override {
     size_t count;
@@ -76,7 +76,13 @@ class RelayImageResponse : public RetainedResponse {
       count=min(min(capacity,size_t(1024)),_contentLength-offset);
       if(count&&(!buffer||!ESP.flashRead(offset,buffer,count))){failed=true;return 0;}
       offset+=count;
-    }else count=file.read(buffer,min(capacity,size_t(1024)));
+    }else{
+      count=file.read(buffer,min(min(capacity,size_t(1024)),_contentLength-offset));
+      offset+=count;
+      // The retained/TCP buffers own these bytes now. Do not retain LittleFS's
+      // file/cache allocation while waiting for the final write or TCP ACK.
+      if(offset==_contentLength)file.close();
+    }
     return count;
   }
   void bodyAccepted(size_t count) override {if(!isCurrent||isCurrent(context,job))progress+=count;}
@@ -788,9 +794,7 @@ class Console {
               [this](AsyncWebServerRequest* request) { httpMonitor(request); });
     server.on("/api/result",HTTP_GET,[this](AsyncWebServerRequest* request){httpResult42(request);});
     server.on("/api/relay", HTTP_GET, [this](AsyncWebServerRequest* request) {
-      if (!authorize(request)) return;
-      ++httpReplies;
-      request->send(200, "application/json", request->hasParam("scope")&&request->getParam("scope")->value()=="1"?dispatchScopeSnapshot49():relaySnapshot());
+      httpRelay(request,request->hasParam("scope")&&request->getParam("scope")->value()=="1");
     });
     server.on("/api/relay",HTTP_POST,[this](AsyncWebServerRequest* request){httpImage(request,5);});
     server.on("/api/builds",HTTP_GET,[this](AsyncWebServerRequest* request){httpBuilds(request);});
@@ -1885,6 +1889,17 @@ class Console {
              mac.bytes[2], mac.bytes[3], mac.bytes[4], mac.bytes[5]);
     return String(text);
   }
+  void httpRelay(AsyncWebServerRequest* request,bool scoped){
+    if(!authorize(request))return;
+    if(!scoped&&SnapshotResponse::largeBusy()){request->send(503,"text/plain",F("Host response busy; use /api/relay?scope=1"));return;}
+    const String body=scoped?dispatchScopeSnapshot49():relaySnapshot();
+    if(ESP.getFreeHeap()<body.length()+6512){request->send(503,"text/plain",F("Relay status memory unavailable"));return;}
+    auto* response=new(std::nothrow) SnapshotResponse(body.length());
+    if(!response||!response->valid()||response->write(reinterpret_cast<const uint8_t*>(body.c_str()),body.length())!=body.length()||!response->complete()){
+      delete response;request->send(503,"text/plain",F("Relay status memory unavailable"));return;
+    }
+    ++httpReplies;request->send(response);
+  }
   String relaySnapshot() const {
     const auto* device = fleet.find(relayDevice);
     const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
@@ -1901,7 +1916,7 @@ class Console {
                     F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
                     F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
     result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F(",\"apClients\":")+String(WiFi.softAPgetStationNum())+F(",\"largeSnapshot\":")+String(SnapshotResponse::largeBusy()?F("true"):F("false"))+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
-    result+=F(",\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
+    result+=F(",\"otaLifecycleV1\":true,\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
     if(!device)return result+F("null}");
     result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
               F("\",\"id\":") + String(relayDevice.bytes[5]) +
@@ -1912,13 +1927,16 @@ class Console {
   }
   String dispatchScopeSnapshot49()const{
     const auto* device=fleet.find(relayDevice);
+    const uint32_t heap=ESP.getFreeHeap(),block=ESP.getMaxFreeBlockSize();
     String result=F("{\"dispatchMemory49\":true,\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+
       F(",\"lastFlashToken\":")+String(lastFlashResult())+F(",\"relay\":{\"token\":")+String(relayToken)+F(",\"state\":")+String(relayState)+
       F(",\"sent\":")+String(relayTransferred)+F(",\"bytes\":")+String(relayBytes)+F(",\"error\":\"")+String(relayError)+F("\"},\"device\":");
-    if(!device)return result+F("null}");
-    return result+F("{\"kind\":\"")+String(isGun(relayDevice)?F("gun"):F("target"))+F("\",\"id\":")+String(relayDevice.bytes[5])+
+    if(!device)result+=F("null");
+    else result+=F("{\"kind\":\"")+String(isGun(relayDevice)?F("gun"):F("target"))+F("\",\"id\":")+String(relayDevice.bytes[5])+
       F(",\"online\":")+String(device->online(millis())?F("true"):F("false"))+F(",\"firmwareCode\":")+String(device->firmware)+
-      F(",\"lastFlashToken\":")+String(relayDevice==host?lastFlashResult():device->lastFlashToken)+F("}}");
+      F(",\"lastFlashToken\":")+String(relayDevice==host?lastFlashResult():device->lastFlashToken)+F("}");
+    return result+F(",\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+
+      F(",\"monitorBytes\":")+String(monitorCapacity())+F("}}");
   }
   String cachedManifest43(const char* kind)const{
     ImageMeta meta;if(!cache.metadata(kind,meta))return String(F("null"));for(uint8_t i=0;i<32;++i)if(hexDigit(meta.md5[i])<0)return String(F("null"));
@@ -2386,9 +2404,11 @@ class Console {
     if (selfId != role.id || fleet.anyPlaying(millis()) || cache.busy() || relayBusy())
       return apiError(409, F("Firmware dispatch is unavailable"));
     if(descriptor42.valid()&&!descriptor42.ended)return apiError(409,F("Stop the game before updating"));
-    if(ESP.getFreeHeap()<kMonitorMaxBytes48+6512||SnapshotResponse::largeBusy()){
+    const uint32_t dispatchHeap=ESP.getFreeHeap();const bool dispatchLarge=SnapshotResponse::largeBusy();
+    if(dispatchHeap<kMonitorMaxBytes48+6512||dispatchLarge){
       dispatchReadFence49.busy(millis());
-      return apiError(503,F("Relay memory busy; wait for status response"));
+      return {503,F("{\"error\":{\"code\":\"API_ERROR\",\"message\":\"Relay memory busy; wait for status response\"},\"memory\":{\"heap\":")+
+        String(dispatchHeap)+F(",\"required\":")+String(kMonitorMaxBytes48+6512)+F(",\"largeSnapshot\":")+String(dispatchLarge?F("true"):F("false"))+F("}}")};
     }
     uint8_t id;
     ImageMeta image;

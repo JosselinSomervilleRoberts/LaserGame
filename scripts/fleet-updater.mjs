@@ -327,7 +327,7 @@ export class FleetUpdater {
         if(metadataReconcile410Required||deviceTools411Required){
           const report=await this.readRelay();
           if(report.mainPlayer!==data.mainPlayer||report.mainTerm!==data.mainTerm)throw new ConnectionError('SOURCE_CHANGED','Main changed during reconciliation preflight');
-          deferReconcile410=metadataReconcile410Required&&report.metadataReconcile410!==true||deviceTools411Required&&report.deviceTools411!==true;
+          deferReconcile410=metadataReconcile410Required&&report.metadataReconcile410!==true||deviceTools411Required&&report.deviceTools411!==true||gunManifest.otaLifecycleV1===true&&report.otaLifecycleV1!==true;
           if(deferReconcile410&&!input.keys.includes('gun:'+data.mainPlayer))throw new ConnectionError('BUILD_IDENTITY_REQUIRED','Include Main once to install current device controls before receiver updates');
         }
         if(deferReconcile410){
@@ -355,6 +355,7 @@ export class FleetUpdater {
       // only batch still needs the uploader tier from the checked Main image.
       const dispatchMemory49Required=images.some(image=>image.dispatchMemory49)||
         images.some(image=>image.kind==='target'&&image.firmwareCode>=409)&&this.image('gun').dispatchMemory49===true;
+      const otaLifecycleRequired=this.image('gun').otaLifecycleV1===true;
       const sourceFirmware=hostFirmware(data),modernImages=images.some(image=>image.firmwareCode>=403);
       if(recovery>9&&sourceFirmware<408)
         throw new ConnectionError('UPGRADE_MAIN_FIRST','Upgrade the selected Main before recovering gun IDs above 9; the old decoder rejects them');
@@ -376,6 +377,7 @@ export class FleetUpdater {
         if(images.some(image=>image.irTiming49)&&report?.irTiming49!==true)buildBootstrap=true;
         if(images.some(image=>image.healthScope49)&&report?.healthScope49!==true)buildBootstrap=true;
         if(dispatchMemory49Required&&report?.dispatchMemory49!==true)buildBootstrap=true;
+        if(otaLifecycleRequired&&report?.otaLifecycleV1!==true)buildBootstrap=true;
         if(images.some(image=>image.kitControls49)&&report?.kitControls49!==true)buildBootstrap=true;
         if(images.some(image=>image.gunOnlyPower412)&&report?.gunOnlyPower412!==true)buildBootstrap=true;
         if(images.some(image=>image.firmwareCode>=410)&&(sourceFirmware<410||report?.mainLease410!==true||report?.lowPowerControl410!==true))buildBootstrap=true;
@@ -389,6 +391,7 @@ export class FleetUpdater {
       this.job={state:'caching',phase:migrationPending||repair||plan.length===1&&plan[0].kind==='gun'&&plan[0].id===data.mainPlayer?'main':'receivers',bootstrapMain:migrationPending,repairMain:repair,repairFlashToken:data.repairReport?.lastFlashToken,hostPlayer:data.mainPlayer,term:data.mainTerm,sourceFirmware,expectedMainFirmware,migrationPending,index:0,cache:{progress:0},devices:plan.map(d=>({...d,state:'queued'})),lastKnownDevices:structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false})),error:null};
       this.job.bootstrapMain=migrationPending||buildBootstrap;
       this.job.dispatchMemory49Required=dispatchMemory49Required;
+      this.job.otaLifecycleRequired=otaLifecycleRequired;
       this.job.metadataReconcile410Required=metadataReconcile410Required;this.job.deferReconcile410=deferReconcile410;
       this.job.deviceTools411Required=deviceTools411Required;this.job.autoPower411=!repair&&recovery===undefined&&input.probeCache!==true&&input.keys.length>1&&deviceTools411Required;
       this.job.powerGame411=readyGameScope(data);
@@ -411,10 +414,12 @@ export class FleetUpdater {
     this.checkOpen();
     const r=await this.request({password},path,{method:'POST',body:new URLSearchParams(fields).toString()});
     if(![200,202].includes(r.status)){
-      let detail;try{detail=JSON.parse(r.text).error?.message;}catch{}
+      let detail,memory;try{const data=JSON.parse(r.text);detail=data.error?.message;
+        const m=data.memory;if(Number.isInteger(m?.heap)&&m.heap>=0&&m.heap<=81920&&Number.isInteger(m.required)&&m.required>=0&&m.required<=81920&&typeof m.largeSnapshot==='boolean')memory={heap:m.heap,required:m.required,largeSnapshot:m.largeSnapshot};
+      }catch{}
       if(path==='/api/dispatch'&&detail==='Cannot journal update job')
         throw Object.assign(this.storageError(fields.kind,fields.id),{status:r.status,path});
-      throw Object.assign(new Error(detail||'Main rejected '+path+' (HTTP '+r.status+')'),{status:r.status,path});
+      throw Object.assign(new Error(detail||'Main rejected '+path+' (HTTP '+r.status+')'),{status:r.status,path,...(memory?{memory}:{})});
     }
     return JSON.parse(r.text);
   }
@@ -522,6 +527,7 @@ export class FleetUpdater {
     const main=device.kind==='gun'&&device.id===this.job.hostPlayer;
     this.job.phase=main?'main':'receivers';
     const current=main&&!this.job.repairMain?await this.snapshot():await this.relayReport(undefined,!main);
+    if(current.memory)device.mainMemoryBefore=structuredClone(current.memory);
     if(current.mainPlayer!==this.job.hostPlayer||current.mainTerm!==this.job.term||main&&!this.job.repairMain&&current.hostPlayer!==this.job.hostPlayer)throw new Error('Main changed; update queue halted');
     if(main&&this.job.repairMain){
       const self=current.device;
@@ -536,6 +542,7 @@ export class FleetUpdater {
       this.checkStop();
       try{r=await this.post('/api/dispatch',{kind:device.kind,id:device.id,...(this.dispatchManifest?{size:image.bytes.length,md5:image.md5}:{}),...(device.recovery?{recovery:1}:{})},password);break;}
       catch(error){
+        if(error.memory)device.mainMemoryBlocked=structuredClone(error.memory);
         if(!(error.status===409&&['Command pending','Finish the pending game command first'].includes(error.message)||error.status===503&&error.message==='Relay memory busy; wait for status response')||attempt===59)throw error;
         lastRejection=error;
         // An explicit rejection is not an ambiguous dispatch. Recheck authority
@@ -585,6 +592,7 @@ export class FleetUpdater {
     }
     let data;
     if(main){this.job.state=device.state='verifying';data=await this.verifiedMainSnapshot(device,expectedFirmware,recovered);}
+    if(recovered?.memory)device.mainMemoryAfter=structuredClone(recovered.memory);
     device.state='complete';return {report:recovered,data};
   }
   async run(password,images){
@@ -611,6 +619,8 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed post-reboot metadata preservation');
         if(this.job.dispatchMemory49Required&&verified.report.dispatchMemory49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed dispatch memory isolation');
+        if(this.job.otaLifecycleRequired&&verified.report.otaLifecycleV1!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed bounded OTA connection lifetimes');
         if(images.some(image=>image.kitControls49)&&verified.report.kitControls49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed kit controls and hardware metadata');
         if(images.some(image=>image.gunOnlyPower412)&&verified.report.gunOnlyPower412!==true)

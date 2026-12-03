@@ -1,5 +1,11 @@
 # Working on LaserGame
 
+OTA `otaLifecycleV1` preserves the native15-second socket timeout even when the
+pinned server resets it to zero. Status/deferred replies retain short writes and
+the network reserve; image files release after their last read. Bootstrap only
+selected Main with exact build/marker/reboot/full-feed proof. Keep per-job RAM
+observations, unknown-capability labels and the12422-byte dispatch guard.
+
 This is a personal ESP8266 laser-tag project, not a Mistral project. Local
 firmware builds and host tests are appropriate. Do not use a GPU cluster.
 

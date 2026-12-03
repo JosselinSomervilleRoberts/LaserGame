@@ -21,6 +21,16 @@ export function updateStatus(device,job){
 export function canUpdate(device){
   return ['gun','target'].includes(device.kind)&&Number.isInteger(device.id)&&device.id>=1&&device.id<=(device.kind==='gun'?15:254)&&device.online&&device.protocol===5&&device.statusFresh!==false&&device.updateReady===true&&device.sharedUpdateReady===true;
 }
+export function updateAvailability(device){
+  if(device.seen===false)return 'Not seen';
+  if(!device.online)return 'Offline';
+  if(device.statusFresh===false)return 'Awaiting status report';
+  if(!Number.isInteger(device.firmwareCode)||device.firmwareCode<100)return 'Awaiting firmware report';
+  if(device.firmwareCode<400)return 'USB installation required';
+  if(device.updateReady!==true)return 'Awaiting update capability';
+  if(device.sharedUpdateReady!==true)return 'Awaiting relay capability';
+  return device.controlReady===false?'Will re-sync Main':'Ready';
+}
 export function planUpdates(devices,keys,host,{mainFirst=false,allowSynchronization=false,allowLocalMain=false}={}){
   if(devices.some(d=>d.kind==='gun'&&d.online&&d.playing))throw new Error('Stop the match before preparing updates');
   const selected=new Set(keys);

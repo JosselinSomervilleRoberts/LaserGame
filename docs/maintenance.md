@@ -116,6 +116,14 @@ board requires separate, explicitly authorized identity provisioning.
 
 ## Subsequent fleet updates
 
+Current4.12 images also require `otaLifecycleV1` on an explicitly selected Main.
+This hotfix keeps socket expiry enabled for ordinary/deferred replies, retains
+partial writes and releases completed image files promptly. The12422-byte dispatch
+guard and6000-byte network reserve remain unchanged. Before/after/rejection memory
+observations are retained in each laptop OTA row; a passing build is not live batch
+acceptance. Install Main first when the marker is missing, with exact build/reboot
+and fresh full-feed verification. Never add an unselected Main or bypass low RAM.
+
 4.11 requires an explicitly selected older Main to install `deviceTools411`
 before receivers. Multi-device batches stop testing and use low power on supported
 online targets only, then restore target normal power after all flash work settles.

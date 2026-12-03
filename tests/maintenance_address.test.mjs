@@ -89,7 +89,9 @@ int main(){
   for(bool overlap:{false,true}){reset();opens=writes=0;Context context;
     if(overlap)snapshotBusy=true;else ESP.heap=11509;
     const auto result=context.dispatchAction("target","18");
-    assert(result.status==503&&result.body=="Relay memory busy; wait for status response");
+    assert(result.status==503&&result.body.find("Relay memory busy; wait for status response")!=String::npos);
+    assert(result.body.find("\\\"required\\\":12422")!=String::npos);
+    assert(result.body.find(overlap?"\\\"largeSnapshot\\\":true":"\\\"largeSnapshot\\\":false")!=String::npos);
     assert(opens==0&&writes==0&&context.commands==0&&sdkReads==0&&!context.relayToken);
     assert(context.dispatchReadFence49.active(10000));
     ESP.heap=14000;snapshotBusy=false;

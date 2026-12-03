@@ -67,3 +67,37 @@ int main(){Job job;uint32_t sent=0;RelayImageResponse response(4096,sent);respon
 }
 `);
 });
+test('cached image streams release their file before final TCP acceptance across repeated devices',()=>{
+ const code=readFileSync('lib/LaserGame/console.h','utf8'),start=code.indexOf('class RelayImageResponse'),end=code.indexOf('class Console',start),body=code.slice(start,end);
+ compile('test_cached_response_release',`
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <memory>
+#include <algorithm>
+using std::min;
+struct RetainedResponse{int _code=0;std::string _contentType;size_t _contentLength=0;bool _sendContentLength=false,_chunked=false;
+ virtual bool _sourceValid()const{return false;}virtual size_t _fillBuffer(uint8_t*,size_t){return 0;}virtual void bodyAccepted(size_t){}virtual void responseFailed(){}};
+struct File{
+ struct Handle{static unsigned live;bool open=true;size_t at=0;Handle(){++live;}~Handle(){if(open)--live;}};
+ std::shared_ptr<Handle> handle;File()=default;explicit File(bool open){if(open)handle=std::make_shared<Handle>();}
+ explicit operator bool()const{return handle&&handle->open;}
+ size_t read(uint8_t* bytes,size_t n){assert(bool(*this));n=min(n,size_t(4096)-handle->at);memset(bytes,42,n);handle->at+=n;return n;}
+ void close(){if(handle&&handle->open){handle->open=false;--Handle::live;}handle.reset();}
+};unsigned File::Handle::live=0;
+struct{bool flashRead(uint32_t,uint8_t*,size_t){return false;}}ESP;
+${body}
+int main(){
+ for(unsigned device=0;device<48;++device){uint32_t sent=0;RelayImageResponse response(File(true),4096,sent);uint8_t buffer[1024];
+  assert(File::Handle::live==1&&response._sourceValid());
+  for(unsigned chunk=0;chunk<4;++chunk){assert(response._fillBuffer(buffer,sizeof(buffer))==sizeof(buffer)&&buffer[0]==42);
+   assert(sent==chunk*1024);if(chunk<3){assert(File::Handle::live==1);response.bodyAccepted(1024);}}
+  assert(File::Handle::live==0&&response._sourceValid()&&sent==3072); // Last chunk has not been accepted yet.
+  response.bodyAccepted(1024);assert(sent==4096&&File::Handle::live==0);
+ }
+ {uint32_t sent=0;RelayImageResponse failed(File(true),4096,sent);assert(File::Handle::live==1);failed.responseFailed();assert(File::Handle::live==0&&!failed._sourceValid());}
+ assert(File::Handle::live==0);
+}
+`);
+});
