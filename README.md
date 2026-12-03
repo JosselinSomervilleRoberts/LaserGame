@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current gun and target releases are 4.13; gameplay compatibility remains 4.12.
+Current releases are gun 4.15 and target 4.13; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
 Android console is 1.26 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
@@ -276,6 +276,13 @@ Scans expire in 8 seconds, association attempts in 15, with 20-second retries.
 A changed router channel still requires stopping the game before retuning.
 
 ## Update equipment
+
+Gun4.15 keeps sleeping followers out of automatic Main election until wake,
+without blocking incoming Main/control updates. A former Main releases home LAN
+even in standby; idle home reconnection is allowed, while active-round/update
+channel fences remain. The target4.13 binary is unchanged by this gun-only fix.
+Dispatch fields release their heap copy before RAM admission while retaining an
+immutable stack copy through flash yields; all memory reserves stay unchanged.
 
 Home Wi-Fi updates download directly from the laptop, up to three receivers at
 once. Stop games/testing, keep power stable, and use Device debug → Wi-Fi updates

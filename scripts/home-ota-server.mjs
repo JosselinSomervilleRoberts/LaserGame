@@ -19,7 +19,7 @@ export class HomeOtaServer {
   constructor({interfaces=networkInterfaces}={}){this.interfaces=interfaces;this.server=null;this.jobs=new Map();}
   async start(home,password){
     if(this.server)throw new ConnectionError('OTA_BUSY','Home image server is already active');
-    const route=homeInterface(home,this.interfaces);this.address=route.address;this.netmask=route.netmask;
+    const route=homeInterface(home,this.interfaces());this.address=route.address;this.netmask=route.netmask;
     this.authorization=Buffer.from('Basic '+Buffer.from('admin:'+password).toString('base64'));
     this.server=createServer((req,res)=>this.serve(req,res));
     this.server.requestTimeout=15000;this.server.headersTimeout=15000;

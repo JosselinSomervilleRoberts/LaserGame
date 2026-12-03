@@ -51,7 +51,7 @@ int main(){setup();assert(wakeGunFromButtons()==AckOk41&&commits==1&&hardware==1
 }
 `);
  const gun=readFileSync('gun/gun.ino','utf8');
- assert.match(gun,/networkRoutes\.service\(radio, fieldConsole\.role,\s*fieldConsole\.power410\.on \|\| started/);
+ assert.match(gun,/networkRoutes\.service\(radio, fieldConsole\.role,\s*started/); // Standby is idle, not an active round.
  const wake=block(gun,'bool handleWakeHold()');assert.match(wake,/blueButtonPressed\(\)/);assert.doesNotMatch(wake,/analogRead|radio\.send|requestPacked/);
 });
 function compile(name,input){mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/'+name,'-'],{input});execFileSync('.build/'+name);}

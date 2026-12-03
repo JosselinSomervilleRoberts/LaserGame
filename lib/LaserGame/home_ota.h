@@ -21,10 +21,16 @@ struct HomeOtaJobs {
   bool add(const Mac& device,const RadioReport47& image,uint32_t now){
     if((!isGun(device)&&!isTarget(device))||!validReport47(image)||image.packet.idMessage!=kHomeOta||find(image.packet.value))return false;
     for(const auto& job:jobs)if(job.busy()&&job.device==device)return false;
+    HomeOtaJob* slot=nullptr;
     for(auto& job:jobs)if(!job.busy()){
-      job=HomeOtaJob();job.device=device;job.image=image;job.at=now;job.lastSend=now-250;job.state=1;dirty=true;return true;
+      if(!job.state){slot=&job;break;}
+      if(!slot||uint32_t(now-job.at)>uint32_t(now-slot->at))slot=&job;
     }
-    return false;
+    if(!slot)return false;
+    // A quick reboot during admission must not replace this wave's proof when
+    // an unused/older terminal slot remains. No additional per-device storage.
+    *slot=HomeOtaJob();slot->device=device;slot->image=image;slot->at=now;
+    slot->lastSend=now-250;slot->state=1;dirty=true;return true;
   }
   void recovered(HomeOtaJob& job,uint16_t firmware,uint32_t token,bool fresh){
     if(job.busy()&&fresh&&firmware==profileRead16(job.image.extra+8)&&token==job.image.packet.value){job.state=5;dirty=true;}

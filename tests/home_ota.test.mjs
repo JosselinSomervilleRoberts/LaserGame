@@ -38,6 +38,17 @@ int main(){
  job->attempts=1;assert(!jobs.cancel(100));jobs.recovered(*job,413,100,true);assert(job->state==5);
  assert(!jobs.next(at+180000));assert(!jobs.busy());
  r.packet.value=106;assert(jobs.add(gunMac(5),r,200));jobs.interrupted();assert(!jobs.busy()&&!jobs.next(500));
+ HomeOtaJobs quick;
+ for(uint32_t token=200;token<203;++token){
+   r.packet.value=token;assert(quick.add(gunMac(uint8_t(token-199)),r,at+token-200));
+   quick.recovered(*quick.find(token),413,token,true);
+ }
+ for(uint32_t token=200;token<203;++token)assert(quick.find(token)&&quick.find(token)->state==5);
+ for(uint32_t token=203;token<206;++token){
+   r.packet.value=token;assert(quick.add(gunMac(uint8_t(token-199)),r,100+token-203));
+   quick.recovered(*quick.find(token),413,token,true);
+ }
+ for(uint32_t token=203;token<206;++token)assert(quick.find(token)&&quick.find(token)->state==5);
 }
 `});execFileSync(out);
 });
@@ -77,6 +88,11 @@ test('home route uses only an existing same-subnet interface and never arena/loo
   assert.equal(homeInterface('192.168.1.9',interfaces).address,'192.168.1.8');
   assert.throws(()=>homeInterface('192.168.2.9',interfaces));assert.throws(()=>homeInterface('192.168.4.1',interfaces));assert.throws(()=>homeInterface('127.0.0.1',interfaces));
 });
+test('image server evaluates its interface provider before selecting the real LAN binding',async()=>{
+  let called=false;const server=new HomeOtaServer({interfaces:()=>{called=true;return {};}});
+  await assert.rejects(server.start('192.168.1.99','private-test'),{code:'HOME_OTA_NETWORK'});
+  assert.equal(called,true);assert.equal(server.server,null);
+});
 test('console and firmware share independent compatibility floors rather than release labels',()=>{
   const header=readFileSync(new URL('../lib/LaserGame/version.h',import.meta.url),'utf8');
   assert.equal(Number(/kMinimumGunFirmware=(\d+)/.exec(header)[1]),GAMEPLAY_MINIMUM.gun);
@@ -105,6 +121,7 @@ function updaterFixture({lostReply=false,failedId=0,testMode=false,migrated=true
       if(lostReply)throw new ConnectionError('TIMEOUT','Lost dispatch receipt');return {status:202,text:JSON.stringify({...r,state:1})};
     }
     if(path.startsWith('/api/home?t='))return {status:200,text:JSON.stringify(records.get(Number(path.split('=')[1])))};
+    if(path==='/api/relay?scope=1')return {status:200,text:JSON.stringify({mainPlayer:9,mainTerm:7})};
     throw new Error('Unexpected '+path);
   }});
   u.persistHome=async()=>{};u.selectedBuilds=async()=>({builds:[]});u.probeBuilds=async(_scope,_password,ids,target=0)=>({builds:ids.map(id=>({kind:target?'target':'gun',id,firmwareCode:413,fingerprint:md5.slice(0,16)}))});
@@ -117,9 +134,48 @@ test('home waves bound concurrency to three, verify each build and keep Main las
   await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['gun:9','target:1','target:2','target:3','target:4']});await finish(u);
   assert.equal(u.job.state,'complete',u.job.error);assert.equal(maximum,3);assert.deepEqual(calls.map(c=>c.id),[1,2,3,4,9]);assert.equal(homeServer.closed,true);
 });
+test('a busy initial status read is bounded and retried without repeating any dispatch',async()=>{
+  const {u,calls}=updaterFixture();const request=u.request;let busy=2;u.wait=async()=>{};
+  u.request=(config,path,options)=>path==='/api/relay'&&busy-->0?Promise.resolve({status:503,text:''}):request(config,path,options);
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  assert.equal(u.job.state,'complete',u.job.error);assert.equal(calls.length,1);
+});
 test('a lost home dispatch reply is never resent; its exact journal/reboot/build proof can recover',async()=>{
   const {u,calls}=updaterFixture({lostReply:true});await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
   assert.equal(calls.length,1);assert.equal(u.job.state,'complete',u.job.error);assert.equal(u.job.devices[0].dispatchUnknown,true);
+});
+test('an explicit untouched RAM rejection may wait and repeat only after verifying the same Main',async()=>{
+  const {u,calls}=updaterFixture();const request=u.request;let posts=0,scopes=0;u.wait=async()=>{};
+  u.request=async(config,path,options)=>{
+    if(path==='/api/home'&&++posts===1)return {status:503,text:JSON.stringify({error:{message:'Home dispatch memory busy; receiver untouched'},memory:{heap:12000,required:12422,largeSnapshot:false}})};
+    if(path==='/api/relay?scope=1')++scopes;
+    return request(config,path,options);
+  };
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  assert.equal(u.job.state,'complete',u.job.error);assert.equal(posts,2);assert.equal(scopes,1);assert.equal(calls.length,1);
+});
+test('a lost reply after a RAM rejection remains unknown and is not treated as the earlier rejection',async()=>{
+  const {u,calls}=updaterFixture();const request=u.request;let posts=0;u.wait=async()=>{};
+  u.request=async(config,path,options)=>{
+    if(path==='/api/home'){
+      if(++posts===1)return {status:503,text:JSON.stringify({error:{message:'Home dispatch memory busy; receiver untouched'},memory:{heap:12000,required:12422,largeSnapshot:false}})};
+      await request(config,path,options);throw new ConnectionError('TIMEOUT','Lost accepted reply');
+    }
+    return request(config,path,options);
+  };
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  assert.equal(u.job.state,'complete',u.job.error);assert.equal(posts,2);assert.equal(calls.length,1);assert.equal(u.job.devices[0].dispatchUnknown,true);
+});
+test('a missing post-reboot build gets one fresh identity attempt without another image dispatch',async()=>{
+  const {u,calls}=updaterFixture();const probe=u.probeBuilds;let attempts=0;u.wait=async()=>{};
+  u.probeBuilds=(...args)=>++attempts===1?Promise.resolve({builds:[{kind:'target',id:1,firmwareCode:413,fingerprint:null}]}):probe(...args);
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  assert.equal(u.job.state,'complete',u.job.error);assert.equal(attempts,2);assert.equal(calls.length,1);
+});
+test('a different installed build fails immediately rather than retrying or reflashing',async()=>{
+  const {u,calls}=updaterFixture();let attempts=0;u.probeBuilds=async()=>{++attempts;return {builds:[{kind:'target',id:1,firmwareCode:413,fingerprint:'0123456789abcdef'}]};};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  assert.equal(u.job.state,'failed');assert.match(u.job.error,/differs/);assert.equal(attempts,1);assert.equal(calls.length,1);
 });
 test('a missing dispatch record remains unknown for its bound without closing the server or repeating the POST',async()=>{
   const {u,calls,homeServer}=updaterFixture({lostReply:true});let clock=0;
@@ -133,7 +189,7 @@ test('parallel failure settles its wave and never dispatches another wave or Mai
   assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(c=>c.id),[1,2,3]);assert.equal(u.job.devices.find(d=>d.id===4).state,'cancelled');assert.equal(u.job.devices.find(d=>d.kind==='gun').state,'cancelled');
 });
 test('direct preflight rejects stale Main scope and active testing before opening a server/dispatch',async()=>{
-  const {u,calls,homeServer}=updaterFixture();await assert.rejects(u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:8,keys:['target:1']}),/exact current Main/);
+  const {u,calls,homeServer}=updaterFixture();await assert.rejects(u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:8,keys:['target:1']}),{code:'SOURCE_CHANGED'});
   assert.equal(calls.length,0);assert.equal(homeServer.jobs.size,0);
   const testing=updaterFixture({testMode:true});await assert.rejects(testing.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/Stop independent testing/);
   assert.equal(testing.calls.length,0);

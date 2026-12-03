@@ -17,9 +17,17 @@ export class HomeFleetUpdater extends FleetUpdater {
     try{
       const password=input.password||configuredPassword();
       if(typeof password!=='string'||!password.length||Buffer.byteLength(password)>63)throw new ConnectionError('OTA_PASSWORD_REQUIRED','Configure the private OTA password');
-      const report=await this.readRelay();
+      let report;const readyBudget={deadline:this.now()+30000,samples:0};
+      for(let attempt=0;attempt<20;++attempt){
+        this.checkOpen();this.checkStop();
+        if(this.now()>=readyBudget.deadline)throw new ConnectionError('HOME_OTA_STATUS','Home update readiness expired; no device dispatched');
+        try{report=await this.readRelay();break;}
+        catch(error){if(!['HOST_BUSY','TIMEOUT'].includes(error.code)||attempt===19)throw error;await this.wait(300);}
+      }
+      if(report.mainPlayer!==input.expectedHostPlayer||report.mainTerm!==input.expectedMainTerm)
+        throw new ConnectionError('SOURCE_CHANGED','Main changed during home update preflight; no device dispatched');
       if(report.homeOtaV1!==true)throw new ConnectionError('HOME_OTA_MIGRATION','Select Main in a relay migration batch first; Main was not added');
-      const {data,plan}=await this.readyPlan(await this.snapshot(),input.keys,{allowLocalMain:true});
+      const {data,plan}=await this.readyPlan(await this.snapshot(),input.keys,{allowLocalMain:true},readyBudget);
       if(data.hostPlayer!==data.mainPlayer||data.hostPlayer!==input.expectedHostPlayer||data.mainTerm!==input.expectedMainTerm)
         throw new ConnectionError('SOURCE_CHANGED','Select the exact current Main for home OTA');
       if(data.testMode!==false)throw new ConnectionError('HOME_OTA_TESTING','Stop independent testing before home OTA');
@@ -42,7 +50,10 @@ export class HomeFleetUpdater extends FleetUpdater {
       this.runHome(images,endpoint).catch(error=>{this.job.state='failed';this.job.error=error.message;});
       return this.status();
     }catch(error){
-      if(this.job?.transport==='home'&&!['complete','failed','cancelled'].includes(this.job.state)){this.job.state='failed';this.job.error=error.message;}
+      if(this.job?.transport==='home'&&!['complete','failed','cancelled'].includes(this.job.state)){
+        this.job.state='failed';this.job.error=error.message;
+        for(const d of this.job.devices)if(d.state==='queued')d.state='cancelled';
+      }
       await this.homeServer.close();this.password='';throw error;
     }
     finally{this.starting=false;}
@@ -82,10 +93,25 @@ export class HomeFleetUpdater extends FleetUpdater {
     await this.persistHome(); // Durable intent before any radio dispatch; never resume automatically.
     const spec=endpoint.address.split('.').concat(endpoint.port,image.bytes.length,image.firmwareCode).join(',');
     // Exactly one POST. A lost reply is not permission to submit it again.
-    let reply;
-    try{reply=await this.request({password:this.password},'/api/home',{method:'POST',body:new URLSearchParams({kind:device.kind,id:device.id,token:device.token,
-      job:spec,scope:this.job.hostPlayer+','+this.job.term}).toString()});}
-    catch(error){device.dispatchUnknown=true;device.dispatchError=error.message;}
+    let reply;const dispatchDeadline=this.now()+30000;
+    for(let attempt=0;attempt<60;++attempt){
+      if(attempt&&this.now()>=dispatchDeadline)break;
+      reply=undefined;
+      try{reply=await this.request({password:this.password},'/api/home',{method:'POST',body:new URLSearchParams({kind:device.kind,id:device.id,token:device.token,
+        job:spec,scope:this.job.hostPlayer+','+this.job.term}).toString()});}
+      catch(error){reply=undefined;device.dispatchUnknown=true;device.dispatchError=error.message;break;} // Lost reply never repeats a POST.
+      let rejected;try{rejected=JSON.parse(reply.text);}catch{}
+      const memoryOnly=reply.status===503&&rejected?.error?.message==='Home dispatch memory busy; receiver untouched'&&
+        Number.isInteger(rejected.memory?.heap)&&rejected.memory.required===12422&&typeof rejected.memory.largeSnapshot==='boolean';
+      if(!memoryOnly)break;
+      device.mainMemoryRejection=rejected.memory;
+      if(attempt===59||this.now()>=dispatchDeadline)break;
+      await this.wait(Math.min(500,dispatchDeadline-this.now()));this.checkStop();this.checkOpen();
+      const scopeReply=await this.request({},'/api/relay?scope=1');let scope;try{scope=JSON.parse(scopeReply.text);}catch{}
+      if(scopeReply.status!==200||scope?.mainPlayer!==this.job.hostPlayer||scope.mainTerm!==this.job.term){
+        transfer.state='cancelled';throw new ConnectionError('SOURCE_CHANGED','Main scope could not be verified after a RAM rejection; no dispatch repeated');
+      }
+    }
     if(reply&&reply.status!==202){
       transfer.state='cancelled';try{const rejected=JSON.parse(reply.text);if(reply.status===503&&Number.isInteger(rejected.memory?.heap)&&rejected.memory.required===12422&&typeof rejected.memory.largeSnapshot==='boolean')device.mainMemoryRejection=rejected.memory;}catch{}
       throw new ConnectionError('HOME_OTA_DISPATCH','Main rejected home dispatch (HTTP '+reply.status+'): '+reply.text);
@@ -123,18 +149,29 @@ export class HomeFleetUpdater extends FleetUpdater {
         this.checkStop();const wave=receivers.slice(offset,offset+3),running=[];let dispatchError;
         for(const device of wave){
           const image=images.find(i=>i.kind===device.kind);
-          try{const transfer=await this.dispatchHome(device,image,endpoint),promise=this.waitHome(device,image,transfer);promise.catch(()=>{});running.push({device,image,promise});}
+          try{const transfer=await this.dispatchHome(device,image,endpoint);running.push({device,image,transfer});}
           catch(error){device.state='failed';device.error=error.message;dispatchError=error;break;}
         }
         this.job.state='uploading';
-        const settled=await Promise.allSettled(running.map(r=>r.promise));
+        // Admit the whole wave before progress reads consume Main TCP memory.
+        const settled=await Promise.allSettled(running.map(r=>this.waitHome(r.device,r.image,r.transfer)));
         let error=dispatchError;
         for(let i=0;i<settled.length;++i)if(settled[i].status==='rejected'){running[i].device.state='failed';running[i].device.error=settled[i].reason.message;error??=settled[i].reason;}
         // All pulls settle before build probes; Main never allocates per-board build tables.
         for(let i=0;i<settled.length;++i)if(settled[i].status==='fulfilled'){
           const {device,image}=running[i];
-          try{const result=await this.probeBuilds(this.job,this.password,[device.id],device.kind==='target'?device.id:0),build=result.builds.find(b=>b.kind===device.kind&&b.id===device.id);
-            if(build?.firmwareCode!==image.firmwareCode||build.fingerprint?.toLowerCase()!==image.md5.slice(0,16))throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Installed home OTA build is not confirmed');
+          try{let exact=false;
+            for(let attempt=0;attempt<2;++attempt){
+              const before=await this.homeStatus(device);
+              if(before.state!==5||!before.online||before.firmwareCode!==image.firmwareCode||before.lastFlashToken!==device.token)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Receiver reboot proof changed before identity retry');
+              const result=await this.probeBuilds(this.job,this.password,[device.id],device.kind==='target'?device.id:0),build=result.builds.find(b=>b.kind===device.kind&&b.id===device.id);
+              if(build?.fingerprint){
+                if(build.firmwareCode!==image.firmwareCode||build.fingerprint.toLowerCase()!==image.md5.slice(0,16))throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Installed home OTA build differs from the selected image');
+                exact=true;break;
+              }
+              if(!attempt)await this.wait(1000); // One fresh nonce, never another image/dispatch.
+            }
+            if(!exact)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Installed home OTA build identity is unavailable');
             const proof=await this.homeStatus(device);if(proof.state!==5||!proof.online||proof.lastFlashToken!==device.token)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Receiver reboot proof changed');
             device.state='complete';this.homeServer.jobs.get(device.token).state='complete';
           }catch(e){device.state='failed';device.error=e.message;error??=e;}

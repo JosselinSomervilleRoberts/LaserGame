@@ -27,7 +27,9 @@ export class AutoConnection {
       needsConsent: this.needsConsent, route: route && this.healthy() ? route : null,
       error: this.error};
   }
-  noteVerifiedRoute(){
+  noteVerifiedRoute(scope){
+    if(scope&&this.options.expectedHostPlayer===scope.hostPlayer&&this.getRoute()?.hostPlayer===scope.hostPlayer&&
+       Number.isInteger(scope.mainTerm)&&scope.mainTerm>=1&&scope.mainTerm<=0xffffffff)this.options.expectedMainTerm=scope.mainTerm;
     if(this.getRoute()&&this.healthy()){this.state='connected';this.error=null;}
   }
   configure(input = {}) {
@@ -38,9 +40,12 @@ export class AutoConnection {
       password: input.password ?? '', confirmReset: input.confirmReset === true,
       ...(input.expectedHostPlayer!==undefined?{expectedHostPlayer:input.expectedHostPlayer,expectedMainTerm:input.expectedMainTerm}:{})};
     if (JSON.stringify(next) !== JSON.stringify(this.options)) {
+      const previous=this.options;
       this.options = next; ++this.generation;
       const route = this.getRoute();
-      if (route && !accepts(next.mode, route.kind)) this.disconnect();
+      const wifiChanged=route&&['home','gun'].includes(route.kind)&&(next.origin!==previous.origin||
+        next.expectedHostPlayer!==previous.expectedHostPlayer||next.expectedMainTerm!==previous.expectedMainTerm);
+      if (route && (!accepts(next.mode, route.kind)||wifiChanged)) this.disconnect();
     }
     this.active = true; this.error = null;
     if (input.refresh) this.failedUsb.clear();

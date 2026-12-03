@@ -1,4 +1,18 @@
-# Game API · gun/target 4.13
+# Game API · gun 4.15 / target 4.13
+
+Gun4.15 advertises `standbyElectionV1`. Sleeping followers still accept scoped
+authority/control packets but do not self-elect until wake. Standby is idle,
+not an active-round channel fence; a former Main disconnects home without
+retuning. Actual active descriptors/observed rounds retain the existing fence.
+No radio/API/storage size or target behaviour changes. Gameplay floors stay412.
+Home preflight waits for bounded transient read contention; identity verification
+may request one fresh nonce after an unavailable reply, never after a different
+build and never by resending firmware. Laptop interface selection evaluates its
+provider and binds only the selected home subnet.
+`servicedFieldsV1` in the gun image identifies immutable stack-owned dispatch
+fields: the pending heap snapshot releases before admission, including across
+flash yields and disconnects. Other writes retain their request-owned snapshot.
+The12422-byte dispatch guard and6000-byte networking reserve are unchanged.
 
 Home OTA leaves the gameplay/API packed layouts unchanged and compatible with412.
 Private POST `/api/home` takes exactly `kind,id,token,job,scope`. `scope` is the

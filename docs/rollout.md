@@ -1,5 +1,48 @@
 # Deployment checks
 
+## Direct home OTA live rollout · 2026-12-03
+
+The installed macOS console/backend now uses the `direct-home-ota` worktree.
+All eight physical guns (1,2,3,4,5,7,8,9) have verified gun415 images; target413
+is independent and its image is unchanged by the gun-only fixes. Gameplay floors
+remain412. Main is Gun9/generation45 on channel11; its terminal descriptor
+`040000000c000009`, configuration, identities and existing pairings were preserved.
+No real game or pairing/reset operation was started.
+
+Gun415 avoids standby follower election, releases former-Main home routes and
+releases immutable dispatch fields before RAM admission. Minimal private dispatch
+HTTP avoids general-client header/socket overhead; lost replies still never replay.
+Main's direct self-update685913375/token15880761 verified its exact running MD5
+`6ba673d3d056c2a529e9555c65f625ea`,631456 bytes, reboot and fresh full feed with
+heap13272/maxBlock8912/monitor3386. Main and the updated receivers stay in standby.
+
+Verified target413 migration outcomes so far:
+
+| Target | Job | Token | Main heap before → after |
+| --- | --- | --- | --- |
+| 1 | 1535399988 | 12007203 | 13880 → 13552 |
+| 2 | 1391682518 | 11394080 | 13552 → 13224 |
+| 3 | 4005934444 | 68897 | 13200 → 12872 |
+| 4 | 87576247 | 15412522 | 14872 → 14544 |
+| 5 | 217631298 | 16682787 | not recorded here |
+| 6 | 3576400926 | 11651861 | 14536 → 14208 |
+| 7 | 220574427 | 8991253 | 14544 → 14216 |
+| 8 | 2655341118 | 15187738 | 14216 → 13888 |
+| 20 | 2370387448 | 9864473 | 14208 → 13880 |
+
+Target20 first positively recovered its old409 build before a new scoped job;
+the earlier uncertain token was not repeated. Target1 temporarily lost fresh
+presence after its successful update, then returned on413/standby without a
+second flash. Target4's first RAM rejection and Main's first self-dispatch RAM
+rejection explicitly left their receivers untouched. No RAM limit was lowered.
+Job2655341118 was deliberately stopped after its active Target8 flash settled;
+the job is cancelled but that device's exact receipt/build outcome is complete.
+
+629 JS tests plus native/Python checks, all five firmware environments and the
+focused direct-job slot/transport regressions pass. The remaining target inventory
+and direct three-target DHCP/TCP/reboot waves are still being verified; migration
+removal is gated on that complete inventory, not these partial successes.
+
 ## Direct home OTA prepared · 2026-12-03
 
 Gun/target413 add authenticated laptop-served maintenance images, three-receiver

@@ -519,13 +519,28 @@ export class FleetUpdater {
     }
   }
   async verifiedMainSnapshot(device,expectedFirmware,report){
-    const data=await this.snapshot();
-    const self=data.devices?.find(d=>d.kind==='gun'&&d.id===this.job.hostPlayer);
-    if(data.hostPlayer!==this.job.hostPlayer||data.mainPlayer!==this.job.hostPlayer||data.mainTerm!==this.job.term||data.relay?.state!==5||data.relay.token!==device.token||data.lastFlashToken!==device.token||!self?.online||self.statusFresh===false||self.firmwareCode!==expectedFirmware)throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main reboot was reported, but a fresh matching full snapshot could not verify it');
+    let data=await this.snapshot();
+    const verify=()=>{const self=data.devices?.find(d=>d.kind==='gun'&&d.id===this.job.hostPlayer);
+      if(data.hostPlayer!==this.job.hostPlayer||data.mainPlayer!==this.job.hostPlayer||data.mainTerm!==this.job.term||data.relay?.state!==5||data.relay.token!==device.token||data.lastFlashToken!==device.token||!self?.online||self.statusFresh===false||self.firmwareCode!==expectedFirmware)
+        throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main reboot was reported, but a fresh matching full snapshot could not verify it');};
+    verify();
     // A tiny current fleet must not hide insufficient headroom for the full
     // 4,998-byte feed. Retain the firmware's 6,000-byte networking reserve.
     const maximum=report.arena15V1===true?5910:4998;
-    if(report.memory&&(report.memory.heap<maximum+6000+512||report.memory.maxBlock<maximum+256))throw new ConnectionError('MAIN_MEMORY_LOW','Main recovered, but lacks full-fleet monitoring memory headroom');
+    const low=()=>report.memory&&(report.memory.heap<maximum+6000+512||report.memory.maxBlock<maximum+256);
+    const deadline=this.now()+30000;let attempts=0;
+    try{
+      while(low()){
+        if(attempts++>=60||this.now()>=deadline)throw new ConnectionError('MAIN_MEMORY_LOW','Main recovered, but lacks full-fleet monitoring memory headroom');
+        this.job.waitReason='Waiting for post-reboot RAM to settle; firmware is not sent again';
+        await this.wait(Math.min(500,deadline-this.now()));this.checkOpen();
+        report=await this.relayReport(device,true);
+        if(report.relay.state!==5||report.lastFlashToken!==device.token||report.device?.kind!=='gun'||report.device.id!==this.job.hostPlayer||
+           report.device.firmwareCode!==expectedFirmware||report.device.lastFlashToken!==device.token||!report.device.online||!report.memory)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main reboot proof changed while waiting for RAM; no upload repeated');
+      }
+      if(attempts){data=await this.snapshot();verify();}
+    }finally{delete this.job.waitReason;}
     this.job.sourceFirmware=expectedFirmware;
     this.job.lastKnownDevices=structuredClone(data.devices).map(d=>({...d,online:false,statusFresh:false,scoreFresh:false}));
     await this.onVerifiedMain(structuredClone(data));

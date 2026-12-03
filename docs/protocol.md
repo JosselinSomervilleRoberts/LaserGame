@@ -1,4 +1,4 @@
-# Radio contract v5 update envelope / gun and target 4.13
+# Radio contract v5 update envelope / gun 4.15 and target 4.13
 
 ## Direct home OTA
 
@@ -18,7 +18,10 @@ Images/manifest use the private password and bind role/ID/token/Main/generation.
 Only exact full-MD5/size staging plus persisted87 token after reboot confirms
 receipt. New jobs still need a fresh build probe; link delivery is not success.
 No radio record grows past24 bytes or RX slot past32; no steady traffic changes.
-Gun/target releases are independently413; gameplay compatibility floors stay412.
+Gun/target releases are independently415/413; gameplay compatibility floors stay412.
+Standby followers block only election/probe ticks, not incoming authority.
+Idle home repair remains possible; active descriptors/observed rounds retain
+the channel fence. No packet, pin, IR, target or storage layout changes.
 
 
 ## Current4.12 additions

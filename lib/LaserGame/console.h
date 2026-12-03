@@ -622,9 +622,15 @@ class Console {
     auto* response = pendingHttpWrite;
     auto* blobRequest = pendingBlobRequest;
     httpWriteRunning = true;
-    // A disconnect can delete the response while flash yields. Keep its field
-    // snapshot pinned until the serviced operation returns, then release it.
+    // Dispatch owns a stable stack copy across flash yields. Release the pending
+    // heap snapshot before admission; keep the full networking reserve intact.
+    // Other writes retain their request-owned snapshot until the operation ends.
     const FormFields* fields = pendingHttpFields.get();
+    FormFields servicedFields;
+    if(pendingHttpRoute==2||pendingHttpRoute==6){
+      if(fields)servicedFields=*fields;
+      pendingHttpFields.reset();fields=servicedFields.count?&servicedFields:nullptr;
+    }
     const ApiResult result =
         pendingHttpRoute != 3 && !fields ? apiError(503,F("Write fields unavailable"))
         : pendingHttpRoute == 0   ? imageAction(*fields)
@@ -1942,7 +1948,7 @@ class Console {
                     F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
                     F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
     result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F(",\"apClients\":")+String(WiFi.softAPgetStationNum())+F(",\"largeSnapshot\":")+String(SnapshotResponse::largeBusy()?F("true"):F("false"))+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
-    result+=F(",\"homeOtaV1\":true,\"otaLifecycleV1\":true,\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
+    result+=F(",\"standbyElectionV1\":true,\"homeOtaV1\":true,\"otaLifecycleV1\":true,\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
     if(!device)return result+F("null}");
     result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
               F("\",\"id\":") + String(relayDevice.bytes[5]) +

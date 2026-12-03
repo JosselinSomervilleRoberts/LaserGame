@@ -52,15 +52,15 @@ struct Context{
   unsigned writes=0;uint16_t outcome=202;String captured;std::function<void()> duringWrite;
   bool privateAuthorize(AsyncWebServerRequest* request){if(request->auth)return true;request->send(401,"","Denied");return false;}
   ApiResult apiError(uint16_t status,const char* text){return {status,text};}
-  ApiResult apply(const FormFields& fields){++writes;assert(pendingHttpFields.get()==&fields&&httpWriteRunning);const char* id=fields.get("id");
-    const char* digest=fields.get("md5");if(duringWrite)duringWrite();assert(pendingHttpFields.get()==&fields);captured=id?id:"";if(digest)assert(strlen(digest)==32);return {outcome,"committed"};}
+  ApiResult apply(const FormFields& fields){++writes;assert(httpWriteRunning);assert(pendingHttpRoute==6?!pendingHttpFields:pendingHttpFields.get()==&fields);const char* id=fields.get("id");
+    const char* digest=fields.get("md5");if(duringWrite)duringWrite();assert(pendingHttpRoute==6?!pendingHttpFields:pendingHttpFields.get()==&fields);captured=id?id:"";if(digest)assert(strlen(digest)==32);return {outcome,"committed"};}
   ApiResult homeAction(const FormFields& fields){return apply(fields);}
   ApiResult imageAction(const FormFields& fields){return apply(fields);}ApiResult chunkAction(const FormFields& fields){return apply(fields);}
   ApiResult reconcileAction(const FormFields& fields){return apply(fields);}ApiResult cancelRelayAction(const char*){++writes;return {outcome,"committed"};}
   ApiResult dispatchAction(const char* kind,const char* id,bool,const char* digest,const char* size){
     assert(kind&&!strcmp(kind,"gun")&&id&&!strcmp(id,"15")&&digest&&strlen(digest)==32&&size&&!strcmp(size,"4096"));
-    const FormFields* snapshot=pendingHttpFields.get();auto result=apply(*snapshot);
-    assert(!strcmp(id,"15")&&strlen(digest)==32);return result;}
+    ++writes;assert(!pendingHttpFields&&httpWriteRunning&&FormFields::live==1);if(duringWrite)duringWrite();
+    assert(!pendingHttpFields&&!strcmp(id,"15")&&strlen(digest)==32);captured=id;return {outcome,"committed"};}
   ApiResult blobAction(){++writes;assert(!pendingHttpFields);return {outcome,"blob"};}
   ${method('void serviceHttpWrites()')}
   ${method('void httpImage(')}
@@ -80,8 +80,8 @@ int main(){
     c.httpImage(&b,2);assert(b.status==503&&FormFields::live==1);a.fields[1].val="1";c.serviceHttpWrites();
     assert(c.writes==1&&c.captured=="15"&&a.response->ready&&a.response->status==202&&!c.pendingHttpFields&&!c.pendingHttpWrite&&!c.httpWriteRunning&&FormFields::live==0);c.serviceHttpWrites();assert(c.writes==1);}
   {Context c;AsyncWebServerRequest a;fill(a);c.httpImage(&a,2);a.disconnect();assert(!c.pendingHttpWrite&&!c.pendingHttpFields&&FormFields::live==0);c.serviceHttpWrites();assert(!c.writes);}
-  {Context c;AsyncWebServerRequest a,b;fill(a);fill(b);c.httpImage(&a,2);const auto* snapshot=c.pendingHttpFields.get();
-    c.duringWrite=[&](){a.disconnect();assert(!c.pendingHttpWrite&&c.httpWriteRunning&&c.pendingHttpFields.get()==snapshot&&FormFields::live==1);c.httpImage(&b,2);assert(b.status==503&&c.pendingHttpFields.get()==snapshot);};
+  {Context c;AsyncWebServerRequest a,b;fill(a);fill(b);c.httpImage(&a,2);
+    c.duringWrite=[&](){a.disconnect();assert(!c.pendingHttpWrite&&c.httpWriteRunning&&!c.pendingHttpFields&&FormFields::live==1);c.httpImage(&b,2);assert(b.status==503&&!c.pendingHttpFields);};
     c.serviceHttpWrites();assert(c.writes==1&&c.captured=="15"&&!c.pendingHttpFields&&!c.httpWriteRunning&&FormFields::live==0&&DeferredApiResponse::live==0);}
   for(uint16_t status:{uint16_t(200),uint16_t(409),uint16_t(503)}){Context c;AsyncWebServerRequest a;fill(a);c.outcome=status;c.httpImage(&a,0);c.serviceHttpWrites();
     assert(a.response->status==status&&!c.pendingHttpFields&&!c.pendingHttpWrite&&c.writes==1);}

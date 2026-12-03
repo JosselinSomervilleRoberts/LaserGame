@@ -45,7 +45,9 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
   const updater=makeUpdater({initialJob:initialUpdateJob,binary:()=>updateSource?.transport==='wifi',onVerifiedMain:async data=>{
     if(!updateSource||real!==updateSource||data.hostPlayer!==updateSource.player||data.mainPlayer!==data.hostPlayer)
       throw new ConnectionError('SOURCE_CHANGED','Verified Main does not match the selected connection');
-    validateSnapshot(200,JSON.stringify(data));learn(data,updateSource);clearPoll();auto.noteVerifiedRoute();
+    validateSnapshot(200,JSON.stringify(data));
+    if(updateSource.expectedMainTerm!==undefined&&updateSource.expectedMainPlayer===data.mainPlayer)updateSource.expectedMainTerm=data.mainTerm;
+    learn(data,updateSource);clearPoll();auto.noteVerifiedRoute({hostPlayer:data.hostPlayer,mainTerm:data.mainTerm});
   },request:async(config,path,options={})=>{
     if(!updateSource||real!==updateSource)throw new ConnectionError('SOURCE_CHANGED','The update source changed; remaining devices were not updated');
     return updateSource.usb?updateSource.usb.request(path,options):requestHost({...updateSource,password:config.password??updateSource.password},path,options);

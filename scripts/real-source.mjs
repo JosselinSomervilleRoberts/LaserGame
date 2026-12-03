@@ -95,15 +95,16 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
     throw new ConnectionError('SOURCE_CHANGED','Main changed before dispatch; nothing was sent');
   const imageBegin=method==='POST'&&path==='/api/image'&&config.password&&new URLSearchParams(body).has('kind');
   const cacheWrite=method==='POST'&&config.password&&['/api/image','/api/chunk','/api/blob'].includes(path);
-  if(cacheWrite){
+  const dispatchWrite=method==='POST'&&config.password&&['/api/dispatch','/api/home'].includes(path);
+  if(cacheWrite||dispatchWrite){
     // One minimal, non-pooled TCP transaction per committed chunk. No chunked
     // request framing, compression negotiation or implicit socket reuse.
     const bytes=Buffer.isBuffer(body)?body:Buffer.from(body??'');
     try{return await new Promise((resolve,reject)=>{
       const request=httpRequest(config.origin+path,{method:'POST',agent:false,signal:AbortSignal.timeout(imageBegin?30000:12000),headers:{Authorization:'Basic '+Buffer.from('admin:'+config.password).toString('base64'),'X-LaserGame-Control':'1','Content-Type':'application/x-www-form-urlencoded',...headers,'Content-Length':String(bytes.length),Connection:'close'}},response=>{
         const chunks=[];let length=0;
-        response.on('data',chunk=>{length+=chunk.length;if(length>65536){response.destroy();reject(new ConnectionError('RESPONSE_TOO_LARGE','Cache reply exceeds 64 KB'));return;}chunks.push(chunk);});
-        response.on('error',reject);response.on('aborted',()=>reject(new Error('Cache reply interrupted')));
+        response.on('data',chunk=>{length+=chunk.length;if(length>65536){response.destroy();reject(new ConnectionError('RESPONSE_TOO_LARGE','Update reply exceeds 64 KB'));return;}chunks.push(chunk);});
+        response.on('error',reject);response.on('aborted',()=>reject(new Error('Update reply interrupted')));
         response.on('end',()=>resolve({status:response.statusCode,text:Buffer.concat(chunks).toString('utf8')}));
       });
       request.on('socket',socket=>socket.setNoDelay(true));request.on('error',reject);request.end(bytes);

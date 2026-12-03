@@ -43,7 +43,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412 otaLifecycleV1 localWakeV1 homeOtaV1";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412 otaLifecycleV1 localWakeV1 homeOtaV1 standbyElectionV1 servicedFieldsV1";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6
@@ -1364,9 +1364,10 @@ void verifierConnexion() {
     radio.send(lasergame::gunMac(fieldConsole.role.id), failureReport);
   const uint8_t previousChannel = radio.channel;
   if(!networkRoutes.scanning&&lasergame::elapsed(now,radio.tunedAt,1500))
-    commitMainLease410(mainLease410.tick(player,fieldConsole.role,now,mainFrozen410(now)),now);
+    commitMainLease410(mainLease410.tick(player,fieldConsole.role,now,lasergame::mainElectionBlocked(mainFrozen410(now),fieldConsole.power410.on,player,fieldConsole.role)),now);
+  if(fieldConsole.role.id!=player&&networkRoutes.homeConnected())networkRoutes.leaveHome(radio);
   networkRoutes.service(radio, fieldConsole.role,
-                        fieldConsole.power410.on || started || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended) ||
+                        started || mainArenaFence410.active() || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended) ||
                             fieldConsole.fleet.runningMatch(now) || connection.pairing ||
                             (fieldConsole.relayToken && fieldConsole.relayState < 4) ||
                             fieldConsole.cache.busy()||fieldConsole.homeJobs.busy(),mainLease410.selfReady(player,fieldConsole.role));
@@ -1394,7 +1395,7 @@ void verifierConnexion() {
   if (fieldConsole.role.dirty) {
     lasergame::saveRole(fieldConsole.role);
     if(!fieldConsole.role.dirty){
-      commitMainLease410(mainLease410.tick(player,fieldConsole.role,millis(),mainFrozen410(millis())),millis());
+      commitMainLease410(mainLease410.tick(player,fieldConsole.role,millis(),lasergame::mainElectionBlocked(mainFrozen410(millis()),fieldConsole.power410.on,player,fieldConsole.role)),millis());
       if(fieldConsole.role.id!=player||mainLease410.selfReady(player,fieldConsole.role))radio.broadcast(mainAnnouncement410(millis()));
     }
   }
@@ -1607,7 +1608,7 @@ void verifierConnexion() {
     }
   }
   {lasergame::Mac destination;Packet probe;
-    if(mainLease410.nextProbe(millis(),reportBoot47,mainFrozen410(millis()),destination,probe))radio.send(destination,probe);}
+    if(mainLease410.nextProbe(millis(),reportBoot47,lasergame::mainElectionBlocked(mainFrozen410(millis()),fieldConsole.power410.on,player,fieldConsole.role),destination,probe))radio.send(destination,probe);}
   connection.match = started ? scores.match : 0;
   connection.state = lasergame::targetState(hue, equipeChosen, vivant, started, light_on, teamId, fieldConsole.arena.rules().irCorrection(), fieldConsole.arena.rules().unsafeIr(),fieldConsole.arena.rules().irDecoder());
   connection.lowPower=fieldConsole.power410.on;if(connection.lowPower)connection.state|=lasergame::kLowPowerStateBit410;

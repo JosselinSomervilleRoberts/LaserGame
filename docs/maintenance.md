@@ -118,6 +118,15 @@ board requires separate, explicitly authorized identity provisioning.
 
 ### Direct home Wi-Fi OTA
 
+Current gun release is415, target413. Keep devices in confirmed scoped standby
+during a rollout; Main's API remains available while it is in standby.
+Gun415 prevents sleeping followers from self-electing and releases obsolete
+home routes. Its idle home repair does not weaken active-round/update fences.
+The target413 image is byte-identical across this gun-only change.
+Dispatch fields release their heap snapshot before admission without weakening
+the12422-byte guard. A rejected untouched receiver may wait within30 seconds;
+an uncertain dispatch is never repeated.
+
 Gun and target 4.13 add maintenance-only downloads from the laptop. Use the
 Home Wi-Fi route in the update dialog after one explicit Main-relay or checked
 USB migration of the selected boards. Direct mode never silently falls back.
@@ -137,7 +146,7 @@ dispatches; already dispatched jobs settle without cutting an active flash.
 
 Gun/target release labels and compatibility floors are separate in `version.h`.
 This OTA-only release keeps both gameplay floors at412, so unchanged412 targets
-remain playable with413 guns. Raise a floor only for an actual incompatible
+remain playable with415 guns. Raise a floor only for an actual incompatible
 radio/IR/control/behaviour change; never infer compatibility from a common label.
 
 Removal gate: record fresh home-OTA capability/build and verified reboot proof
