@@ -19,7 +19,7 @@ test('communication badges close manually or after15s without clearing outcomes 
     addEventListener(name,handler){this.handlers[name]=handler;}
   }
   const parent=new Element(),notice=new Element();notice.textContent='Selected equipment went offline';notice.parentNode=parent;parent.children.push(notice);nodes.set('resetKitsStatus',notice);
-  const c={communicationBadges:new Map(),pending:{requestId:73},byId:id=>nodes.get(id),document:{createElement:()=>new Element()},
+  const c={communicationBadges:new Map(),pending:{requestId:73},byId:id=>nodes.get(id),document:{body:parent,createElement:()=>new Element()},
     MutationObserver:class{constructor(callback){this.callback=callback;}observe(element){observers.set(element,this.callback);}},
     setTimeout:(callback,delay)=>{const id=++nextTimer;timers.set(id,{at:now+delay,callback});return id;},clearTimeout:id=>timers.delete(id)};
   vm.createContext(c);vm.runInContext(block('refreshCommunicationBadge')+'\n'+block('installCommunicationBadges'),c);c.installCommunicationBadges();
@@ -78,7 +78,7 @@ test('411 test mode and target idle hue are fresh known observations, not factor
 
 function uiContext(extra={}){
   let clock=0;const elements=new Map(),calls=[];
-  const gun=id=>({kind:'gun',id,online:true,statusFresh:true,protocol:5,firmwareCode:411,lowPower:false,testMode:false,playing:0,controlReady:true});
+  const gun=id=>({kind:'gun',id,online:true,statusFresh:true,protocol:5,firmwareCode:412,lowPower:false,testMode:false,playing:0,controlReady:true});
   const target=(id,owner,linked=true)=>({kind:'target',id,gun:owner,online:true,statusFresh:true,protocol:5,firmwareCode:411,lowPower:false,testMode:false,finalized:linked,linked:Number(linked),hue:224,idleHue:16});
   const c={devices:[gun(7),gun(9),target(1,9),target(2,9,false),target(3,8)],meta:{hostPlayer:7,mainPlayer:7,mainTerm:13,controlVersion:4,mainReady:true,lowPower:false,testMode:false,meta:{descriptorKnown:true,gameEnded:true,gameId:'old'}},generation:0,dataMode:'real',connectionType:'wifi',currentView:'scores',feedHealthy:true,busy:false,pending:null,pendingSetup:null,pendingUpdate:null,pendingSetting:null,pendingClock:null,powerSelection:{kind:null,id:0},targetSelection:3,targetHueDraft:64,
     AbortSignal,Promise,Date:{now:()=>clock},setTimeout:(resolve,ms)=>{clock+=ms;resolve();},render(){},put(id,html){c.byId(id).innerHTML=html;},esc:value=>String(value),icon:name=>'<svg data-icon="'+name+'"></svg>',gunLabel:id=>'Gun '+id,deviceState:d=>d.online?'Online':'Offline',teamColor:hue=>'hsl('+hue+' 50% 50%)',
@@ -88,16 +88,26 @@ function uiContext(extra={}){
     if(kind==='targetSetup')c.devices.find(d=>d.kind==='target'&&d.id===parameters.deviceId).idleHue=parameters.hue;
     return {status:200,revision:73};};
   c.fetch=async()=>({ok:true,json:async()=>structuredClone({...c.meta,devices:c.devices})});
-  vm.createContext(c);vm.runInContext(['maintenanceStopped','maintenanceScopeCurrent','powerLabel','deviceToolsReady','powerDeviceKeys','equipmentPowerButton','powerDevicesConfirmed','fleetPowerState','updateLowPowerAccess','lowPowerStatus','toggleLowPower','testModeActive','testModeNeedsStop','setTestMode','stopTestingBefore','openTargetSetup','renderTargetDialog','saveTargetColor'].map(block).join('\n'),c);
+  vm.createContext(c);vm.runInContext(['maintenanceStopped','maintenanceScopeCurrent','powerLabel','deviceToolsReady','powerDeviceKeys','kitPowerState','equipmentPowerButton','powerDevicesConfirmed','fleetPowerState','updateLowPowerAccess','lowPowerStatus','togglePowerButton','toggleLowPower','testModeActive','testModeNeedsStop','setTestMode','stopTestingBefore','openTargetSetup','renderTargetDialog','saveTargetColor'].map(block).join('\n'),c);
   return {c,calls,elements,clock:()=>clock};
 }
 
 test('single player power changes only its fresh linked kit and does not stop other testing devices',async()=>{
   const h=uiContext();h.c.meta.testMode=true;for(const d of h.c.devices)d.testMode=true;
-  h.c.powerSelection={kind:'gun',id:9};await h.c.toggleLowPower(true);
+  h.c.powerSelection={kind:'kit',id:9};await h.c.toggleLowPower(true);
   assert.deepEqual(h.calls.map(c=>c.kind),['lowPower']);assert.equal(h.calls[0].parameters.deviceKind,'gun');assert.equal(h.calls[0].parameters.deviceId,9);
   assert.equal(h.c.devices.find(d=>d.kind==='gun'&&d.id===9).lowPower,true);assert.equal(h.c.devices.find(d=>d.kind==='target'&&d.id===1).lowPower,true);
   assert.equal(h.c.devices.find(d=>d.kind==='target'&&d.id===2).lowPower,false);assert.equal(h.c.meta.lowPower,false);assert.equal(h.c.meta.testMode,true);
+});
+test('power icons toggle directly for guns and targets; unknown state repairs to normal without a popup',async()=>{
+ const h=uiContext();await h.c.togglePowerButton('gun',9);await h.c.togglePowerButton('gun',9);
+ assert.deepEqual(h.calls.map(c=>c.parameters.enabled),[true,false]);
+ assert(h.calls.every(c=>c.parameters.deviceKind==='gun-only'));assert.equal(h.c.devices.find(d=>d.kind==='target'&&d.id===1).lowPower,false);
+ h.c.devices.find(d=>d.kind==='target'&&d.id===3).lowPower=null;await h.c.togglePowerButton('target',3);
+ assert.equal(h.calls[2].parameters.enabled,false);assert.equal(h.calls[2].parameters.deviceKind,'target');
+ assert(!source.includes('powerDialog')&&!readFileSync('web/index.html','utf8').includes('powerDialog'));
+ assert.match(source,/signal\.label==='Gun'\?d:null/);
+ assert.match(readFileSync('web/style.css','utf8'),/\.signal\{align-content:start\}/);
 });
 
 test('an orphan target can set color and repair unknown power without inventing sibling or changing factory hue',async()=>{

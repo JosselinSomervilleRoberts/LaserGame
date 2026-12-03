@@ -41,14 +41,15 @@ uint8_t resetIdleHue49=160;uint8_t targetIdleHue49(){return resetIdleHue49;}
 bool targetTestMode411(){return false;}bool testHadHit411=false;struct{uint32_t started=0;}testHit411;
 lasergame::Mac colorOwner41;uint32_t colorToken41=0,teamColor41=0;
 CRGB leds[kLedCount]; uint32_t lastLedUpdate=0,deathAnimationStarted=0,lastIrActivity=0;
+CRGB lastAppliedColor41;bool hasAppliedColor41=false;
 bool wasAlive=true,deathAnimation=false;
 ${renderer}
 void reset(uint8_t position,bool pending=false) {
   connection=Link();connection.position=position;connection.pending=pending;
-  power410.on=powerLedsOff410=false;
+  power410.on=powerLedsOff410=false;hasAppliedColor41=false;lastAppliedColor41=CRGB::Black;
   resetIdleHue49=connection.baseHue;
   colorOwner41=lasergame::Mac();colorToken41=teamColor41=0;
-  connection.state=(1u<<9)|(1u<<11);lastLedUpdate=0;wasAlive=true;deathAnimation=false;
+  connection.state=(1u<<8)|(1u<<9)|(1u<<11);lastLedUpdate=0;wasAlive=true;deathAnimation=false;
   for(auto& pin:pins)pin=0;fill_solid(leds,kLedCount,CRGB::Black);
 }
 int lit() { int count=0;for(auto led:leds)if(led.value)++count;return count; }
@@ -63,7 +64,7 @@ int main() {
   for(uint8_t position=1;position<=2;++position) {
     reset(position);connection.online=connection.paired=true;
     showLeds(500);assert(pins[kLinkLed]==0&&pins[kAliveLed]==1);assert(lit()==4&&leds[1].value==0&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0);
-    showLeds(550);assert(lit()==4&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0&&leds[6].value==0&&leds[1].value==180);
+    showLeds(550);assert(lit()==4&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0&&leds[6].value==0&&leds[1].value==120);
     connection.state=1u<<9;showLeds(600);assert(lit()==0&&pins[kLinkLed]==0);
     connection.state=0;showLeds(650);assert(lit()==0&&pins[kAliveLed]==1&&pins[kLinkLed]==0);
     reset(position);connection.online=connection.paired=true;connection.state=1u<<11;
@@ -86,7 +87,13 @@ int main() {
   }
   reset(1);connection.online=connection.paired=true;colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x123456;
   showLeds(500);assert(lit()==4&&leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56);
-  colorToken41=124;showLeds(550);assert(leds[0].value==180&&leds[0].red==0); // Stale token cannot apply another kit's RGB.
+  colorToken41=124;showLeds(550);assert(leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56); // Keep last applied color, not a stale incoming scope.
+  connection.online=false;showLeds(600);assert(leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56);
+  reset(1);showLeds(450);connection.online=connection.paired=true;connection.state&=~(1u<<8);
+  colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x00ff00;
+  showLeds(500);assert(!hasAppliedColor41&&leds[0].hue==160); // Menu draft does not jump color.
+  connection.state|=1u<<8;showLeds(550);assert(hasAppliedColor41&&leds[0].green==255);
+  connection.online=false;showLeds(600);assert(leds[0].green==255); // Disconnect keeps applied color.
 }
 `;
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});

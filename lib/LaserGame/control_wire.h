@@ -216,7 +216,7 @@ inline bool controlShape48(uint8_t operation,uint8_t target,size_t size){
 }
 inline bool controlValues48(uint8_t operation,const uint8_t* payload,size_t size){
   if(operation==LowPower410)return payload&&(size==1?payload[0]<=1:
-    size==3&&payload[2]<=1&&(payload[0]==1?validPlayer48(payload[1]):payload[0]==2&&payload[1]&&payload[1]!=255));
+    size==3&&payload[2]<=1&&((payload[0]==1||payload[0]==3)?validPlayer48(payload[1]):payload[0]==2&&payload[1]&&payload[1]!=255));
   if(operation==TargetSetup411)return payload&&payload[0]&&payload[0]!=255&&payload[1]%16==0;
   if(operation==TestMode411)return payload&&payload[0]<=1;
   if(operation==ResetDevice49)return payload&&payload[2]%16==0&&(payload[0]==1?validPlayer48(payload[1]):payload[0]==2&&payload[1]&&payload[1]!=255);

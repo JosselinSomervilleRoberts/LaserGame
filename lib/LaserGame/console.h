@@ -308,7 +308,7 @@ class Console {
             device.readyForMain(role.id,role.generation,now)&&((device.status>>16)&255)==id&&(device.status&256)&&(device.status&2048);
         }
         if(!included)continue;
-        if(device.firmware<410){if(!targeted||(kind==1&&isTarget(device.mac)))continue;finishCommand41({409,AckUpgrade41,0},now);return;}
+        if(device.firmware<(kind==3?412:410)){if(!targeted||(kind==1&&isTarget(device.mac)))continue;finishCommand41({409,AckUpgrade41,0},now);return;}
         if(!device.statusFresh(now)||!fleet.capabilitiesFresh47(reporting47,device,now)){finishCommand41({409,AckUpgrade41,0},now);return;}
         if(!device.readyForMain(role.id,role.generation,now)){finishCommand41({409,AckBusy41,0},now);return;}
         selected|=uint64_t(1)<<index;minimum=max(minimum,device.powerTicket411());if(isGun(device.mac)&&device.gun().adminRevision>minimum)minimum=device.gun().adminRevision;
@@ -1901,7 +1901,7 @@ class Console {
                     F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
                     F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
     result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F(",\"apClients\":")+String(WiFi.softAPgetStationNum())+F(",\"largeSnapshot\":")+String(SnapshotResponse::largeBusy()?F("true"):F("false"))+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
-    result+=F(",\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
+    result+=F(",\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
     if(!device)return result+F("null}");
     result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
               F("\",\"id\":") + String(relayDevice.bytes[5]) +

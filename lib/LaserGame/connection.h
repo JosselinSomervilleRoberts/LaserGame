@@ -11,7 +11,7 @@ struct GunPeer {
   bool validated = false;
   bool committed = false;
   bool prepared = false, commitReady = false;
-  bool stateEchoed=false;uint8_t pingAttempts=0;
+  bool stateEchoed=false,lowPower=false;uint8_t pingAttempts=0;
   uint32_t lastSeen = 0, lastPing = 0, lastRetry = 0, challenge = 0, challengeStarted = 0;
 };
 
@@ -59,7 +59,8 @@ class GunConnection {
     cacheCommitted = false;
   }
   bool linked() const { return peers[0].online && peers[1].online && peers[0].validated && peers[1].validated; }
-  bool ready() const { return cacheCommitted && !pairing && linked() && peers[0].committed && peers[1].committed; }
+  bool finalized() const { return cacheCommitted && !pairing && linked() && peers[0].committed && peers[1].committed; }
+  bool ready() const { return finalized() && !lowPower && !peers[0].lowPower && !peers[1].lowPower; }
   void commit(const Mac& to, uint8_t phase) {
     const uint8_t before = out.count;
     out.send(to, PairCommit, phase);
@@ -86,7 +87,7 @@ class GunConnection {
     const uint8_t before=out.count;out.send(peer.mac,Ping,peer.challenge);
     if(out.count>before){out.items[before].packet.term=state|kPingStateMarker;out.items[before].packet.inSession(match);++peer.pingAttempts;}
     // Finalization repeats only until the application's exact phase-6 ACKs.
-    if (!ready()&&linked()) requestCommit(now);
+    if (!finalized()&&linked()) requestCommit(now);
     peer.lastPing = now;
   }
   void receive(const Mac& from, const Packet& packet, uint32_t now) {
@@ -171,9 +172,10 @@ class GunConnection {
       auto& peer = peers[index];
       if (!peer.validated || !peer.challenge || packet.value != peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout410:kTimeoutMs)) return;
       if(!(packet.term&kPingStateMarker)||(packet.term&~(kPingStateMarker|kTargetStateMask)))return;
-      if(bool(packet.term&kLowPowerStateBit410)!=lowPower){peer.online=false;peer.stateEchoed=false;return;}
+      if(packet.session()!=match)return;
+      peer.lowPower=packet.term&kLowPowerStateBit410;
       const bool piggy=packet.term&kPingStateMarker;
-      const bool echoed=piggy&&packet.session()==match&&(packet.term&kTargetStateMask)==state;
+      const bool echoed=piggy&&(packet.term&kTargetStateMask&~kLowPowerStateBit410)==(state&~kLowPowerStateBit410);
       peer.stateEchoed=echoed;
       const bool firstFront = index == 0 && !peer.paired;
       peer.lastSeen = now;
@@ -183,7 +185,7 @@ class GunConnection {
       if (firstFront) {
         if (!peers[1].mac.valid() && expectedBack.valid()) peers[1].mac = expectedBack;
       }
-      if (!ready()) requestCommit(now);
+      if (!finalized()) requestCommit(now);
     } else if (index >= 0 && packet.idMessage == PairCommit) {
       auto& peer = peers[index];
       if ((packet.value != 2 && packet.value != 4 && packet.value != 6) || !commitToken || packet.term != commitToken ||
@@ -202,7 +204,7 @@ class GunConnection {
         ++pairRevision;
       }
       if(cacheCommitted&&peers[0].committed&&peers[1].committed)pairing=false;
-      if(!ready())requestCommit(now);
+      if(!finalized())requestCommit(now);
     }
   }
   void tick(uint32_t now) {
@@ -254,7 +256,7 @@ class TargetConnection {
   Outbox out;
   uint8_t position = 1, baseHue = 0;
   bool paired = false, online = false, pending = false, accepted = false;
-  bool lowPower=false;
+  bool lowPower=false,gunLowPower=false;
   uint32_t lastSeen = 0, lastRetry = 0, pairingStarted = 0, lastInvite = 0;
   uint32_t state = targetState(0, false, true, false, true);
   uint16_t match = 0;
@@ -295,6 +297,7 @@ class TargetConnection {
   void restore(const Mac& mac) { if (isGun(mac)) { gun = mac; paired = true; } }
   void unpair() {
     gun = Mac();
+    gunLowPower=false;
     paired = online = pending = accepted = false;
     state = targetState(baseHue, false, true, false, true);
     previousGun = Mac();
@@ -318,6 +321,7 @@ class TargetConnection {
     if (paired && gun != mac && !readyToPair(now)) return;
     previousGun = paired ? gun : Mac(); previousState = state; previousAccepted = accepted;
     gun = mac;
+    gunLowPower=false;
     paired = online = accepted = false;
     pending = true;
     pairingStarted = now;
@@ -363,6 +367,7 @@ class TargetConnection {
       case Ping:
         if (!accepted || !packet.value) break;
         if(!(packet.term&kPingStateMarker)||(packet.term&~(kPingStateMarker|kTargetStateMask)))break;
+        gunLowPower=packet.term&kLowPowerStateBit410;
         match=packet.session();proposedState=(packet.term&kTargetStateMask&~kLowPowerStateBit410)|(lowPower?kLowPowerStateBit410:0);
         state=pending?proposedState&~uint32_t(1<<10):proposedState;
         online = true;
@@ -398,7 +403,7 @@ class TargetConnection {
     }
   }
   void tick(uint32_t now) {
-    if (online && elapsed(now, lastSeen, lowPower?kLowPowerTimeout410:kTimeoutMs)) online = false;
+    if (online && elapsed(now, lastSeen, (lowPower||gunLowPower)?kLowPowerTimeout410:kTimeoutMs)) online = false;
     // A prepared transition is a promise to the coordinator. It must recover
     // through its saved token, an explicit rejection, or new deliberate IR;
     // a timeout alone cannot split a kit after one target finalized/rebooted.

@@ -14,17 +14,25 @@ const communicationBadges=new Map();
 function refreshCommunicationBadge(id,force=false){communicationBadges.get(id)?.sync(force);}
 function installCommunicationBadges(){
   if(typeof MutationObserver!=='function'||!document.createElement)return;
+  const stack=byId('communicationNotifications')??document.createElement('div');
+  stack.id='communicationNotifications';stack.className='communication-notifications';stack.hidden=true;
+  stack.setAttribute('aria-label','Notifications');stack.setAttribute('popover','manual');document.body.append(stack);
+  const syncStack=(raise=false)=>{const active=Array.from(stack.children).some(c=>!c.hidden);stack.hidden=!active;
+    if(typeof stack.showPopover==='function')try{const open=stack.matches(':popover-open');if(open&&(!active||raise))stack.hidePopover();if(active&&(!open||raise))stack.showPopover();}catch{}
+  };
   for(const id of ['notice','resetKitsStatus','lowPowerStatus','settingsStatus','makeMainStatus','volumeStatus','allVolumeStatus','teamEditorStatus','ffaStatus','rulesStatus','presetsStatus','cheatsStatus','debugCopyStatus','connectError','usbConnectionsStatus','otaStatus','updateSelectionError']){
     const element=byId(id);if(!element||communicationBadges.has(id))continue;
     const wrapper=document.createElement('div'),close=document.createElement('button');
-    wrapper.className='communication-badge';wrapper.hidden=true;element.parentNode.insertBefore(wrapper,element);wrapper.append(element);element.classList.add('communication-message');
+    wrapper.className='communication-badge';wrapper.hidden=true;stack.append(wrapper);wrapper.append(element);element.classList.add('communication-message');
     close.type='button';close.className='communication-dismiss';close.setAttribute('aria-label','Dismiss message');close.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>';wrapper.append(close);
     let message='',dismissed=false,timer=null;
     const sync=(force=false)=>{const text=element.textContent?.trim()??'';
-      if(text!==message||force){clearTimeout(timer);message=text;dismissed=false;if(text)timer=setTimeout(()=>{dismissed=true;wrapper.hidden=true;},15000);}
+      const changed=text!==message||force;
+      if(changed){clearTimeout(timer);message=text;dismissed=false;if(text){stack.append(wrapper);timer=setTimeout(()=>{dismissed=true;wrapper.hidden=true;syncStack();},15000);}}
       wrapper.hidden=!text||element.hidden||dismissed;
+      syncStack(changed);
     };
-    close.addEventListener('click',event=>{event.stopPropagation();clearTimeout(timer);dismissed=true;wrapper.hidden=true;});
+    close.addEventListener('click',event=>{event.stopPropagation();clearTimeout(timer);dismissed=true;wrapper.hidden=true;syncStack();});
     new MutationObserver(()=>sync()).observe(element,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['hidden']});
     communicationBadges.set(id,{sync});sync();
   }
@@ -65,12 +73,14 @@ function deviceToolsReady(minimum=411){
 }
 function powerDeviceKeys(selection,equipment=devices){
   if(selection.kind===null)return equipment.filter(d=>d.online&&d.statusFresh!==false&&['gun','target'].includes(d.kind)&&d.firmwareCode>=410).map(d=>d.kind+':'+d.id);
-  const selected=equipment.find(d=>d.kind===selection.kind&&d.id===selection.id);if(!selected?.online||selected.statusFresh===false)return [];
-  return [selected,...(selection.kind==='gun'?equipment.filter(d=>d.kind==='target'&&d.gun===selection.id&&d.online&&d.statusFresh!==false&&d.finalized===true&&d.linked):[])].map(d=>d.kind+':'+d.id);
+  const selected=equipment.find(d=>d.kind===(selection.kind==='kit'?'gun':selection.kind)&&d.id===selection.id);if(!selected?.online||selected.statusFresh===false)return [];
+  return [selected,...(selection.kind==='kit'?equipment.filter(d=>d.kind==='target'&&d.gun===selection.id&&d.online&&d.statusFresh!==false&&d.finalized===true&&d.linked):[])].map(d=>d.kind+':'+d.id);
 }
-function equipmentPowerButton(device){
-  const state=device?.lowPower,available=device?.online&&device.statusFresh!==false&&device.firmwareCode>=410&&deviceToolsReady();
-  return '<button type="button" class="icon-button power-button '+(state===true?'is-low-power':state===false?'is-normal-power':'is-unknown-power')+'" data-power-kind="'+device.kind+'" data-power-id="'+device.id+'" aria-label="Set power mode for '+(device.kind==='gun'?gunLabel(device.id)+' kit':'Target '+device.id)+'" title="'+esc(powerLabel(state))+'"'+(available?'':' disabled')+'>'+icon(state===true?'sleep':'power')+'</button>';
+function kitPowerState(id){const keys=powerDeviceKeys({kind:'kit',id});const modes=keys.map(k=>devices.find(d=>d.kind+':'+d.id===k)?.lowPower);return modes.length&&modes.every(v=>v===true)?true:modes.length&&modes.every(v=>v===false)?false:null;}
+function equipmentPowerButton(device,kit=false){
+  const kind=kit?'kit':device.kind,state=kit?kitPowerState(device.id):device?.lowPower,minimum=kind==='gun'?412:411;
+  const available=device?.online&&device.statusFresh!==false&&device.firmwareCode>=(kind==='gun'?412:410)&&deviceToolsReady(minimum);
+  return '<button type="button" class="icon-button power-button '+(state===true?'is-low-power':state===false?'is-normal-power':'is-unknown-power')+'" data-power-kind="'+kind+'" data-power-id="'+device.id+'" aria-pressed="'+(state===null||state===undefined?'mixed':String(state))+'" aria-label="Toggle low power for '+(device.kind==='gun'?gunLabel(device.id)+(kit?' kit':''):'Target '+device.id)+'" title="'+(kind==='gun'&&!available?'Update gun and Main to 4.12':esc(powerLabel(state))+' · '+(state===false?'turn low power on':'set normal power'))+'"'+(available?'':' disabled')+'>'+icon(state===true?'sleep':'power')+'</button>';
 }
 function targetPresence(t){
   return '<div class="target-presence '+equipmentLamp(t,targetLinked(t))+'"'+(Number.isInteger(t.idleHue)?' style="--target-idle-color:'+teamColor(t.idleHue)+'"':'')+'><button type="button" class="target-inspect" data-target-setup="'+t.id+'" aria-label="Set up Target '+t.id+'"><i aria-hidden="true"></i><span>'+esc(t.position??'Target')+' '+t.id+'</span><span class="muted">'+esc(deviceState(t))+'</span><small class="target-firmware">Firmware '+esc(firmwareLabel(t))+'</small></button>'+equipmentPowerButton(t)+'</div>';
@@ -288,9 +298,10 @@ function render() {
   byId('androidSteps').hidden=true;
   put('playerOverview',roster.map(d=>{
     const signals=playerSignals(d,displayDevices),state=d.lowPower===true||d.testMode===true?deviceState(d):setupState(d,displayDevices);
-    return '<article class="equipment-card '+(d.id===selected?'selected ':'')+(d.receivingFirmware||d.updating?'transferring ':'')+(!d.seen?'never-seen':'')+'"'+(playerCardStyle(d,meta.arena)?' style="'+playerCardStyle(d,meta.arena)+'"':'')+'><header><button type="button" class="equipment-details" data-select="'+d.id+'" aria-label="Settings and details for '+gunLabel(d.id)+'"><span class="equipment-title"><strong>'+esc(playerName(d,meta.arena))+'</strong>'+mainMark(d.id)+'</span><span>'+esc(state)+'</span></button>'+equipmentPowerButton(d)+'</header><div class="signals">'+signals.map(signal=>{
+    return '<article class="equipment-card '+(d.id===selected?'selected ':'')+(d.receivingFirmware||d.updating?'transferring ':'')+(!d.seen?'never-seen':'')+'"'+(playerCardStyle(d,meta.arena)?' style="'+playerCardStyle(d,meta.arena)+'"':'')+'><header><button type="button" class="equipment-details" data-select="'+d.id+'" aria-label="Settings and details for '+gunLabel(d.id)+'"><span class="equipment-title"><strong>'+esc(playerName(d,meta.arena))+'</strong>'+mainMark(d.id)+'</span><span>'+esc(state)+'</span></button>'+equipmentPowerButton(d,true)+'</header><div class="signals">'+signals.map(signal=>{
       const target=signal.targetId?displayDevices.find(t=>t.kind==='target'&&t.id===signal.targetId):null;
-      return '<div class="signal '+signal.state+'">'+(target?'<button class="signal-inspect" type="button" data-target-setup="'+target.id+'" aria-label="Set up Target '+target.id+'">':'<span class="signal-inspect">')+'<i aria-hidden="true"></i><strong>'+signal.label+'</strong><small>'+signal.text+'</small><small class="equipment-firmware">FW '+esc(signal.firmware)+'</small>'+(target?'</button>'+equipmentPowerButton(target):'</span>')+'</div>';
+      const powerDevice=target??(signal.label==='Gun'?d:null);
+      return '<div class="signal '+signal.state+'">'+(target?'<button class="signal-inspect" type="button" data-target-setup="'+target.id+'" aria-label="Set up Target '+target.id+'">':'<span class="signal-inspect">')+'<i aria-hidden="true"></i><strong>'+signal.label+'</strong><small>'+signal.text+'</small><small class="equipment-firmware">FW '+esc(signal.firmware)+'</small>'+(target?'</button>':'</span>')+(powerDevice?equipmentPowerButton(powerDevice):'')+'</div>';
     }).join('')+'</div><footer>G'+String(d.id).padStart(2,'0')+' · '+esc(playerTeam(d,meta.arena)?.name??'Team not reported')+(meta.arena&&!colorSynced(d,meta.arena)?' · sync pending':'')+(d.unconfigured?' · <span class="unconfigured-label">Unconfigured</span>':'')+'</footer></article>';
   }).join(''));
   byId('unpairedTargetsPanel').hidden=!looseTargets.length;
@@ -331,7 +342,6 @@ function render() {
   if(byId('rulesDialog').open){updateRulesAccess();renderPresetEditor();}
   if(byId('teamsDialog').open){for(const button of document.querySelectorAll('[data-save-team]'))button.disabled=!canConfigure42('teamEntry');renderFfaSetup();}
   if(byId('updatesDialog').open)renderUpdateSelection();
-  if(byId('powerDialog').open)renderPowerDialog();
   if(byId('targetDialog').open)renderTargetDialog();
 }
 async function requestPacked(kind,parameters,timeoutMs=12000){
@@ -417,34 +427,30 @@ function fleetPowerState(){return typeof meta.lowPower==='boolean'&&devices.filt
 function updateLowPowerAccess(){
   const button=byId('lowPowerButton'),state=fleetPowerState(),main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer),legacyUnsupported=dataMode!=='demo'&&main?.firmwareCode<411&&devices.some(d=>d.online&&d.firmwareCode<410);
   button.hidden=!['scores','game'].includes(currentView);button.innerHTML=icon(state===true?'sleep':'power');button.className='icon-button power-button '+(state===true?'is-low-power':state===false?'is-normal-power':'is-unknown-power');
-  button.disabled=!deviceToolsReady(410)||!maintenanceStopped()||legacyUnsupported;button.setAttribute('aria-label','Set power mode for all equipment');
-  button.title=!maintenanceStopped()?'Stop the game before changing power':legacyUnsupported?'Update unsupported firmware before changing global power':button.disabled?'Connect to an updated Main':powerLabel(state)+' · choose power mode';
+  button.disabled=!deviceToolsReady(410)||!maintenanceStopped()||legacyUnsupported;button.setAttribute('aria-label','Toggle low power for all equipment');button.setAttribute('aria-pressed',state===null?'mixed':String(state));
+  button.title=!maintenanceStopped()?'Stop the game before changing power':legacyUnsupported?'Update unsupported firmware before changing global power':button.disabled?'Connect to an updated Main':powerLabel(state)+' · '+(state===false?'turn low power on':'set normal power');
   const status=byId('lowPowerStatus');status.hidden=!status.textContent||!['scores','game'].includes(currentView);
 }
 function lowPowerStatus(text){const status=byId('lowPowerStatus');status.textContent=text;status.hidden=!text||!['scores','game'].includes(currentView);if(typeof refreshCommunicationBadge==='function')refreshCommunicationBadge('lowPowerStatus',true);}
-function openPowerMenu(kind=null,id=0){
-  if(kind!==null&&!['gun','target'].includes(kind))return;
-  if(kind!==null&&(!Number.isInteger(id)||id<1||id>(kind==='gun'?15:254)))return;
-  powerSelection={kind,id};renderPowerDialog();byId('powerDialog').showModal();
-}
-function renderPowerDialog(){
-  const selection=powerSelection,keys=powerDeviceKeys(selection),supported=selection.kind===null?deviceToolsReady(410):deviceToolsReady(),current=selection.kind===null?fleetPowerState():devices.find(d=>d.kind===selection.kind&&d.id===selection.id)?.lowPower;
-  byId('powerTitle').textContent=selection.kind===null?'All equipment power':selection.kind==='gun'?gunLabel(selection.id)+' kit power':'Target '+selection.id+' power';
-  byId('powerSummary').textContent=powerLabel(current)+(selection.kind==='gun'?' · gun and fresh linked targets':'')+(selection.kind===null&&devices.some(d=>d.online&&d.firmwareCode<410)?' · older unsupported boards stay unchanged':'');
-  byId('powerNormal').disabled=byId('powerLow').disabled=!supported||!maintenanceStopped()||!keys.length;
-  byId('powerNormal').setAttribute('aria-pressed',String(current===false));byId('powerLow').setAttribute('aria-pressed',String(current===true));
+function togglePowerButton(kind=null,id=0){
+  if(kind!==null&&!['gun','target','kit'].includes(kind))return;
+  if(kind!==null&&(!Number.isInteger(id)||id<1||id>(kind==='target'?254:15)))return;
+  if(!deviceToolsReady(kind==='gun'?412:kind===null?410:411)||!maintenanceStopped())return;
+  powerSelection={kind,id};
+  const current=kind===null?fleetPowerState():kind==='kit'?kitPowerState(id):devices.find(d=>d.kind===kind&&d.id===id)?.lowPower;
+  return toggleLowPower(current===false); // Unknown/mixed state explicitly repairs to normal.
 }
 async function toggleLowPower(enabled){
-  if(typeof enabled!=='boolean'){if(!byId('lowPowerButton').disabled)openPowerMenu();return;}
-  const selection={...powerSelection},minimum=selection.kind===null?410:411;
+  if(typeof enabled!=='boolean')return;
+  const selection={...powerSelection},minimum=selection.kind==='gun'?412:selection.kind===null?410:411;
   if(!deviceToolsReady(minimum)||!maintenanceStopped())return;
-  if(selection.kind===null&&enabled)try{await stopTestingBefore('low power');}catch(error){lowPowerStatus(error.message);return;}
+  if(selection.kind===null)try{await stopTestingBefore('power mode');}catch(error){lowPowerStatus(error.message);return;}
   const scope={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,
     ...(meta.meta?.descriptorKnown===true?{gameId:meta.meta.gameId}:{})},selected=powerDeviceKeys(selection),unsupported=selection.kind===null?devices.filter(d=>d.online&&d.firmwareCode<410).map(d=>(d.kind==='gun'?'G':'T')+d.id):[];
   if(!selected.length)return;
   busy=true;render();lowPowerStatus(enabled?'Enabling low power…':'Disabling low power…');
   try{
-    const ack=await requestPacked('lowPower',{enabled,...(selection.kind!==null?{deviceKind:selection.kind,deviceId:selection.id}:{}),mainPlayer:scope.mainPlayer,mainTerm:scope.mainTerm},6500);
+    const ack=await requestPacked('lowPower',{enabled,...(selection.kind!==null?{deviceKind:selection.kind==='kit'?'gun':selection.kind==='gun'?'gun-only':'target',deviceId:selection.id}:{}),mainPlayer:scope.mainPlayer,mainTerm:scope.mainTerm},6500);
     if(scope.generation!==generation||scope.mode!==dataMode||!maintenanceScopeCurrent(scope)||ack.status!==200||!Number.isInteger(ack.revision)||ack.revision<1)throw new Error('Low-power application reply is not confirmed');
     const deadline=Date.now()+5000;
     while(Date.now()<deadline){
@@ -1022,15 +1028,12 @@ byId('pauseGame').addEventListener('click',()=>control(meta.globalAdmin?.paused?
 byId('clearCheats').addEventListener('click',()=>control('clear-cheats'));
 byId('synchronizeGame').addEventListener('click',()=>control('synchronize'));
 byId('resetKits').addEventListener('click',resetAllKits);
-byId('lowPowerButton').addEventListener('click',toggleLowPower);
+byId('lowPowerButton').addEventListener('click',()=>togglePowerButton());
 byId('testModeButton').addEventListener('click',toggleTestMode);
-byId('powerNormal').addEventListener('click',()=>toggleLowPower(false));
-byId('powerLow').addEventListener('click',()=>toggleLowPower(true));
-byId('closePower').addEventListener('click',()=>byId('powerDialog').close());
 byId('closeTarget').addEventListener('click',()=>byId('targetDialog').close());
 byId('targetColorChoices').addEventListener('click',event=>{const choice=event.target.closest('[data-target-hue]');if(choice){targetHueDraft=Number(choice.dataset.targetHue);renderTargetDialog();}});
 byId('saveTargetColor').addEventListener('click',saveTargetColor);
-document.addEventListener('click',event=>{const power=event.target.closest('[data-power-kind]');if(power){event.stopPropagation();if(!power.disabled)openPowerMenu(power.dataset.powerKind,Number(power.dataset.powerId));return;}const target=event.target.closest('[data-target-setup]');if(target){event.stopPropagation();openTargetSetup(Number(target.dataset.targetSetup));}});
+document.addEventListener('click',event=>{const power=event.target.closest('[data-power-kind]');if(power){event.stopPropagation();if(!power.disabled)togglePowerButton(power.dataset.powerKind,Number(power.dataset.powerId));return;}const target=event.target.closest('[data-target-setup]');if(target){event.stopPropagation();openTargetSetup(Number(target.dataset.targetSetup));}});
 byId('makeMain').addEventListener('click',makeSelectedMain);
 byId('resetRules').addEventListener('click',()=>defaultRules('resetRules'));
 byId('makeDefault').addEventListener('click',()=>defaultRules('defaults'));

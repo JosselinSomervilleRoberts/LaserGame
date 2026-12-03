@@ -41,7 +41,7 @@ struct{std::array<uint8_t,256> data;uint8_t read(size_t i){return data[i];}void 
 std::array<uint8_t,256> persisted;bool okay=true;int commits=0,enabled=0,shown=0;
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard g;return g;}bool commitStorage(){++commits;if(!okay)return false;persisted=EEPROM.data;return true;}}
 MainRole mainRole;TargetConnection connection;LowPowerState410 power410;TestModeRuntime411 test411;TestHitDelivery411 testHit411;bool testHadHit411=true;
-TargetColourState411 idleColour411;uint8_t resetIdleHue49=16;HitDelivery hitDelivery;struct{void reset(){}}unsafeConfirm49;bool deathAnimation=true,wasAlive=false;
+TargetColourState411 idleColour411;uint8_t resetIdleHue49=16;HitDelivery hitDelivery;struct{void reset(){}}unsafeConfirm49;bool deathAnimation=true,wasAlive=false,hasAppliedColor41=false;
 uint32_t colorToken41=42,teamColor41=123;Mac colorOwner41;ColorReceipt47 colorReceipt47;uint8_t savedPairRecord[24];Mac savedGun;
 struct{void enableIRIn(){++enabled;}}irrecv;void showLeds(uint32_t){++shown;}
 Packet ack;struct{void send(const Mac&,const Packet& p){ack=p;}}radio;

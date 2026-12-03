@@ -347,7 +347,7 @@ export class FleetUpdater {
         if(bytes.length<4096||bytes.length>900000||bytes[0]!==0xe9)throw new ConnectionError('INVALID_FIRMWARE','Invalid role image or image exceeds the cache/staging limit');
         const firmwareCode=manifest.firmwareCode??400;
         if(!Number.isInteger(firmwareCode)||firmwareCode<100||firmwareCode>65535)throw new ConnectionError('INVALID_FIRMWARE','Invalid image firmware version');
-        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,kitControls49:manifest.kitControls49===true,mainLease410:manifest.mainLease410===true,lowPowerControl410:manifest.lowPowerControl410===true,metadataReconcile410:manifest.metadataReconcile410===true,deviceTools411:firmwareCode>=411&&manifest.deviceTools411===true,buildIdentity:manifest.buildIdentity===true});
+        images.push({kind,bytes,firmwareCode,md5:createHash('md5').update(bytes).digest('hex'),sha256,scopedTelemetryV1:manifest.scopedTelemetryV1===true,scopedTelemetryV2:manifest.scopedTelemetryV2===true,arena15V1:manifest.arena15V1===true,irTiming49:manifest.irTiming49===true,healthScope49:manifest.healthScope49===true,dispatchMemory49:manifest.dispatchMemory49===true,kitControls49:manifest.kitControls49===true,mainLease410:manifest.mainLease410===true,lowPowerControl410:manifest.lowPowerControl410===true,metadataReconcile410:manifest.metadataReconcile410===true,deviceTools411:firmwareCode>=411&&manifest.deviceTools411===true,gunOnlyPower412:manifest.gunOnlyPower412===true,buildIdentity:manifest.buildIdentity===true});
       }
       deviceTools411Required=deviceTools411Required||images.some(image=>image.deviceTools411);
       if(images.reduce((n,i)=>n+i.bytes.length+8192,0)>2000000)throw new ConnectionError('CACHE_FULL','Role images exceed the two-megabyte cache budget');
@@ -377,6 +377,7 @@ export class FleetUpdater {
         if(images.some(image=>image.healthScope49)&&report?.healthScope49!==true)buildBootstrap=true;
         if(dispatchMemory49Required&&report?.dispatchMemory49!==true)buildBootstrap=true;
         if(images.some(image=>image.kitControls49)&&report?.kitControls49!==true)buildBootstrap=true;
+        if(images.some(image=>image.gunOnlyPower412)&&report?.gunOnlyPower412!==true)buildBootstrap=true;
         if(images.some(image=>image.firmwareCode>=410)&&(sourceFirmware<410||report?.mainLease410!==true||report?.lowPowerControl410!==true))buildBootstrap=true;
         if(metadataReconcile410Required&&report?.metadataReconcile410!==true)buildBootstrap=true;
         if(deviceTools411Required&&report?.deviceTools411!==true)buildBootstrap=true;
@@ -612,6 +613,8 @@ export class FleetUpdater {
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed dispatch memory isolation');
         if(images.some(image=>image.kitControls49)&&verified.report.kitControls49!==true)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed kit controls and hardware metadata');
+        if(images.some(image=>image.gunOnlyPower412)&&verified.report.gunOnlyPower412!==true)
+          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed gun-only power control');
         if(images.some(image=>image.firmwareCode>=410)&&(verified.report.mainLease410!==true||verified.report.lowPowerControl410!==true))
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main has not confirmed election and low-power controls');
         if(this.job.metadataReconcile410Required&&verified.report.metadataReconcile410!==true)

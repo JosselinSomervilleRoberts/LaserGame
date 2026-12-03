@@ -1,4 +1,12 @@
-# Game API · 4.11
+# Game API · 4.12
+
+4.12 extends control17 with `[3,gunId,on]` for gun-only power; kind1 remains kit,
+kind2 target. Main and that gun require412. The gun-image/relay `gunOnlyPower412`
+marker bootstraps only an explicitly selected Main before receivers, with exact
+image/reboot/full-feed proof. All frame sizes remain unchanged; played kits need412.
+UI column toggles address single devices, card-header toggles address kits, and
+the global header addresses all. Mixed/unknown state explicitly selects normal.
+Notifications float at bottom right, not inside form/table layout.
 
 4.11 preserves LGC4/LGA4/LGM5 sizes and adds Main-owned lobby device tools:
 

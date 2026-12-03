@@ -39,7 +39,7 @@ function shape(op,target,size,version=2){const player=integer(target,1,version>=
 function maintenanceValues(op,target,payload,revision){
   if(op===15)check(revision===0&&[1,2].includes(payload[0])&&integer(payload[1],1,payload[0]===1?15:254)&&payload[2]%16===0,'Invalid kit reset');
   if(op===16)check(revision===0&&integer(target,1,15),'Invalid Main selection');
-  if(op===17)check(revision===0&&(payload.length===1?payload[0]<=1:[1,2].includes(payload[0])&&integer(payload[1],1,payload[0]===1?15:254)&&payload[2]<=1),'Invalid low-power control');
+  if(op===17)check(revision===0&&(payload.length===1?payload[0]<=1:[1,2,3].includes(payload[0])&&integer(payload[1],1,payload[0]===2?254:15)&&payload[2]<=1),'Invalid low-power control');
   if(op===18)check(revision===0&&integer(payload[0],1,254)&&payload[1]%16===0,'Invalid target setup');
   if(op===19)check(revision===0&&payload[0]<=1,'Invalid testing control');
 }
@@ -80,7 +80,7 @@ export function namedCommand(kind,{player=0,team=0,name,color,lightsOff=false,ru
   else if(kind==='resetDevice'){check(version===4&&['gun','target'].includes(deviceKind)&&integer(deviceId,1,deviceKind==='gun'?15:254)&&integer(hue,0,240)&&hue%16===0&&expectedRevision===0,'Invalid kit reset');target=0;payload=Uint8Array.of(deviceKind==='gun'?1:2,deviceId,hue);}
   else if(kind==='makeMain'){check(version===4&&integer(player,1,15)&&expectedRevision===0,'Main selection needs current scoped controls');payload=new Uint8Array();}
   else if(kind==='lowPower'){check(version===4&&typeof enabled==='boolean'&&expectedRevision===0,'Low power needs current scoped controls and a boolean');target=0;
-    if(deviceKind!==undefined||deviceId!==undefined){check(['gun','target'].includes(deviceKind)&&integer(deviceId,1,deviceKind==='gun'?15:254),'Invalid power device');payload=Uint8Array.of(deviceKind==='gun'?1:2,deviceId,Number(enabled));}
+    if(deviceKind!==undefined||deviceId!==undefined){check(['gun','gun-only','target'].includes(deviceKind)&&integer(deviceId,1,deviceKind==='target'?254:15),'Invalid power device');payload=Uint8Array.of(deviceKind==='gun'?1:deviceKind==='gun-only'?3:2,deviceId,Number(enabled));}
     else payload=Uint8Array.of(Number(enabled));}
   else if(kind==='targetSetup'){check(version===4&&integer(deviceId,1,254)&&integer(hue,0,240)&&hue%16===0&&expectedRevision===0&&(deviceKind===undefined||deviceKind==='target'),'Invalid target setup');target=0;payload=Uint8Array.of(deviceId,hue);}
   else if(kind==='testMode'){check(version===4&&typeof enabled==='boolean'&&expectedRevision===0,'Testing needs current scoped controls and a boolean');target=0;payload=Uint8Array.of(Number(enabled));}

@@ -7,7 +7,7 @@ std::string text(const LcdFrame41& frame,uint8_t row,uint8_t length=14) {return 
 int main() {
   DisplayView41 view;view.gun=5;view.main=5;view.name="TOBY";view.teamName="BLUE";
   DisplayState41 state;state.boot(100);assert(state.mode(100,view)==DisplayMode41::Boot);assert(state.blocksActions(100));
-  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)=="PLAYER 5  V4.11 ");assert(text(frame,1,16)=="    Main Gun    ");
+  LcdFrame41 frame=formatLcd41(state,view,100);assert(text(frame,0,16)=="PLAYER 5  V4.12 ");assert(text(frame,1,16)=="    Main Gun    ");
   assert(state.mode(2099,view)==DisplayMode41::Boot);assert(state.mode(2100,view)==DisplayMode41::Missing);
   assert(!state.blocksActions(2100));view.frontId=18;view.backId=19;
   frame=formatLcd41(state,view,2100);assert(text(frame,0)=="DECO FRONT 18 ");assert(text(frame,1)=="DECO BACK  19 ");
@@ -16,8 +16,12 @@ int main() {
   view.frontOnline=true;frame=formatLcd41(state,view,2100);assert(state.mode(2100,view)==DisplayMode41::Missing);assert(text(frame,0)=="CONN FRONT 18 "&&text(frame,1)=="CONN BACK  19 "); // Online is not finalized/readiness.
   view.frontOnline=view.backOnline=false;view.frontId=view.backId=0;frame=formatLcd41(state,view,2100);assert(text(frame,0)=="DECO FRONT -- ");assert(text(frame,1)=="DECO BACK  -- ");
   view.frontId=18;view.backId=19;
+  view.front=view.back=view.frontOnline=view.backOnline=true;view.frontLowPower=true;
+  frame=formatLcd41(state,view,2100);assert(text(frame,0)=="STBY FRONT 18 "&&text(frame,1)=="CONN BACK  19 ");
+  view.frontLowPower=false;view.backLowPower=true;frame=formatLcd41(state,view,2100);
+  assert(text(frame,0)=="CONN FRONT 18 "&&text(frame,1)=="STBY BACK  19 ");view.backLowPower=false;
   view.front=view.back=true;view.home=view.ap=view.mainLink=true;
-  frame=formatLcd41(state,view,2100);assert(text(frame,0)=="READY TO START");assert(text(frame,1).find("TOBY-BLUE")!=std::string::npos);
+  view.readyPlayers=2;frame=formatLcd41(state,view,2100);assert(text(frame,0)=="2 player ready");assert(text(frame,1).find("TOBY-BLUE")!=std::string::npos);
   assert(frame.rows[0][14]==0 && frame.rows[0][15]==1 && frame.rows[1][14]==6 && frame.rows[1][15]==2);
   view.main=9;frame=formatLcd41(state,view,2100);assert(frame.rows[0][14]==3 && frame.rows[1][15]==2);
   view.mainLink=false;view.gameActive=true;frame=formatLcd41(state,view,2250);assert(frame.rows[0][14]==4&&frame.rows[1][14]==5&&frame.spinnerPhase==1);view.gameActive=false;

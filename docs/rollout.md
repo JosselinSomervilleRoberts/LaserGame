@@ -1,5 +1,37 @@
 # Deployment checks
 
+## 4.12 / console1.25 / macOS1.13 · 2026-12-03
+
+Gun-only power is separate from kit/global controls. Target standby blanks RGB,
+holds red/green and keeps blue steady, with OTA blinking taking priority.
+Sleeping links remain visible but never play-ready. Confirmed colors survive
+ordinary disconnect/re-pairing in RAM; menu drafts no longer change RGB.
+Red exits ordinary gun menus, preserving the Main passcode exception, and the
+ready screen counts existing ready-player observations. Notifications overlay
+bottom right without shifting equipment; demo checks verified gun-only and kit
+toggles and identical card position before/after notices.
+
+OTA job2106396460 verified Main Gun7 and Front21/Back22 on412, with exact tokens
+14605057/7199509/4553494 and full-feed recovery. Main7/generation15, terminal
+descriptor040000000c000009, identities, reciprocal siblings and finalized kit
+pairing remained intact. No real game was started. The later full-fleet rollout
+is recorded separately; this entry is not proof that other boards were updated.
+
+All five firmware builds passed once;16 focused checks and native LCD checks
+passed. No repeated full local suite was run after the operator requested fast
+iteration. Physical LED timing and IR/RF range remain bench acceptance items.
+
+| Checked image | Bytes | Fixed DRAM | SHA256 |
+| --- | --- | --- | --- |
+| Gun412 | 619600 | 52796/57344 | `a28c1149ed4cd80dd321b3501c014a39d46f9750afd2e006216872f2c59c7b11` |
+| Target412 | 413216 | 36732/49152 | `5e00894947db80bd6242adf64428bd937283d0235d16bf94e75ed311d3b37ec8` |
+
+macOS1.13 is installed with verified signature. Android1.25/code26 assembled
+successfully; all14 packaged web assets match, and the signing certificate is
+unchanged. [LaserGame-1.25.apk](https://drive.google.com/file/d/12Uga_2O-lhCxvdsfr0B6VRSOCbP7sdBP/view?usp=drivesdk)
+is256298 bytes, SHA256`9722fe18745d3f975f7abbf15fe9e1f491e39e36d4914e14f32710b10e3a7784`.
+Uploaded/downloaded bytes match exactly; phone installation is not claimed.
+
 ## Target standby hotfix / Front21 verified · 2026-12-03
 
 Automatic update standby now sends power controls only to targets, never guns

@@ -564,10 +564,10 @@ void serviceSettings41(uint32_t now) {
 }
 
 void serviceTargetColor41(uint32_t now) {
-  const auto* team =
-      fieldConsole.arena.team(!started && display41.teamRequired ? display41.teamDraft : teamId);
+  if(!equipeChosen||display41.teamRequired)return;
+  const auto* team = fieldConsole.arena.team(teamId);
   if (!team) return;
-  for(uint8_t i=0;i<2;++i){const auto& peer=connection.peers[i];if(!peer.online||!peer.committed){colorDelivery47.disconnect(i);continue;}
+  for(uint8_t i=0;i<2;++i){const auto& peer=connection.peers[i];if(!peer.online||!peer.committed){colorDelivery47.disconnect(i);continue;}if(!peer.stateEchoed)continue;
     {lasergame::RadioReport47 report;
       if(colorDelivery47.next(i,peer.mac,team->color(),connection.commitToken,reportBoot47,now,report))radio.sendReport(peer.mac,report);
     }

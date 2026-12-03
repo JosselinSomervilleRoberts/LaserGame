@@ -43,7 +43,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6
@@ -1234,6 +1234,7 @@ void affichage() {
   syncDisplay41(now);
   lasergame::DisplayView41 view;
   view.gun = player;
+  for(uint8_t id=1;id<=lasergame::kPlayers;++id)if(fieldConsole.readyToStart41(id,now))++view.readyPlayers;
   view.main = fieldConsole.role.id==player&&!mainLease410.selfReady(player,fieldConsole.role)?
     mainLease410.incumbent(now):fieldConsole.role.id;
   view.team = teamId;
@@ -1252,6 +1253,8 @@ void affichage() {
   view.back = connectedCibleArriere;
   view.frontOnline = connection.peers[0].online;
   view.backOnline = connection.peers[1].online;
+  view.frontLowPower = view.frontOnline && connection.peers[0].lowPower;
+  view.backLowPower = view.backOnline && connection.peers[1].lowPower;
   view.frontId = savedTargets[0].bytes[5];
   view.backId = savedTargets[1].bytes[5];
   view.clockKnown = roundClock.known;
@@ -1577,7 +1580,7 @@ void verifierConnexion() {
         return;
       }
     }
-    if (connection.ready() && !saveCommittedKit()) {
+    if (connection.finalized() && !saveCommittedKit()) {
       servicingNetwork = false;
       return;
     }
@@ -1760,6 +1763,9 @@ bool handleMainControls() {
       return true;
     }
     return false;
+  }
+  if(display41.menu!=lasergame::Menu41::Passcode&&checkButtonPress(2)){
+    display41.closeMenu();display41.teamRequired=false;needRefreshAll=true;serviceDisplay41();return true;
   }
   digitalWrite(laser, LOW);
   if (display41.menu == lasergame::Menu41::Passcode) {

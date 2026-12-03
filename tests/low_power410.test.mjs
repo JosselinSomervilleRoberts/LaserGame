@@ -48,7 +48,7 @@ int main(){
 }
 `);
 });
-test('low-power heartbeat stays linked with reduced traffic; mismatched power echoes cannot prove readiness',()=>{
+test('sleeping targets stay connected but block play without repeated finalization',()=>{
  const source=readFileSync('tests/test_protocol.cpp','utf8');
  const arena=source.slice(source.indexOf('struct Arena {'),source.indexOf('static void protocolTests()'))
   .replace('uint32_t now = 100;','uint32_t now = 100;unsigned frames=0;')
@@ -65,13 +65,18 @@ ${arena}
 int main(){
  Arena normal;normal.pair();normal.frames=0;normal.run(300);const unsigned baseline=normal.frames;assert(normal.gun.ready());
  Arena quiet;quiet.pair();quiet.gun.lowPower=quiet.front.lowPower=quiet.back.lowPower=true;quiet.gun.state|=kLowPowerStateBit410;quiet.frames=0;quiet.run(300);
- assert(quiet.gun.ready()&&quiet.front.online&&quiet.back.online&&quiet.frames<baseline);
+ assert(quiet.gun.finalized()&&!quiet.gun.ready()&&quiet.front.online&&quiet.back.online&&quiet.frames<baseline);
  assert((quiet.front.state&kLowPowerStateBit410)&&(quiet.back.state&kLowPowerStateBit410));
  assert(!quiet.front.readyToPair(quiet.now)&&!quiet.back.readyToPair(quiet.now));
  quiet.gun.peers[0].challenge=123;quiet.gun.peers[0].challengeStarted=quiet.now;quiet.gun.peers[0].validated=true;
  Packet pong(Pong,123);pong.term=(quiet.gun.state&~kLowPowerStateBit410)|kPingStateMarker;pong.inSession(quiet.gun.match);
- quiet.gun.receive(targetMac(1),pong,quiet.now);assert(!quiet.gun.peers[0].online&&!quiet.gun.peers[0].stateEchoed);
- Arena wrap;wrap.now=UINT32_MAX-5000;wrap.pair();wrap.gun.lowPower=wrap.front.lowPower=wrap.back.lowPower=true;wrap.gun.state|=kLowPowerStateBit410;wrap.run(300);assert(wrap.gun.ready()&&wrap.front.online&&wrap.back.online);
+ quiet.gun.receive(targetMac(1),pong,quiet.now);assert(quiet.gun.peers[0].online&&quiet.gun.peers[0].stateEchoed&&!quiet.gun.ready());
+ Arena single;single.pair();single.front.lowPower=true;single.run(100);
+ assert(single.gun.linked()&&single.gun.finalized()&&!single.gun.ready()&&single.gun.peers[0].lowPower);
+ single.gun.out.count=0;single.gun.ping(single.gun.peers[0],single.now);
+ for(uint8_t i=0;i<single.gun.out.count;++i)assert(single.gun.out.items[i].packet.idMessage!=PairCommit);
+ single.front.lowPower=false;single.run(30);assert(single.gun.ready()&&!single.gun.peers[0].lowPower);
+ Arena wrap;wrap.now=UINT32_MAX-5000;wrap.pair();wrap.gun.lowPower=wrap.front.lowPower=wrap.back.lowPower=true;wrap.gun.state|=kLowPowerStateBit410;wrap.run(300);assert(wrap.gun.finalized()&&!wrap.gun.ready()&&wrap.front.online&&wrap.back.online);
 }
 `);
 });

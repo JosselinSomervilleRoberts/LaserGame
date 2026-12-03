@@ -137,9 +137,9 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
       snprintf(back, sizeof(back), "%u", unsigned(view.backId));
     else
       strcpy(back, "--");
-    snprintf(line, sizeof(line), "%s FRONT %s", view.frontOnline ? "CONN" : "DECO", front);
+    snprintf(line, sizeof(line), "%s FRONT %s", view.frontOnline ? (view.frontLowPower ? "STBY" : "CONN") : "DECO", front);
     lcdText41(frame.rows[0], line, 14);
-    snprintf(line, sizeof(line), "%s BACK  %s", view.backOnline ? "CONN" : "DECO", back);
+    snprintf(line, sizeof(line), "%s BACK  %s", view.backOnline ? (view.backLowPower ? "STBY" : "CONN") : "DECO", back);
     lcdText41(frame.rows[1], line, 14);
   } else if (mode == DisplayMode41::Notice) {
     snprintf(line, sizeof(line), "%s %s",
@@ -203,7 +203,8 @@ inline LcdFrame41 formatLcd41(DisplayState41& state, const DisplayView41& view, 
     } else
       lcdText41(frame.rows[1], view.name, 14);
   } else if (mode == DisplayMode41::Ready) {
-    lcdText41(frame.rows[0], "READY TO START", 14);
+    snprintf(line,sizeof(line),view.readyPlayers<10?"%u player ready":"%u players rdy",unsigned(view.readyPlayers));
+    lcdText41(frame.rows[0],line,14);
     snprintf(line, sizeof(line), "%.7s-%.6s", view.name, view.teamName);
     lcdText41(frame.rows[1], line, 14, true);
   } else {

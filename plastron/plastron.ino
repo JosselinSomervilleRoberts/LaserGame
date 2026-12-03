@@ -29,6 +29,7 @@ constexpr uint8_t kPowerLed = 14, kAliveLed = 12, kLinkLed = 13;
 constexpr uint8_t kLedCount = 9;
 static_assert(kLedCount <= 12, "Reassess IR timing before increasing the LED strip");
 CRGB leds[kLedCount];
+CRGB lastAppliedColor41;bool hasAppliedColor41=false;
 // Enough for IR14 plus a few noise edges, not long household remote frames.
 // A saved capture remains immutable while IRQ collection resumes immediately.
 IRrecv irrecv(kRecvPin, 40, 15, true);
@@ -130,16 +131,16 @@ void showLeds(uint32_t now) {
     if(!lasergame::targetLedFrameDue49(now,lastLedUpdate,lastIrActivity))return;
     lastLedUpdate=now;
     const bool dark=testHadHit411&&!lasergame::elapsed(now,testHit411.started,lasergame::kTestDarkMs411);
-    fill_solid(leds,kLedCount,dark?CRGB::Black:CRGB(CHSV(targetIdleHue49(),255,180)));
+    fill_solid(leds,kLedCount,dark?CRGB::Black:hasAppliedColor41?lastAppliedColor41:CRGB(CHSV(targetIdleHue49(),255,120)));
     FastLED.show();return;
   }
   const bool usable = connection.online && connection.paired && !connection.pending && connection.transactionPhase==3;
-  const uint8_t hue = usable ? uint8_t(connection.state) : targetIdleHue49();
   const bool colorKnown =
       colorOwner41 == connection.gun && colorToken41 == connection.preparedToken;
-  const CRGB color =
-      colorKnown ? CRGB(uint8_t(teamColor41 >> 16), uint8_t(teamColor41 >> 8), uint8_t(teamColor41))
-                 : CRGB(CHSV(hue, 255, 180));
+  if(usable&&(connection.state&(1u<<8))&&colorKnown){
+    lastAppliedColor41=CRGB(uint8_t(teamColor41>>16),uint8_t(teamColor41>>8),uint8_t(teamColor41));hasAppliedColor41=true;
+  }
+  const CRGB color=hasAppliedColor41?lastAppliedColor41:CRGB(CHSV(targetIdleHue49(),255,120));
   const bool alive = connection.state & (1 << 9);
   const bool lights = connection.state & (1 << 11);
   digitalWrite(kLinkLed, LOW);
@@ -157,7 +158,7 @@ void showLeds(uint32_t now) {
   fill_solid(leds, kLedCount, CRGB::Black);
   if (!usable) {
     if (connection.position == 2 || (now / (connection.pending ? 140 : 400)) % 2)
-      fill_solid(leds, kLedCount, CRGB(CHSV(targetIdleHue49(), 255, 120)));
+      fill_solid(leds, kLedCount, color);
   } else if (deathAnimation && !alive && lights) {
     const uint32_t age = now - deathAnimationStarted;
     if (age < 200) {
@@ -494,7 +495,7 @@ void loop() {
         if(!lasergame::commitStorage())status=lasergame::AckStorage41;
         else{
           mainRole.dirty=false;memcpy(savedPairRecord,pair,sizeof(pair));savedGun=lasergame::Mac();resetIdleHue49=fence.hue;idleColour411=nextColour;
-          power410.decode(power);connection.lowPower=false;test411.state.decode20(test);test411.stop();testHit411=lasergame::TestHitDelivery411();testHadHit411=false;
+          power410.decode(power);connection.lowPower=false;test411.state.decode20(test);test411.stop();testHit411=lasergame::TestHitDelivery411();testHadHit411=false;hasAppliedColor41=false;
           irrecv.enableIRIn();showLeds(millis());
         }
       }
@@ -510,7 +511,7 @@ void loop() {
           next.main=mainRole.id;next.generation=event.packet.term;next.ticket=event.packet.value>>8;next.hue=uint8_t(event.packet.value);next.encode(bytes);
           for(size_t i=0;i<sizeof(bytes);++i)EEPROM.write(lasergame::kTargetColourOffset411+i,bytes[i]);
           uint8_t role[8];lasergame::encodeMain(mainRole,role);for(size_t i=0;i<sizeof(role);++i)EEPROM.write(232+i,role[i]);
-          if(!lasergame::commitStorage())code=lasergame::AckStorage41;else{mainRole.dirty=false;idleColour411=next;showLeds(now);}
+          if(!lasergame::commitStorage())code=lasergame::AckStorage41;else{mainRole.dirty=false;idleColour411=next;hasAppliedColor41=false;showLeds(now);}
         }
       }
       radio.send(event.from,lasergame::targetColourAck411(event.packet,code));continue;

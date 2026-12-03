@@ -71,6 +71,8 @@ SCORE +100
 | --- | --- |
 | Last two columns | Main, home Wi-Fi, arena AP and fresh Main-link icons |
 | DECO FRONT / CONN BACK | missing/connected target with its actual ID |
+| STBY FRONT / STBY BACK | live target in low power; pairing retained, play blocked |
+| X player ready | observed fresh ready-kit count; compact wording above nine |
 | 12:34 / 4h15 / FREE / --:-- | remaining time / long time / untimed / unknown clock |
 | 40/40; +100 | ammo/capacity; signed score |
 | RELOADING / RESPAWN / OUT | progress bar / respawn delay / exhausted respawns |

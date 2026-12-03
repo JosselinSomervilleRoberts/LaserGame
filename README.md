@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.11, Android console 1.23 and macOS shell 1.12. Deployment and
+Current code is firmware 4.12, Android console 1.25 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -63,10 +63,10 @@ Ethernet or a second Wi-Fi adapter. Gun Wi-Fi itself has no internet.
 
 ## Pair and play
 
-4.11 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
+4.12 supports **15 players, IDs 1–15**, with zero still reserved, and 16 real
 teams, IDs 0–15. Existing physical IDs/names are not renumbered. IR remains
 14 bits with the same 68-ms command and 80-ms minimum firing interval.
-Main, every participating gun and both targets must run 411. Use an explicitly
+Main, every participating gun and both targets must run 412. Use an explicitly
 selected Main in IDs 1–9 for the first upgrade of old assembled equipment;
 old boards cannot accept Main IDs 10–15. Afterwards any of the 15 guns can
 be Main and still play. The registry holds 48 boards (45 kit devices + 3 spares).
@@ -109,13 +109,22 @@ new role, then follows its exact new generation. Home Wi-Fi rediscovers it;
 on arena Wi-Fi, join the selected gun's AP if prompted. No game starts or
 silent network switch is part of either action. Both require `kitControls49`.
 
-The header's power icon opens explicit Normal/Low power choices. Each gun/target
-also has its own power icon; selecting a gun includes its fresh finalized targets.
+Power icons toggle directly, without a popup. Gun/front/back columns have the
+same layout and their own icons; each changes only that device. The top-right
+card icon changes the gun and its fresh finalized kit.
+The header icon toggles all equipment. Mixed/unknown state explicitly sets normal
+power rather than guessing. Changes still require a persisted ACK and fresh reports.
 An unpaired target can be opened to set its idle color without inventing a sibling.
 Reset all kits atomically exits testing, wakes devices and restores distinct idle
 colors; it does not reboot boards or erase identity, siblings or history.
-Communication notices can be closed and expire after 15 seconds without clearing
-their recorded outcomes or active operations. Team swatches use two rows of eight.
+Communication notices stack over the UI at bottom right and expire after15 seconds
+without clearing recorded outcomes or moving the layout. Team swatches use2x8.
+Target colors change only after confirmed team/color choices; menu drafts and
+ordinary disconnect/re-pairing keep the last applied RGB in RAM. Explicit reset
+or idle-color Apply restores the selected idle color; factory pairing hue stays
+unchanged. After a power loss, saved idle color precedes fresh owner RGB.
+The gun's ready screen counts fresh ready players. Red exits ordinary menus and
+discards drafts; it remains an input in the existing Main passcode.
 
 Low power is a confirmed lobby operation. It turns off
 target RGB strips and IR reception, and quiets gun lighting, display
@@ -124,10 +133,12 @@ Targets hold red/green at their previous levels and show steady blue. Red/green
 are not fresh link proof during standby. Heartbeats slow to 2.5 seconds, presence to 3 seconds and
 health samples to 30 seconds. Wi-Fi stays awake so OTA remains available; this
 is not deep sleep or a measured battery-life guarantee. Start requires Main and
-every selected gun/front/back to report 4.11 and known low-power Off. If an Off
+every selected gun/front/back to report 4.12 and known low-power Off. If an Off
 operation is partial, explicitly use Off again to repair unavailable reports;
 unknown state never counts as Off. During OTA, fast blue blinking takes priority
-over the steady low-power indicator. Sleeping targets report directly to Main,
+over the steady low-power indicator. Sleeping targets remain connected, but the
+kit is not play-ready. The gun shows STBY rather than DECO for a sleeping peer.
+Sleeping targets report directly to Main,
 so a normal-power owner gun cannot hide them from monitoring.
 
 **Test mode** in the header makes guns and targets independent, preserving saved
@@ -181,7 +192,7 @@ then compare Soft; use Confirmed unsafe to test the sensitivity/ghost-hit tradeo
 The demodulated receiver cannot measure carrier frequency. See the
 [controlled comparison and hardware checks](docs/bench-tests.md#ir49-comparison).
 
-Start requires Main, participant guns and both targets on 4.11 with confirmed
+Start requires Main, participant guns and both targets on 4.12 with confirmed
 settings.
 The laptop/app selects all online guns, including unready ones, and sends that
 exact mask. Main rejects the whole start
@@ -258,6 +269,11 @@ Scans expire in 8 seconds, association attempts in 15, with 20-second retries.
 A changed router channel still requires stopping the game before retuning.
 
 ## Update equipment
+
+For4.12, select Main to bootstrap `gunOnlyPower412` before receivers, then verify
+its exact image/reboot/full feed. Control17 kind3 changes only a gun; kind1 retains
+kit behavior and kind2 targets. IR14/radio-v5 lengths, pins and configuration
+sizes are unchanged. Played kits require412 for consistent standby/color behavior.
 
 For 4.11, explicitly include an older Main to bootstrap `deviceTools411`, verify
 its exact build/reboot/full feed, then continue the original selection. Multi-device
@@ -462,7 +478,7 @@ storage allocates 512 bytes only for an active request/reply; its 511-byte reque
 limit and 1,024-byte UART ring are unchanged. Command buffers hold the largest
 supported frame (57 bytes). Compact diagnostic timestamps retain separate
 freshness validity and full-width offline checks, so clock wrap cannot revive
-old readings. The current gun build uses 52,848 fixed bytes, 4,496 below its
+old readings. The current gun build uses 52,796 fixed bytes, 4,548 below its
 unchanged 56-KiB cap. This is
 static fit, not a measurement of live free heap, fragmentation or RF range.
 
@@ -485,7 +501,7 @@ Gun APs remain available, with 250-ms beacons. Target strip drive defaults to
 180/255; colours/animations are unchanged but brightness is lower. Adjust these
 defaults in [power_policy.h](lib/LaserGame/power_policy.h); 255 restores the old
 strip drive. Battery life and home-Wi-Fi latency still require bench measurements.
-Target fixed DRAM is 36,724 bytes. IR uses an immutable 40-entry saved capture,
+Target fixed DRAM is 36,732 bytes. IR uses an immutable 40-entry saved capture,
 hash-only library decoding and bounded per-capture work. LEDs normally wait for
 an IR gap, but continuous noise can defer a 270-µs frame by no more than 100 ms;
 animation position follows time instead of lagging behind queued steps.

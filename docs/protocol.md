@@ -1,4 +1,21 @@
-# Radio contract v5 update envelope / firmware 4.11
+# Radio contract v5 update envelope / firmware 4.12
+
+## Current4.12 additions
+
+Control17 kind3 is gun-only (ID1–15); kind1 remains gun+fresh kit, kind2 target.
+Gun/target actual power is separate from heartbeat liveness. Targets retain an
+8-second link limit while a validated owner uses low-power2.5-second pings;
+normal rates remain unchanged. STBY never means play-ready and does not repeat
+pairing finalization. Ready LCD counts current ready kits; red exits ordinary
+menus without Apply, while passcode red remains usable.
+
+RGB is sent only after confirmed team selection and matching state echoes, not
+from the menu draft. Targets retain last applied RGB in RAM through ordinary
+disconnect/re-pairing. Explicit reset/idle-color Apply clears that display latch;
+reboot starts with saved idle hue until fresh RGB. No color heartbeat writes,
+factory-hue changes, new packets, longer IR or storage extension are introduced.
+Played Main/gun/front/back require412. Select Main to bootstrap gunOnlyPower412
+before receivers, with exact image/reboot/full-feed proof and unchanged reserve.
 
 ## Current 4.11 additions
 
@@ -34,6 +51,10 @@ Sleeping paired targets use existing direct reports/discovery instead of relying
 on a normal-power owner whose heartbeat rejects their different power echo.
 No new packet, faster heartbeat or flash write is added. Automatic update standby
 uses targeted commands only for targets; gun/Main power is never changed.
+The gun standby hotfix validates Pong sender/challenge/match and stores each
+peer's actual power separately from liveness. A different power bit no longer
+marks a reachable target offline. Sleeping kits cannot play; finalization repair
+does not repeat merely because a finalized target sleeps. LCD uses STBY/CONN/DECO.
 Two target mode reports and an idle gun report every30s make the calculated quiet
 kit budget684/min playing and398/min lobby, excluding shared Main/events/HTTP.
 

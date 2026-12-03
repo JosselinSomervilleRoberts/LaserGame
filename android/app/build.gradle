@@ -6,8 +6,8 @@ android {
         applicationId 'com.lasergame.console'
         minSdk 29
         targetSdk 35
-        versionCode 24
-        versionName '1.23'
+        versionCode 26
+        versionName '1.25'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('dashboard')

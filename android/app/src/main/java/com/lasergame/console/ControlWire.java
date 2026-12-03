@@ -195,7 +195,7 @@ final class ControlWire {
         break;
       case 17:
         if(u32(bytes,12)!=0||(length==1?u8(bytes,header)>1:
-            (u8(bytes,header)!=1&&u8(bytes,header)!=2)||u8(bytes,header+1)<1||u8(bytes,header+1)>(u8(bytes,header)==1?15:254)||u8(bytes,header+2)>1))throw invalid("low power");
+            (u8(bytes,header)!=1&&u8(bytes,header)!=2&&u8(bytes,header)!=3)||u8(bytes,header+1)<1||u8(bytes,header+1)>(u8(bytes,header)==2?254:15)||u8(bytes,header+2)>1))throw invalid("low power");
         break;
       case 18:
         if(u32(bytes,12)!=0||u8(bytes,header)<1||u8(bytes,header)>254||u8(bytes,header+1)%16!=0)throw invalid("target setup");
