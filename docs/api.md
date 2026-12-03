@@ -11,6 +11,12 @@ Scoped relay status includes heap/maxBlock/monitorBytes. A RAM dispatch rejectio
 records its exact heap, required12422 and largeSnapshot flag; the laptop retains
 per-device before/after/rejection observations using existing reads, not polling.
 Unknown firmware/capability reports are awaiting data, not disabled or USB-required.
+Normal laptop monitoring stays paused through every update phase, including power
+preparation/restoration and a completed receiver's transition. Scoped command
+replies also exclude normal monitoring and hold the route only for their bounded
+duration; stale scores remain unknown. Gun standby never scans/retunes. Local
+blue+black wake after two seconds commits only the gun's next power revision,
+without a Main request, pairing reset or target power change.
 
 4.12 extends control17 with `[3,gunId,on]` for gun-only power; kind1 remains kit,
 kind2 target. Main and that gun require412. The gun-image/relay `gunOnlyPower412`

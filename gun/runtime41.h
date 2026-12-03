@@ -622,6 +622,17 @@ void publishPower410(uint32_t now){
   Packet report(lasergame::kLowPowerReport410,value);report.term=term;report.inSession(lasergame::kLowPowerScope410|owner);
   fieldConsole.observe({lasergame::Mac(addressSelf),report},now);radio.broadcast(report);
 }
+lasergame::AckCode41 wakeGunFromButtons(){
+  using namespace lasergame;
+  if(!fieldConsole.power410.on)return AckOk41;
+  if(storageGuard().failed||!fieldConsole.power410.valid)return AckStorage41;
+  uint32_t minimum=fieldConsole.power410.ticket;
+  if(game42.localRevision>minimum)minimum=game42.localRevision;
+  if(game42.globalRevision>minimum)minimum=game42.globalRevision;
+  if(minimum>=0xffffff)return AckStorage41;
+  Packet wake(kLowPowerCommand410,(minimum+1)<<8);wake.term=fieldConsole.role.generation;wake.inSession(kLowPowerScope410);
+  return applyGunPower410(wake); // One local guarded commit; no Main request or kit command.
+}
 bool resetGunState49(uint8_t color,uint32_t ticket){
   if(started||!ticket||ticket>lasergame::kRevisionMax42||ticket<=game42.localRevision)return false;
   uint8_t receipt[lasergame::kTargetResetBytes49];for(size_t i=0;i<sizeof(receipt);++i)receipt[i]=EEPROM.read(lasergame::kGunResetOffset49+i);

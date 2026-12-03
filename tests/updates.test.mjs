@@ -21,6 +21,13 @@ test('missing update observations never claim current equipment is disabled or r
   assert.equal(updateAvailability(base),'Ready');
   assert.equal(canUpdate({...base,updateReady:false}),false);
 });
+test('power/cleanup and completed-receiver transitions retain a fresh paused topology',()=>{
+  for(const state of ['stopping-test','power-on','power-off','uploading','verifying']){
+    const job={state,hostPlayer:9,devices:[{kind:'target',id:17,state:'complete'}]};
+    assert.equal(updateMonitoringPaused(job,1000,'UPDATE_PREPARING',1001),true);
+    assert.equal(updateMonitoringPaused(job,1000,'UPDATE_PREPARING',11000),false);
+  }
+});
 test('only active device gets a spinner; success and errors are explicit',()=>{
   assert.equal(updateStatus({state:'queued'},{}).icon,'queued');
   assert.equal(updateStatus({state:'uploading'},{upload:{state:'uploading',progress:43}}).label,'Uploading · 43%');

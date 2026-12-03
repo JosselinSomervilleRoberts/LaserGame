@@ -8,7 +8,7 @@ test('actual upload indicator and LCD progress are bounded and suppress duplicat
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const blink=receiver.slice(receiver.indexOf('inline bool uploadBlink'),receiver.indexOf('inline bool recordFlashResult'));
   const start=gun.indexOf('void showUploadProgress(uint32_t done, uint32_t total) {');
-  const progress=gun.slice(start,gun.indexOf('\nbool handleDisconnectHold()',start));
+  const progress=gun.slice(start,gun.indexOf('\nbool handleWakeHold()',start));
   const fixture=`
 #include <cassert>
 #include <cstdint>

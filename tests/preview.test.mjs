@@ -4,6 +4,7 @@ import {createServer as httpServer} from 'node:http';
 import {createPreviewServer,waitForUsbMain} from '../scripts/preview.mjs';
 import {validateHost} from '../scripts/real-source.mjs';
 import {createDemoSource} from '../web/demo.mjs';
+import {namedCommand,CONTROL_MIME} from '../web/control-wire.mjs';
 const createServer=handler=>httpServer((request,response)=>{if(request.url==='/api/monitor'){response.writeHead(404);response.end('Not found');return;}return handler(request,response);});
 async function listen(t,s){await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>{s.closeAllConnections();return new Promise(r=>s.close(r));});return 'http://127.0.0.1:'+s.address().port;}
 const post=(url,data,headers={})=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1',...headers},body:JSON.stringify(data)});
@@ -106,6 +107,38 @@ test('Main self-update pauses monitor IO and locks connection changes',async t=>
   const unavailable=await fetch(url+'/api/devices');assert.equal(unavailable.status,503);assert.equal((await unavailable.json()).error.code,'MAIN_UPDATING');assert.equal(reads,before);
   for(const path of ['/api/disconnect','/api/connect','/api/control'])assert.equal((await post(url+path,{})).status,409);
   assert.equal(closed,0);
+});
+test('power cleanup and completed-receiver transitions never resume ordinary monitoring mid-batch',async t=>{
+  let active=false,reads=0;
+  const job={state:'power-on',index:0,hostPlayer:5,devices:[{kind:'target',id:17,state:'complete'}]};
+  const usb={port:'mock',request:async path=>{++reads;return {status:path==='/api/session'?202:200,text:JSON.stringify({demo:false,protocol:5,hostPlayer:5,devices:[]})};},close(){}};
+  const updater={active:()=>active,status:()=>job,start:async()=>{active=true;return job;},close(){}};
+  const url=await listen(t,createPreviewServer({listPorts:async()=>[{port:'mock'}],openUsb:()=>usb,makeUpdater:()=>updater}));
+  await post(url+'/api/connect',{transport:'usb',port:'mock',password:'test-password',confirmReset:true});
+  await post(url+'/api/ota/fleet',{confirmed:true,keys:['target:17']});const before=reads;
+  for(const state of ['stopping-test','power-on','power-off','uploading','verifying']){
+    job.state=state;
+    for(let client=0;client<3;++client){const reply=await fetch(url+'/api/devices');assert.equal(reply.status,503);assert.equal((await reply.json()).error.code,'UPDATE_PREPARING');}
+    assert.equal(reads,before,'Ordinary monitor clients must not compete with update-owned reads');
+  }
+  active=false;job.state='complete';assert.equal((await fetch(url+'/api/devices')).status,200);assert.equal(reads,before+1);
+});
+test('a bounded power command holds the route and excludes normal monitoring until its reply',async t=>{
+  let clock=0,reads=0,release;
+  const data={demo:false,protocol:5,controlVersion:4,firmware:'4.12',hostPlayer:5,mainPlayer:5,mainTerm:7,mainReady:true,
+    arena:{teamPolicy:'all-teams',names:Array(15).fill('PLAYER'),teams:Array(16).fill({})},devices:[]};
+  const usb={port:'mock',close(){},request:async path=>{
+    if(path==='/api/command')return new Promise(resolve=>{release=()=>resolve({status:200,text:JSON.stringify({version:4,status:200,code:0,requestId:73,revision:71})});});
+    ++reads;return {status:200,text:JSON.stringify(data)};
+  }};
+  const url=await listen(t,createPreviewServer({now:()=>clock,listPorts:async()=>[{port:'mock'}],openUsb:()=>usb}));
+  await post(url+'/api/connect',{transport:'usb',port:'mock',password:'test-password',confirmReset:true});
+  const before=reads,command=namedCommand('lowPower',{version:4,mainPlayer:5,mainTerm:7,enabled:true,requestId:73});
+  const pending=fetch(url+'/api/command',{method:'POST',headers:{'X-LaserGame-Control':'1','Content-Type':CONTROL_MIME},body:command});
+  for(let n=0;n<100&&!release;++n)await new Promise(resolve=>setImmediate(resolve));assert.ok(release);
+  clock=6000;assert.equal((await(await fetch(url+'/api/source')).json()).status,'connected');
+  const blocked=await fetch(url+'/api/devices');assert.equal(blocked.status,503);assert.equal((await blocked.json()).error.code,'BUSY');assert.equal(reads,before);
+  release();assert.equal((await pending).status,200);assert.equal((await fetch(url+'/api/devices')).status,200);assert.equal(reads,before+1);
 });
 test('cancelled USB discovery never sends a Main promotion',async t=>{
   let discover,started;const observed=[],ready=new Promise(resolve=>started=resolve);

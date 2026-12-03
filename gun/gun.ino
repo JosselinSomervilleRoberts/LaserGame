@@ -43,7 +43,7 @@ static_assert(kNecTick == lasergame::kIrPulseUs44 && kNecHdrMark == 8960 &&
                   kNecMinGap == 22400 && lasergame::kIrCommandUs44 + 12000 == lasergame::kFireFloorMs42 * 1000u,
               "Recheck the firing floor against the installed NEC implementation");
 
-const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412 otaLifecycleV1";
+const char imageIdentity[] PROGMEM = "LaserGame gun " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 healthScope49 dispatchMemory49 kitControls49 mainLease410 lowPowerControl410 metadataReconcile410 deviceTools411 testMode411 gunOnlyPower412 otaLifecycleV1 localWakeV1";
 
 // PINS DEFINITION
 const uint8_t kIrLed = 12;             // D6
@@ -1355,7 +1355,7 @@ void verifierConnexion() {
   if(!networkRoutes.scanning&&lasergame::elapsed(now,radio.tunedAt,1500))
     commitMainLease410(mainLease410.tick(player,fieldConsole.role,now,mainFrozen410(now)),now);
   networkRoutes.service(radio, fieldConsole.role,
-                        started || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended) ||
+                        fieldConsole.power410.on || started || (fieldConsole.descriptor42.valid() && !fieldConsole.descriptor42.ended) ||
                             fieldConsole.fleet.runningMatch(now) || connection.pairing ||
                             (fieldConsole.relayToken && fieldConsole.relayState < 4) ||
                             fieldConsole.cache.busy(),mainLease410.selfReady(player,fieldConsole.role));
@@ -1729,6 +1729,18 @@ void showUploadProgress(uint32_t done, uint32_t total) {
   snprintf(title, sizeof(title), "Updating %3u%%", unsigned(percent));
   drawHold(title, lasergame::lcdProgress41(done, total), false);
 }
+bool handleWakeHold(){
+  static lasergame::WakeHold hold;
+  const bool asleep=fieldConsole.power410.on,blue=blueButtonPressed(),black=!digitalRead(buttons[2]);
+  if(hold.poll(asleep,blue,black,millis())){
+    const auto code=wakeGunFromButtons();
+    if(code==lasergame::AckOk41){display41.closeMenu();needRefreshAll=true;}
+    else error41(F("Wake failed"),F("Release/retry"),lasergame::storageGuard().failed);
+  }
+  const bool consumed=asleep||hold.consumed();
+  if(consumed){buttonStates[0]=blue;buttonStates[3]=black;}
+  return consumed;
+}
 bool handleDisconnectHold() {
   const uint32_t now = millis();
   const bool blue = blueButtonPressed(), red = !digitalRead(buttons[1]),
@@ -2084,7 +2096,7 @@ void loop() {
     delay(1);
     return;
   }
-  if (handleDisconnectHold() || handleMainControls()) {
+  if (handleWakeHold() || handleDisconnectHold() || handleMainControls()) {
     triggerGate42.block();
     digitalWrite(laser, LOW);
     serviceSound41();

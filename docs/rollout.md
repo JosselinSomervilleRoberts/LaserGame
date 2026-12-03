@@ -1,5 +1,37 @@
 # Deployment checks
 
+## Update settlement / physical gun wake prepared · 2026-12-03
+
+Job676077429 verified Target4, then failed in power restoration. Ordinary laptop
+monitoring had resumed during power checks and completed-receiver transitions,
+competing with the updater's full-feed reads. Monitoring now stays paused through
+the whole batch, including power cleanup, and during bounded commands. A pending
+command holds its transport route, not score freshness. Ordinary reconnection
+is not pinned to the obsolete recovery generation16; controls/jobs retain exact
+captured Main scope. Main9 was subsequently observed at generation26.
+
+Main9's verified4.12 update1841939050 restored direct visibility of Targets1–7:
+its older410 decoder rejected their new test/idle-color status bits, while paired
+targets could remain visible through older gun reports. Missing metadata remains
+unknown, not fabricated capability or identity. No kit reset was used.
+
+Gun standby now fixes the arena channel and keeps Wi-Fi/API serviced. Holding
+blue+black for2 seconds locally journals only that gun's next power revision;
+it needs no Main reply and consumes the hold until release, without opening a
+menu or waking targets. Delayed old sleep commands cannot overwrite it.
+Prepared Gun412 is621248 bytes, fixed DRAM52804/57344, SHA256
+`a45f7a86898dbb11df18dea1894ab51c3518949f23e739a24734540cf3a7a9f8`.
+Target image remains413232 bytes/SHA256
+`97596de602f5a71394596b8c52442ae44d164ca134dbfa2e822f6d4443ae29c5`.
+All five builds and focused power/monitoring/wake regressions passed. The native
+TCP test uses an enum constant so the no-PIO host model also builds under clang.
+Physical button acceptance and the complete fleet rollout remain separate checks.
+
+Android1.26/code27 passes native tests/lint/assembly and the14-asset import closure;
+the signing certificate is unchanged. [LaserGame-1.26.apk](https://drive.google.com/file/d/1wkqG9nUWFZA-3B6qsWVrgm1F7i3EjzFB/view?usp=drivesdk)
+is256386 bytes, SHA256`361f7891afa507770d7ae340002349f0a9228411dcf842cc34528c91ee5742c5`;
+uploaded/downloaded bytes match. macOS1.13 is reinstalled with verified signature.
+
 ## 4.12 OTA lifecycle hotfix prepared · 2026-12-03
 
 The pinned server disables the native client timeout before responding, after

@@ -2,6 +2,58 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+test('two-second blue/black wake is wrap-safe, one-shot and consumes the hold until release',()=>{
+ compile('test_wake_hold',`
+#include <cassert>
+#include <initializer_list>
+#include "power_policy.h"
+int main(){for(uint32_t start:{100u,UINT32_MAX-1000u}){
+ lasergame::WakeHold h;assert(!h.poll(false,true,true,start)&&!h.consumed());
+ assert(!h.poll(true,true,false,start)&&!h.consumed());assert(!h.poll(true,false,true,start)&&!h.consumed());
+ assert(!h.poll(true,true,true,start)&&h.consumed());assert(!h.poll(true,true,true,start+1999));
+ assert(h.poll(true,true,true,start+2000));assert(!h.poll(true,true,true,start+2001));
+ assert(!h.poll(false,true,true,start+6000)&&h.consumed());
+ assert(!h.poll(false,true,false,start+6001)&&!h.consumed());
+ assert(!h.poll(false,true,true,start+6002)&&!h.consumed());
+}}
+`);
+});
+test('physical wake journals only the gun, needs no Main reply and rejects stale sleep afterwards',()=>{
+ const runtime=readFileSync('gun/runtime41.h','utf8');
+ compile('test_local_wake',`
+#include <cassert>
+#include <cstring>
+#include "kit_control49.h"
+using namespace lasergame;
+bool started=false,okay=true;unsigned commits=0,hardware=0;
+uint32_t millis(){return 1000;}
+struct Guard{bool failed=false;};namespace lasergame{Guard& storageGuard(){static Guard g;return g;}bool commitStorage(){++commits;storageGuard().failed=!okay;return okay;}}
+struct{uint8_t bytes[1152]={};uint8_t read(size_t i){return bytes[i];}void write(size_t i,uint8_t v){bytes[i]=v;}uint8_t* getDataPtr(){return bytes;}size_t length(){return sizeof(bytes);}}EEPROM;
+struct{bool pairing=false,pairRequested=false;}connection;
+struct{uint32_t localRevision=150,globalRevision=200;bool encode(uint8_t*,size_t,uint32_t){return true;}}game42;
+struct{MainRole role;LowPowerState410 power410;uint32_t powerExpected410=0;struct{bool ended=true;bool valid(){return false;}}descriptor42;}fieldConsole;
+void gunPowerHardware410(){++hardware;}
+${block(runtime,'lasergame::AckCode41 applyGunPower410(')}
+${block(runtime,'lasergame::AckCode41 wakeGunFromButtons(')}
+void setup(){storageGuard().failed=false;commits=hardware=0;fieldConsole.role.id=9;fieldConsole.role.generation=16;
+ fieldConsole.power410.valid=true;fieldConsole.power410.main=9;fieldConsole.power410.generation=16;fieldConsole.power410.ticket=100;fieldConsole.power410.on=true;
+ uint8_t receipt[20];fieldConsole.power410.encode(receipt);memcpy(EEPROM.bytes+kGunPowerOffset410,receipt,20);
+ memset(EEPROM.bytes+12,42,12);game42.localRevision=150;game42.globalRevision=200;}
+int main(){setup();assert(wakeGunFromButtons()==AckOk41&&commits==1&&hardware==1&&!fieldConsole.power410.on);
+ assert(fieldConsole.power410.ticket==201&&game42.localRevision==201&&fieldConsole.role.id==9&&fieldConsole.role.generation==16);
+ for(unsigned i=12;i<24;++i)assert(EEPROM.bytes[i]==42);
+ LowPowerState410 stored;assert(stored.decode(EEPROM.bytes+kGunPowerOffset410)&&!stored.on);
+ Packet old(kLowPowerCommand410,(100u<<8)|1);old.term=16;old.inSession(kLowPowerScope410);
+ assert(applyGunPower410(old)==AckConflict41&&commits==1&&hardware==1);
+ assert(wakeGunFromButtons()==AckOk41&&commits==1);
+ setup();okay=false;assert(wakeGunFromButtons()==AckStorage41&&commits==1&&!hardware&&fieldConsole.power410.on);
+ assert(wakeGunFromButtons()==AckStorage41&&commits==1);
+}
+`);
+ const gun=readFileSync('gun/gun.ino','utf8');
+ assert.match(gun,/networkRoutes\.service\(radio, fieldConsole\.role,\s*fieldConsole\.power410\.on \|\| started/);
+ const wake=block(gun,'bool handleWakeHold()');assert.match(wake,/blueButtonPressed\(\)/);assert.doesNotMatch(wake,/analogRead|radio\.send|requestPacked/);
+});
 function compile(name,input){mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/'+name,'-'],{input});execFileSync('.build/'+name);}
 function block(source,marker){const start=source.indexOf(marker);assert(start>=0);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}throw new Error(marker);}
 test('sleeping paired targets report independently when a normal-power gun cannot relay their status',()=>{

@@ -13,6 +13,17 @@ constexpr uint32_t kLowPowerHeartbeat410=2500,kLowPowerTimeout410=8000,
                    kLowPowerPresence410=3000,kLowPowerHealth410=30000;
 static_assert(kArenaBeaconMs >= 100&&kArenaBeaconMs<=60000, "ESP8266 beacon interval range");
 static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeout or team indicators");
+struct WakeHold {
+  uint32_t started=0;bool holding=false,fired=false;
+  bool poll(bool asleep,bool blue,bool black,uint32_t now){
+    if(!blue||!black){holding=fired=false;return false;}
+    if(!asleep||fired)return false;
+    if(!holding){holding=true;started=now;}
+    if(uint32_t(now-started)<2000)return false;
+    fired=true;return true;
+  }
+  bool consumed()const{return holding||fired;}
+};
 struct DispatchReadFence49 {
   uint32_t at=0;bool waiting=false;
   void busy(uint32_t now){at=now;waiting=true;}

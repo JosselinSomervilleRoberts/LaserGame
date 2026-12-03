@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.12, Android console 1.25 and macOS shell 1.13. Deployment and
+Current code is firmware 4.12, Android console 1.26 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -138,6 +138,10 @@ operation is partial, explicitly use Off again to repair unavailable reports;
 unknown state never counts as Off. During OTA, fast blue blinking takes priority
 over the steady low-power indicator. Sleeping targets remain connected, but the
 kit is not play-ready. The gun shows STBY rather than DECO for a sleeping peer.
+Hold blue+black for two seconds while a gun sleeps to wake only that gun.
+The wake is journalled locally, works without Main and consumes the buttons until
+release; it does not open a menu or wake targets. Gun standby keeps the arena
+channel and services Wi-Fi/API, with no idle scan/retune while asleep.
 Sleeping targets report directly to Main,
 so a normal-power owner gun cannot hide them from monitoring.
 

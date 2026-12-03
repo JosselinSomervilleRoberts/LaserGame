@@ -1,6 +1,6 @@
 export const deviceKey=device=>device.kind+':'+device.id;
 export function freshUpdateJob(job,receivedAt,now=Date.now()){
-  return Number.isFinite(receivedAt)&&Number.isFinite(now)&&now>=receivedAt&&now-receivedAt<10000&&['caching','preparing','waiting','uploading','verifying','restarting'].includes(job?.state);
+  return Number.isFinite(receivedAt)&&Number.isFinite(now)&&now>=receivedAt&&now-receivedAt<10000&&['caching','preparing','waiting','uploading','verifying','restarting','stopping-test','power-on','power-off'].includes(job?.state);
 }
 export function activeUpdateDevices(job,receivedAt,now=Date.now()){
   if(!freshUpdateJob(job,receivedAt,now))return [];
@@ -10,7 +10,7 @@ export function activeUpdateDevices(job,receivedAt,now=Date.now()){
 }
 export function updateMonitoringPaused(job,receivedAt,errorCode,now=Date.now()){
   if(!freshUpdateJob(job,receivedAt,now)||!Number.isInteger(job.hostPlayer)||job.hostPlayer<1||job.hostPlayer>15)return false;
-  return job.state==='caching'||job.state==='preparing'||job.state==='waiting'||activeUpdateDevices(job,receivedAt,now).some(d=>['uploading','verifying','restarting'].includes(d.state)&&(d.kind==='gun'&&d.id===job.hostPlayer?errorCode==='MAIN_UPDATING':['RECEIVER_UPDATING','UPDATE_PREPARING'].includes(errorCode)));
+  return errorCode==='UPDATE_PREPARING'||job.state==='caching'||job.state==='preparing'||job.state==='waiting'||activeUpdateDevices(job,receivedAt,now).some(d=>['uploading','verifying','restarting'].includes(d.state)&&(d.kind==='gun'&&d.id===job.hostPlayer?errorCode==='MAIN_UPDATING':['RECEIVER_UPDATING','UPDATE_PREPARING'].includes(errorCode)));
 }
 export function updateStatus(device,job){
   const labels={queued:'Queued',preparing:'Preparing',waiting:'Waiting for receiver',uploading:'Uploading',verifying:'Verifying',restarting:'Reconnecting',complete:'Updated',skipped:'Already current',failed:'Not confirmed',cancelled:'Not started',simulated:'Demo preview'};

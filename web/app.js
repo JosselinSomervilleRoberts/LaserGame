@@ -927,11 +927,11 @@ async function poll() {
         return {...d,age:Math.floor(reportAge/1000),online:!!d.online&&fresh,statusFresh:d.statusFresh!==false&&fresh,scoreFresh:false};
       });
     } else devices=devices.map(d=>({...d,online:false,statusFresh:false,scoreFresh:false}));
-    byId('feed').textContent=feedDelayed?'Real · feed delayed':'Real · unavailable';
-    byId('feedDot').className='status-dot '+(feedDelayed?'warn':'off');
+    byId('feed').textContent=error.code==='BUSY'?'Real · applying command':feedDelayed?'Real · feed delayed':'Real · unavailable';
+    byId('feedDot').className='status-dot '+(error.code==='BUSY'||feedDelayed?'warn':'off');
     if(isPreview&&mode==='real')byId('realConnect').hidden=false;
     byId('connectionStatus').textContent=feedDelayed?'Feed delayed · last report '+Math.floor(age/1000)+'s ago. Controls paused.':error.message;
-    if(mode==='real'&&!feedDelayed){byId('hostLabel').textContent='Not connected';byId('hostMode').textContent='Real API unavailable';}
+    if(mode==='real'&&!feedDelayed&&error.code!=='BUSY'){byId('hostLabel').textContent='Not connected';byId('hostMode').textContent='Real API unavailable';}
     if(pending&&Date.now()>pending.until){byId('notice').textContent=actionTimeoutMessage(pending);pending=null;}
     render();
   } finally {if(epoch===generation)pollTimer=setTimeout(poll,1000);}

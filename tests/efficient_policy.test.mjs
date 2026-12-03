@@ -23,7 +23,7 @@ test('server response timeout reset cannot retain stalled OTA/status requests ac
 #include <initializer_list>
 #include "power_policy.h"
 uint32_t now=0;uint32_t millis(){return now;}
-struct tcp_pcb{};constexpr int ERR_OK=0;
+struct tcp_pcb{};enum{ERR_OK=0};
 #define ASYNC_TCP_DEBUG(...)
 struct ACErrorTracker{void setCloseError(int){}};
 struct AsyncClient;
