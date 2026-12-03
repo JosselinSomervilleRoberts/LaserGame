@@ -26,22 +26,22 @@ test('actual unsafe path rejects pulse noise and accepts only fresh shot-shaped 
 #include "connection.h"
 #include "hits.h"
 #include "ir14.h"
-#include "test_mode411.h"
+#include "test_mode.h"
 using namespace lasergame;
 constexpr uint16_t kStartOffset=1,kRawTick=2,kNecHdrMark=8960,kNecHdrSpace=4480,kNecBitMark=560,kNecOneSpace=1680,kNecZeroSpace=560;
 struct decode_results{uint16_t* rawbuf=nullptr;uint16_t rawlen=0;bool overflow=false,repeat=false;};decode_results results;
 uint16_t pulses[33]={};uint16_t length=32;bool available=false,decoded=false,overflow=false,repeat=false,collectingNext=false;unsigned resumes=0;
 struct IRrecv{uint8_t getTolerance(){return 35;}bool matchMark(uint16_t ticks,uint32_t wanted,uint8_t,uint16_t){return ticks*2>=wanted*65/100&&ticks*2<=wanted*135/100;}bool matchSpace(uint16_t ticks,uint32_t wanted,uint8_t t,uint16_t d){return matchMark(ticks,wanted,t,d);}bool decode(decode_results* r){if(!available)return false;r->rawbuf=pulses;r->rawlen=length;r->overflow=overflow;r->repeat=repeat;resume();collectingNext=true;return decoded;}void resume(){resumes++;available=false;collectingNext=false;}}irrecv;
 namespace lasergame{
- ${body(reader,'inline bool readIrFrame49(')}
- ${body(reader,'inline bool unsafeIrShape49(')}
- ${body(reader,'class UnsafeIrConfirm49')};
- bool decodeIrCapture44(IRrecv&,const decode_results&,Shot&,uint32_t&,bool,uint8_t){return false;}
+ ${body(reader,'inline bool readIrFrame(')}
+ ${body(reader,'inline bool unsafeIrShape(')}
+ ${body(reader,'class UnsafeIrConfirm')};
+ bool decodeIrCapture(IRrecv&,const decode_results&,Shot&,uint32_t&,bool,uint8_t){return false;}
 }
 struct{void tune(uint8_t){}}radio;
-TargetConnection connection;HitDelivery hitDelivery;UnsafeIrConfirm49 unsafeConfirm49;bool hadHit=false;uint32_t lastHit=0;
-TestModeRuntime411 test411;
-bool targetTestMode411(){return false;}void handleTestIr411(uint32_t){assert(false);}
+TargetConnection connection;HitDelivery hitDelivery;UnsafeIrConfirm unsafeConfirm;bool hadHit=false;uint32_t lastHit=0;
+TestModeRuntime testController;
+bool targetTestMode(){return false;}void handleTestIr(uint32_t){assert(false);}
 ${body(source,'void handleIr(')}
 int main(){connection.gun=gunMac(1);connection.preparedToken=7;connection.online=true;connection.match=42;connection.state=targetState(0,true,true,true,true,0,false,true);
  pulses[1]=4480;pulses[2]=2240;const uint16_t frame=encodeIr14(false,2,7)^1; // Corrupt CRC, real shot envelope.
@@ -49,7 +49,7 @@ int main(){connection.gun=gunMac(1);connection.preparedToken=7;connection.online
  length=2;available=true;handleIr(1000);assert(!hitDelivery.pending);length=32;repeat=true;available=true;handleIr(1000);assert(!hitDelivery.pending);repeat=false;
  overflow=true;available=true;handleIr(1000);assert(!hitDelivery.pending);overflow=false;
  available=true;handleIr(1000);assert(hitDelivery.pending&&hitDelivery.unsafe&&hitDelivery.value==1&&hitDelivery.match==42&&collectingNext);
- Outbox out;hitDelivery.tick(gunMac(1),out,1000);assert(out.count==1&&out.items[0].packet.idMessage==UnsafeHit46&&out.items[0].packet.session()==42);
+ Outbox out;hitDelivery.tick(gunMac(1),out,1000);assert(out.count==1&&out.items[0].packet.idMessage==UnsafeHit&&out.items[0].packet.session()==42);
  hitDelivery.acknowledge(1,hitDelivery.sequence);const unsigned armed=resumes;handleIr(1001);assert(!hitDelivery.pending&&resumes==armed&&collectingNext); // No fresh capture, no stale replay or extra rearm.
  available=true;handleIr(1599);assert(!hitDelivery.pending);available=true;handleIr(1600);assert(hitDelivery.pending);hitDelivery.acknowledge(1,hitDelivery.sequence);
  connection.state&=~(1u<<17);available=true;handleIr(2300);assert(!hitDelivery.pending); // Normal mode still rejects this malformed capture.

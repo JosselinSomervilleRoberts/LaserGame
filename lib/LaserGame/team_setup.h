@@ -3,40 +3,40 @@
 #include "radio_reports.h"
 
 namespace lasergame {
-constexpr uint8_t kPolicyMarker43 = 0x80;
-constexpr uint32_t kTicketMax43 = 0xffffff;
-constexpr uint16_t kSetupMask48=uint16_t((1u<<kPlayers)-1u);
-inline bool verifiedSelfJob43(bool sameHost, bool selfMain, uint32_t token, uint32_t reported,
+constexpr uint8_t kPolicyMarker = 0x80;
+constexpr uint32_t kTicketMax = 0xffffff;
+constexpr uint16_t kSetupMask=uint16_t((1u<<kPlayers)-1u);
+inline bool verifiedSelfJob(bool sameHost, bool selfMain, uint32_t token, uint32_t reported,
                               uint32_t before, uint32_t after, bool migrated) {
   return sameHost && selfMain && token && token == reported &&
          (before == after || (migrated && before < UINT32_MAX && after == before + 1));
 }
-enum SetupError43 : uint8_t {
-  SetupNone43 = 0,
-  SetupTimeout43 = 1,
-  SetupChanged43 = 2,
-  SetupStorage43 = 3,
-  SetupRejected43 = 4,
-  SetupInterrupted43 = 5,
-  SetupUnavailable43 = 6
+enum SetupError : uint8_t {
+  SetupNone = 0,
+  SetupTimeout = 1,
+  SetupChanged = 2,
+  SetupStorage = 3,
+  SetupRejected = 4,
+  SetupInterrupted = 5,
+  SetupUnavailable = 6
 };
-struct SetupState43 {
+struct SetupState {
   bool known = false, busy = false, failed = false;
   uint8_t errorCode = 0;
   uint16_t mask = 0;
   uint32_t requestId = 0, at = 0;
   bool valid() const {
-    if (mask & ~kSetupMask48 || errorCode > 6 || (busy && failed)) return false;
+    if (mask & ~kSetupMask || errorCode > 6 || (busy && failed)) return false;
     if (!known) return !busy && !failed && !errorCode && !mask && !requestId;
     return busy     ? !errorCode && mask && requestId
            : failed ? errorCode && mask && requestId
                     : !errorCode && !mask;
   }
   bool decode(const Packet& packet, uint32_t now) {
-    if (packet.idMessage != SetupReport43 || packet.reserved[0] != 5 ||
+    if (packet.idMessage != SetupReport || packet.reserved[0] != 5 ||
         !(packet.value & 0x80000000u) || (packet.value & 0x40000000u))
       return false;
-    SetupState43 next;
+    SetupState next;
     next.known = true;
     next.mask = packet.value & 511;
     next.busy = packet.value & 512;
@@ -50,31 +50,31 @@ struct SetupState43 {
   }
   Packet packet(uint32_t generation) const {
     if (!known || !valid() || !generation || (mask&~uint16_t(511))) return Packet();
-    Packet out(SetupReport43, 0x80000000u | mask | (busy ? 512u : 0) | (failed ? 1024u : 0) |
+    Packet out(SetupReport, 0x80000000u | mask | (busy ? 512u : 0) | (failed ? 1024u : 0) |
                                   (uint32_t(errorCode) << 11) | ((requestId >> 16) << 14));
     out.term = generation;
     out.inSession(uint16_t(requestId));
     return out;
   }
-  bool decode48(const RadioReport47& report,uint32_t now){
-    if(report.packet.idMessage!=kSetupReport48||!validReport47(report))return false;
-    SetupState43 next;next.known=true;next.mask=report.packet.value&kSetupMask48;
+  bool decode48(const RadioReport& report,uint32_t now){
+    if(report.packet.idMessage!=kSetupReport||!validReport(report))return false;
+    SetupState next;next.known=true;next.mask=report.packet.value&kSetupMask;
     next.busy=report.packet.value&(1u<<15);next.failed=report.packet.value&(1u<<16);
     next.errorCode=(report.packet.value>>17)&7;next.requestId=profileRead32(report.extra);next.at=now;
     if(!next.valid())return false;*this=next;return true;
   }
-  RadioReport47 report48(uint32_t generation)const{
-    RadioReport47 out;if(!known||!valid()||!generation)return out;
-    out.packet=Packet(kSetupReport48,0x80000000u|mask|(uint32_t(busy)<<15)|(uint32_t(failed)<<16)|(uint32_t(errorCode)<<17));
+  RadioReport report48(uint32_t generation)const{
+    RadioReport out;if(!known||!valid()||!generation)return out;
+    out.packet=Packet(kSetupReport,0x80000000u|mask|(uint32_t(busy)<<15)|(uint32_t(failed)<<16)|(uint32_t(errorCode)<<17));
     out.packet.term=generation;out.packet.inSession(uint16_t(requestId));profileWrite32(out.extra,requestId);return out;
   }
 };
-struct SetupJournal43 {
+struct SetupJournal {
   uint32_t issued = 0, requestId = 0;
   uint16_t mask = 0;
   uint8_t phase = 0, errorCode = 0;
   bool valid() const {
-    return issued <= kTicketMax43 && !(mask & ~kSetupMask48) && phase <= 4 && errorCode <= 6 &&
+    return issued <= kTicketMax && !(mask & ~kSetupMask) && phase <= 4 && errorCode <= 6 &&
            (phase == 0 || phase == 4 ? !requestId && !mask && !errorCode
             : phase == 1             ? requestId && mask && !errorCode
             : phase == 2             ? requestId && !mask && !errorCode
@@ -82,7 +82,7 @@ struct SetupJournal43 {
   }
   bool reserve(uint32_t minimum, uint32_t& ticket) {
     const uint32_t top = issued > minimum ? issued : minimum;
-    if (top >= kTicketMax43) return false;
+    if (top >= kTicketMax) return false;
     issued = ticket = top + 1;
     return true;
   }
@@ -95,15 +95,15 @@ struct SetupJournal43 {
     profileWrite16(b + 12, mask);
     b[14] = phase;
     b[15] = errorCode;
-    profileWrite32(b + 16, profileCrc41(b, 16));
+    profileWrite32(b + 16, profileCrc(b, 16));
     memcpy(data + 748, b, 20);
     return true;
   }
   bool decode(const uint8_t* data, size_t size) {
     if (!data || size < 768) return false;
     const uint8_t* b = data + 748;
-    if (memcmp(b, "SF43", 4) || profileRead32(b + 16) != profileCrc41(b, 16)) return false;
-    SetupJournal43 next;
+    if (memcmp(b, "SF43", 4) || profileRead32(b + 16) != profileCrc(b, 16)) return false;
+    SetupJournal next;
     next.issued = profileRead32(b + 4);
     next.requestId = profileRead32(b + 8);
     next.mask = profileRead16(b + 12);
@@ -114,28 +114,28 @@ struct SetupJournal43 {
     return true;
   }
 };
-inline bool validFfa43(const uint8_t* bytes, size_t size, uint16_t& mask) {
+inline bool validFfa(const uint8_t* bytes, size_t size, uint16_t& mask) {
   if (!bytes || size != size_t(kPlayers)+2) return false;
   mask = profileRead16(bytes);
-  return validTeamAssignments48(mask,bytes+2,true);
+  return validTeamAssignments(mask,bytes+2,true);
 }
-class TeamSetup43 {
+class TeamSetup {
  public:
-  SetupState43 state;
+  SetupState state;
   uint8_t main = 0;
   uint32_t generation = 0, catalogRevision = 0, ticket = 0;
   bool begin(uint8_t owner, uint32_t term, uint32_t revision, uint32_t request, uint16_t pending,
              const uint8_t* desired, uint32_t reserved, uint32_t now) {
-    if (state.busy || !validPlayer48(owner) || !term || !revision || !request || !pending ||
-        (pending & ~kSetupMask48) || !reserved || reserved > kTicketMax43 || !desired)
+    if (state.busy || !validPlayer(owner) || !term || !revision || !request || !pending ||
+        (pending & ~kSetupMask) || !reserved || reserved > kTicketMax || !desired)
       return false;
-    if(!validTeamAssignments48(pending,desired,false))return false;
+    if(!validTeamAssignments(pending,desired,false))return false;
     main = owner;
     generation = term;
     catalogRevision = revision;
     ticket = reserved;
     memcpy(teams, desired, kPlayers);
-    state = SetupState43();
+    state = SetupState();
     state.known = state.busy = true;
     state.mask = pending;
     state.requestId = request;
@@ -155,11 +155,11 @@ class TeamSetup43 {
             Packet& packet) {
     if (!state.busy) return false;
     if (owner != main || term != generation || revision != catalogRevision) {
-      fail(SetupChanged43);
+      fail(SetupChanged);
       return false;
     }
     if (elapsed(now, state.at, 20000)) {
-      fail(SetupTimeout43);
+      fail(SetupTimeout);
       return false;
     }
     while (slot < kPlayers && !(state.mask & (1u << slot))) ++slot;
@@ -168,7 +168,7 @@ class TeamSetup43 {
       return false;
     }
     if (sent && elapsed(now, first, 2000)) {
-      fail(SetupTimeout43);
+      fail(SetupTimeout);
       return false;
     }
     if (attempts >= 3 || (sent && !elapsed(now, last, 500))) return false;
@@ -179,21 +179,21 @@ class TeamSetup43 {
     last = now;
     ++attempts;
     receiver = gunMac(slot + 1);
-    packet = Packet(TeamAssign43, (ticket << 8) | kPolicyMarker43 | teams[slot]);
+    packet = Packet(TeamAssign, (ticket << 8) | kPolicyMarker | teams[slot]);
     packet.term = generation;
     return true;
   }
   bool acknowledge(const Mac& from, const Packet& packet, uint32_t now) {
     if (!state.busy || slot >= kPlayers || !sent || elapsed(now, state.at, 20000) ||
-        elapsed(now, first, 2000) || from != gunMac(slot + 1) || packet.idMessage != TeamAck43 ||
+        elapsed(now, first, 2000) || from != gunMac(slot + 1) || packet.idMessage != TeamAck ||
         packet.reserved[0] != 5 || packet.term != generation || packet.session() ||
-        packet.value >> 8 != ticket || !(packet.value & kPolicyMarker43) ||
+        packet.value >> 8 != ticket || !(packet.value & kPolicyMarker) ||
         uint8_t(packet.value & 15) != teams[slot])
       return false;
     const uint8_t status = (packet.value >> 4) & 7;
     if (status > 4) return false;
     if (status) {
-      fail(status == 3 ? SetupStorage43 : SetupRejected43);
+      fail(status == 3 ? SetupStorage : SetupRejected);
       return true;
     }
     state.mask &= ~uint16_t(1u << slot);

@@ -6,20 +6,20 @@ import {execFileSync} from 'node:child_process';
 test('standby followers do not self-elect, still follow fresh authority, and can elect after wake',()=>{
   mkdirSync('.build',{recursive:true});
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-Ilib/LaserGame','-o','.build/test_standby_election','-'],{input:`
-#include "main_lease410.h"
+#include "main_lease.h"
 #include <cassert>
 using namespace lasergame;
 int main(){
- MainRole role;role.id=7;role.generation=10;MainLease410 lease;lease.begin(role,0);
- Packet claim(MainClaim,7);claim.term=10;claim.inSession(kMainLeaseTag410|kMainMature410);
- assert(lease.claim(gunMac(7),claim,1,role,100,false)==MainLease410::None);
+ MainRole role;role.id=7;role.generation=10;MainLease lease;lease.begin(role,0);
+ Packet claim(MainClaim,7);claim.term=10;claim.inSession(kMainLeaseTag|kMainMature);
+ assert(lease.claim(gunMac(7),claim,1,role,100,false)==MainLease::None);
  assert(mainElectionBlocked(false,true,1,role));
- assert(lease.tick(1,role,12000,mainElectionBlocked(false,true,1,role))==MainLease410::None);
+ assert(lease.tick(1,role,12000,mainElectionBlocked(false,true,1,role))==MainLease::None);
  assert(role.id==7&&role.generation==10);
- claim.term=11;assert(lease.claim(gunMac(7),claim,1,role,12001,false)==MainLease410::Follow);
+ claim.term=11;assert(lease.claim(gunMac(7),claim,1,role,12001,false)==MainLease::Follow);
  role.dirty=false;assert(role.id==7&&role.generation==11);
- assert(lease.tick(1,role,24000,mainElectionBlocked(false,true,1,role))==MainLease410::None);
- assert(lease.tick(1,role,24000,mainElectionBlocked(false,false,1,role))==MainLease410::Renew);
+ assert(lease.tick(1,role,24000,mainElectionBlocked(false,true,1,role))==MainLease::None);
+ assert(lease.tick(1,role,24000,mainElectionBlocked(false,false,1,role))==MainLease::Renew);
  assert(role.id==1&&role.generation==12);
  assert(!mainElectionBlocked(false,true,1,role)); // Already-owned Main remains available in standby.
  assert(mainElectionBlocked(true,false,1,role)); // Active-game/OTA fences are unchanged.
@@ -27,9 +27,9 @@ int main(){
 `});execFileSync('.build/test_standby_election');
   const gun=readFileSync('gun/gun.ino','utf8');
   assert.match(gun,/mainLease410\.tick\(player,fieldConsole\.role,now,lasergame::mainElectionBlocked/);
-  assert.match(gun,/mainLease410\.claim\(event\.from,event\.packet,player,fieldConsole\.role,now,mainFrozen410\(now\)\)/);
+  assert.match(gun,/mainLease410\.claim\(event\.from,event\.packet,player,fieldConsole\.role,now,mainFrozen\(now\)\)/);
   const routing=/networkRoutes\.service\(radio, fieldConsole\.role,[\s\S]*?mainLease410\.selfReady\(player,fieldConsole\.role\)\);/.exec(gun)?.[0];
-  assert.ok(routing);assert.match(routing,/power410\.on/);assert.match(routing,/started/);assert.match(routing,/descriptor42\.ended/);assert.match(routing,/homeJobs\.busy/);
+  assert.ok(routing);assert.match(routing,/lowPowerState\.on/);assert.match(routing,/started/);assert.match(routing,/gameDescriptor\.ended/);assert.match(routing,/homeJobs\.busy/);
 });
 test('a former Main releases home access without scanning, changing channel or repeatedly disconnecting',()=>{
   const header=readFileSync('lib/LaserGame/network_routes.h','utf8');

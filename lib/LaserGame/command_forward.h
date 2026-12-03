@@ -2,10 +2,10 @@
 #include "control_wire.h"
 #include "protocol.h"
 namespace lasergame {
-constexpr uint8_t kForwardBegin41 = 110, kForwardChunk41 = 111, kForwardCommit41 = 112,
-                  kForwardAck41 = 113, kForwardRevision41 = 114;
-constexpr size_t kForwardBytes41 = kCommandBufferBytes48;
-class CommandReceiver41 {
+constexpr uint8_t kForwardBegin = 110, kForwardChunk = 111, kForwardCommit = 112,
+                  kForwardAck = 113, kForwardRevision = 114;
+constexpr size_t kForwardBytes = kCommandBufferBytes;
+class CommandReceiver {
   // A ready buffer stays pinned until the owner consumes/cancels it. Source or
   // Main-generation changes cannot complete an older partial transaction.
  public:
@@ -31,8 +31,8 @@ class CommandReceiver41 {
     if (!generation || !isGun(source) || packet.reserved[0] != kProtocolVersion ||
         packet.term != generation)
       return false;
-    if (packet.idMessage == kForwardBegin41) {
-      if (!packet.value || packet.session() < 20 || packet.session() > kForwardBytes41)
+    if (packet.idMessage == kForwardBegin) {
+      if (!packet.value || packet.session() < 20 || packet.session() > kForwardBytes)
         return false;
       if (active && from == source && request == packet.value && used == packet.session())
         return false;
@@ -50,7 +50,7 @@ class CommandReceiver41 {
     const uint8_t index = packet.session() & 31;
     const uint16_t tag = uint16_t((request % 2047) + 1);
     if ((packet.session() >> 5) != tag) return false;
-    if (packet.idMessage == kForwardChunk41) {
+    if (packet.idMessage == kForwardChunk) {
       if (ready) return false;
       if (index >= (used + 3) / 4) return false;
       const size_t offset = size_t(index) * 4, count = used - offset < 4 ? used - offset : 4;
@@ -64,11 +64,11 @@ class CommandReceiver41 {
       mask |= 1u << index;
       return false;
     }
-    if (packet.idMessage != kForwardCommit41 || index) return false;
+    if (packet.idMessage != kForwardCommit || index) return false;
     const uint8_t chunks = uint8_t((used + 3) / 4);
     const uint32_t all = chunks == 32 ? UINT32_MAX : (1u << chunks) - 1;
-    if (mask != all || packet.value != controlCrc41(bytes, used)) return false;
-    ControlView41 command;
+    if (mask != all || packet.value != controlCrc(bytes, used)) return false;
+    ControlView command;
     if (!decodeControl48(bytes, used, command) || command.request != request||command.expectedMain!=owner||command.expectedMainTerm!=generation) {
       cancel();
       return false;
@@ -87,9 +87,9 @@ class CommandReceiver41 {
   uint8_t owner = 0;
   size_t used = 0;
   bool active = false, ready = false;
-  uint8_t bytes[kForwardBytes41] = {};
+  uint8_t bytes[kForwardBytes] = {};
 };
-class CommandSender41 {
+class CommandSender {
  public:
   void cancel() {
     active = waiting = false;
@@ -100,8 +100,8 @@ class CommandSender41 {
   }
   bool begin(const uint8_t* data, size_t size, uint8_t peer, uint32_t generation, uint32_t now,
              uint32_t timeout = 3000) {
-    ControlView41 command;
-    if (size > sizeof(bytes) || !decodeControl48(data, size, command) || !validPlayer48(peer) ||
+    ControlView command;
+    if (size > sizeof(bytes) || !decodeControl48(data, size, command) || !validPlayer(peer) ||
         !generation ||command.expectedMainTerm!=generation||!timeout || timeout > 6000)
       return false;
     memcpy(bytes, data, size);
@@ -128,16 +128,16 @@ class CommandSender41 {
     if (!elapsed(now, last, 20)) return false;
     const uint8_t chunks = uint8_t((used + 3) / 4), position = step % (chunks + 2);
     if (position == 0) {
-      packet = Packet(kForwardBegin41, request);
+      packet = Packet(kForwardBegin, request);
       packet.inSession(uint16_t(used));
     } else if (position == chunks + 1) {
-      packet = Packet(kForwardCommit41, controlCrc41(bytes, used));
+      packet = Packet(kForwardCommit, controlCrc(bytes, used));
       packet.inSession(uint16_t((request % 2047) + 1) << 5);
     } else {
       uint8_t value[4] = {};
       const size_t offset = size_t(position - 1) * 4, count = used - offset < 4 ? used - offset : 4;
       memcpy(value, bytes + offset, count);
-      packet = Packet(kForwardChunk41, controlRead32(value));
+      packet = Packet(kForwardChunk, controlRead32(value));
       packet.inSession((uint16_t((request % 2047) + 1) << 5) | (position - 1));
     }
     packet.term = term;
@@ -153,11 +153,11 @@ class CommandSender41 {
     if (!waiting || expired(now) || peer != destination || generation != term ||
         source != gunMac(destination) || packet.reserved[0] != kProtocolVersion)
       return false;
-    if (packet.idMessage == kForwardRevision41) {
+    if (packet.idMessage == kForwardRevision) {
       if (packet.term != request || packet.session()) return false;
       revision = packet.value;
       gotRevision = true;
-    } else if (packet.idMessage == kForwardAck41) {
+    } else if (packet.idMessage == kForwardAck) {
       if (packet.term != term || packet.value != request) return false;
       status = packet.session() & 511;
       code = packet.session() >> 9;
@@ -177,23 +177,23 @@ class CommandSender41 {
   uint32_t responseRevision() const { return revision; }
 
  private:
-  uint8_t bytes[kForwardBytes41] = {}, step = 0, destination = 0;
+  uint8_t bytes[kForwardBytes] = {}, step = 0, destination = 0;
   size_t used = 0;
   uint32_t request = 0, term = 0, at = 0, last = 0, revision = 0, deadline = 3000;
   uint16_t status = 0, code = 0;
   bool active = false, waiting = false, gotAck = false, gotRevision = false;
 };
-struct CommandHistoryEntry41 {
+struct CommandHistoryEntry {
   uint32_t request, crc, at, revision;
   uint16_t status, code;
   uint8_t source;
-  CommandHistoryEntry41(uint32_t r = 0, uint32_t c = 0, uint32_t time = 0, uint32_t rev = 0,
+  CommandHistoryEntry(uint32_t r = 0, uint32_t c = 0, uint32_t time = 0, uint32_t rev = 0,
                         uint16_t s = 0, uint16_t reason = 0, uint8_t owner = 0)
       : request(r), crc(c), at(time), revision(rev), status(s), code(reason), source(owner) {}
 };
-class CommandHistory41 {
+class CommandHistory {
  public:
-  const CommandHistoryEntry41* find(uint8_t source, uint32_t request, uint32_t now) const {
+  const CommandHistoryEntry* find(uint8_t source, uint32_t request, uint32_t now) const {
     for (const auto& item : entries)
       if (item.source == source && item.request == request && !elapsed(now, item.at, 30000))
         return &item;
@@ -206,7 +206,7 @@ class CommandHistory41 {
   }
 
  private:
-  CommandHistoryEntry41 entries[16];
+  CommandHistoryEntry entries[16];
   uint8_t next = 0;
 };
 }  // namespace lasergame

@@ -22,11 +22,11 @@ ${cache}
 `;
 test('home cache is board-journalled routing metadata: unchanged connections never write and unknown data is preserved',()=>compile('home_cache46',common+`
 int main(){memset(EEPROM.data,0x55,768);memset(EEPROM.data+32,255,16);uint8_t mac[6]={0xa4,0xcf,0x12,1,2,3},loaded[6],channel=0;
- assert(saveHomeCache46(mac,11,"home")&&commits==1);for(size_t i=0;i<768;i++)if(i<32||i>=48)assert(EEPROM.data[i]==0x55);
- assert(loadHomeCache46(loaded,channel,"home")&&channel==11&&!memcmp(loaded,mac,6));assert(!loadHomeCache46(loaded,channel,"other"));
- for(int i=0;i<1000;i++)assert(saveHomeCache46(mac,11,"home"));assert(commits==1&&writes==16);
- assert(saveHomeCache46(mac,6,"other")&&commits==2);EEPROM.data[47]^=1;uint8_t before[16];memcpy(before,EEPROM.data+32,16);assert(!saveHomeCache46(mac,11,"home")&&!memcmp(before,EEPROM.data+32,16)&&commits==2);
- memset(EEPROM.data+32,255,16);succeed=false;assert(!saveHomeCache46(mac,11,"home"));for(size_t i=32;i<48;i++)assert(EEPROM.data[i]==255);
+ assert(saveHomeCache(mac,11,"home")&&commits==1);for(size_t i=0;i<768;i++)if(i<32||i>=48)assert(EEPROM.data[i]==0x55);
+ assert(loadHomeCache(loaded,channel,"home")&&channel==11&&!memcmp(loaded,mac,6));assert(!loadHomeCache(loaded,channel,"other"));
+ for(int i=0;i<1000;i++)assert(saveHomeCache(mac,11,"home"));assert(commits==1&&writes==16);
+ assert(saveHomeCache(mac,6,"other")&&commits==2);EEPROM.data[47]^=1;uint8_t before[16];memcpy(before,EEPROM.data+32,16);assert(!saveHomeCache(mac,11,"home")&&!memcmp(before,EEPROM.data+32,16)&&commits==2);
+ memset(EEPROM.data+32,255,16);succeed=false;assert(!saveHomeCache(mac,11,"home"));for(size_t i=32;i<48;i++)assert(EEPROM.data[i]==255);
 }
 `));
 test('actual network routes reconnect during a saved game only on its pinned channel and bound scan/join deadlines',()=>compile('network_routes46',common+`

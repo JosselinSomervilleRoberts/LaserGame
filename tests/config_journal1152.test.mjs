@@ -12,13 +12,13 @@ test('1152-byte journal upgrades a legacy bank and survives every four-byte cut 
 #include <array>
 #include <cstdio>
 #include "config_journal.h"
-#include "kit_control49.h"
+#include "kit_control.h"
 using namespace lasergame;
 ${flash}
 int main(){
   alignas(4) std::array<uint8_t,768> old;old.fill(0);const auto self=gunMac(15);memcpy(old.data(),self.bytes,6);old[30]=15;
   alignas(4) std::array<uint8_t,1152> next;next.fill(255);memcpy(next.data(),old.data(),old.size());next[1000]=33;next[1100]=55;
-  TargetResetFence49 receipt;receipt.main=4;receipt.generation=13;receipt.ticket=100;receipt.hue=48;receipt.encode(next.data()+kGunResetOffset49);
+  TargetResetFence receipt;receipt.main=4;receipt.generation=13;receipt.ticket=100;receipt.hue=48;receipt.encode(next.data()+kGunResetOffset);
   MainRole role;role.id=4;role.generation=13;encodeMain(role,next.data()+232);
   Flash initial;memcpy(initial.at(kConfigMirror),old.data(),old.size());ConfigJournal<Flash> seed(initial,0x987654);
   assert(seed.begin(768)&&seed.matches(old.data(),old.size()));const auto before=initial;
@@ -30,7 +30,7 @@ int main(){
     try{store.commit(next.data(),next.size());}catch(const PowerCut&){}
     assert(device.sectors[0]==before.sectors[0]&&device.sectors[3]==before.sectors[3]);
     device.cut=-1;ConfigJournal<Flash> reboot(device,0x987654);assert(reboot.begin(1152));
-    if(reboot.payloadSize()==1152){assert(!memcmp(device.at(kConfigMirror),next.data(),next.size()));TargetResetFence49 saved;MainRole savedRole;assert(saved.decode(device.at(kConfigMirror)+kGunResetOffset49)&&restoreMain(savedRole,device.at(kConfigMirror)+232));assert(saved.main==savedRole.id&&saved.generation==savedRole.generation);}
+    if(reboot.payloadSize()==1152){assert(!memcmp(device.at(kConfigMirror),next.data(),next.size()));TargetResetFence saved;MainRole savedRole;assert(saved.decode(device.at(kConfigMirror)+kGunResetOffset)&&restoreMain(savedRole,device.at(kConfigMirror)+232));assert(saved.main==savedRole.id&&saved.generation==savedRole.generation);}
     else{assert(reboot.payloadSize()==768&&!memcmp(device.at(kConfigMirror),old.data(),old.size()));}
     assert(reboot.matches(device.at(kConfigMirror),1152));
   }

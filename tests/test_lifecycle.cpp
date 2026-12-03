@@ -4,9 +4,9 @@
 #include "main_role.h"
 #include "identity.h"
 #include "settings_wire.h"
-#include "runtime_state42.h"
+#include "runtime_state.h"
 #include "connection.h"
-#include "lcd41.h"
+#include "lcd.h"
 #include <string>
 #include "report_schedule.h"
 using namespace lasergame;
@@ -56,7 +56,7 @@ int main() {
   clock.pause(false,60000);assert(!clock.resync(20,peerClock(1,2,1),60001,true,2));
   assert(clock.resync(20,peerClock(120000,2,2),60001,true,2));
   assert(clock.epoch==2&&clock.left(60001)==120000);
-  RuntimeState42 playerState;GameRules gameRules;playerState.begin(20,gameRules,0);
+  RuntimeState playerState;GameRules gameRules;playerState.begin(20,gameRules,0);
   playerState.reload(gameRules,100);assert(playerState.playerState((2u<<8)|130,gameRules,500));
   assert(playerState.timer.left(10000)==1600&&playerState.clock.left(10000)==1190000);
   assert(!playerState.canFire(gameRules,10000)&&!playerState.tick(gameRules,10000));
@@ -91,27 +91,27 @@ int main() {
   identityTarget.receive(gunMac(5),Packet(Accept,1),6003);
   identityTarget.receive(gunMac(5),pingState(123,identityTarget.state),6004);
   assert(identityTarget.online && identityTarget.out.count==1 && identityTarget.out.items[0].packet.idMessage==Pong);
-  DisplayView41 lcd;DisplayState41 display;lcd.gun=5;lcd.main=5;lcd.name="TOBY";
-  auto frame=formatLcd41(display,lcd,5000);
-  auto line=[](const LcdFrame41& value,uint8_t row){return std::string(value.rows[row],14);};
+  DisplayView lcd;DisplayState display;lcd.gun=5;lcd.main=5;lcd.name="TOBY";
+  auto frame=formatLcdFrame(display,lcd,5000);
+  auto line=[](const LcdFrame& value,uint8_t row){return std::string(value.rows[row],14);};
   assert(line(frame,0).find("DECO FRONT --")==0&&line(frame,1).find("DECO BACK  --")==0);
   lcd.playing=true;lcd.team=2;lcd.front=lcd.back=true;lcd.clockKnown=true;
   lcd.remainingMs=754000;lcd.ammo=40;lcd.respawns=3;lcd.score=100;
-  frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("12:34 TOBY")==0);
+  frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("12:34 TOBY")==0);
   assert(line(frame,1).find("40/40 +100")==0&&line(frame,1).find(" H")==std::string::npos);
-  lcd.clockKnown=false;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("--:--")==0);
-  lcd.clockKnown=true;lcd.untimed=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("FREE")==0);
-  lcd.untimed=false;lcd.alive=false;lcd.actionMs=8000;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("RESPAWN 8s")==0);
-  lcd.respawns=0;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("OUT")==std::string::npos);
+  lcd.clockKnown=false;frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("--:--")==0);
+  lcd.clockKnown=true;lcd.untimed=true;frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("FREE")==0);
+  lcd.untimed=false;lcd.alive=false;lcd.actionMs=8000;frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("RESPAWN 8s")==0);
+  lcd.respawns=0;frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("OUT")==std::string::npos);
   lcd.alive=true;lcd.reloading=true;lcd.actionMs=1500;lcd.actionTotalMs=2000;
-  frame=formatLcd41(display,lcd,5000);assert(frame.bank==LcdBank41::Progress&&std::string(frame.rows[0],16)=="   RELOADING    ");
-  lcd.reloading=false;lcd.paused=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("PAUSED BY ADMI")==0);
-  lcd.disabled=true;frame=formatLcd41(display,lcd,5000);assert(line(frame,0).find("DISABLED")==0);
+  frame=formatLcdFrame(display,lcd,5000);assert(frame.bank==LcdBank::Progress&&std::string(frame.rows[0],16)=="   RELOADING    ");
+  lcd.reloading=false;lcd.paused=true;frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("PAUSED BY ADMI")==0);
+  lcd.disabled=true;frame=formatLcdFrame(display,lcd,5000);assert(line(frame,0).find("DISABLED")==0);
   lcd.disabled=lcd.paused=false;
   for(uint16_t respawns : {uint16_t(0),uint16_t(9),uint16_t(99),uint16_t(255)}) {
     lcd.respawns=respawns;
     for(int32_t score : {int32_t(0),int32_t(9999),int32_t(-50000),INT32_MIN,INT32_MAX}) {
-      lcd.score=score;frame=formatLcd41(display,lcd,5000);assert(frame.rows[0][16]==0&&frame.rows[1][16]==0);
+      lcd.score=score;frame=formatLcdFrame(display,lcd,5000);assert(frame.rows[0][16]==0&&frame.rows[1][16]==0);
       assert(std::string(frame.rows[0],16).size()==16&&std::string(frame.rows[1],16).size()==16);
     }
   }

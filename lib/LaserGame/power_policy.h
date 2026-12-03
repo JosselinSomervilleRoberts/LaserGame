@@ -9,8 +9,8 @@ namespace lasergame {
 constexpr uint8_t kTargetLedBrightness = 180;
 constexpr uint16_t kArenaBeaconMs = 250;
 constexpr uint16_t kHttpIdleSeconds = 15;
-constexpr uint32_t kLowPowerHeartbeat410=2500,kLowPowerTimeout410=8000,
-                   kLowPowerPresence410=3000,kLowPowerHealth410=30000;
+constexpr uint32_t kLowPowerHeartbeat=2500,kLowPowerTimeout=8000,
+                   kLowPowerPresence=3000,kLowPowerHealth=30000;
 static_assert(kArenaBeaconMs >= 100&&kArenaBeaconMs<=60000, "ESP8266 beacon interval range");
 static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeout or team indicators");
 struct WakeHold {
@@ -24,24 +24,24 @@ struct WakeHold {
   }
   bool consumed()const{return holding||fired;}
 };
-struct DispatchReadFence49 {
+struct DispatchReadFence {
   uint32_t at=0;bool waiting=false;
   void busy(uint32_t now){at=now;waiting=true;}
   void clear(){waiting=false;}
   bool active(uint32_t now)const{return waiting&&uint32_t(now-at)<1000;}
 };
-static_assert(sizeof(DispatchReadFence49)<=8,"Dispatch fence RAM grew");
-inline bool pairingGreen49(uint32_t now,bool finalized,bool connecting){
+static_assert(sizeof(DispatchReadFence)<=8,"Dispatch fence RAM grew");
+inline bool pairingGreen(uint32_t now,bool finalized,bool connecting){
   return finalized||(connecting&&((now/140)%2));
 }
-inline bool updateBlue49(uint32_t now,bool receiving,bool joining=false){
+inline bool updateBlue(uint32_t now,bool receiving,bool joining=false){
   // Blue never means paired. Fast: image reception; slow: update Wi-Fi join.
   return receiving?bool((now/100)%2):joining?bool((now/800)%2):false;
 }
 #ifdef ARDUINO
 // OTA blocks the sketch loop; chunk callbacks can alias a timestamp blink.
 // Only this tiny GPIO timer runs during updates, with no radio/flash/UI work.
-class UpdateBlueTicker49 {
+class UpdateBlueTicker {
  public:
   void idle(int8_t selected,bool on){
     if(idlePin>=0&&idlePin!=selected&&pin!=idlePin)digitalWrite(idlePin,LOW);
@@ -61,9 +61,9 @@ class UpdateBlueTicker49 {
  private:
   Ticker ticker;int8_t pin=-1,idlePin=-1;uint16_t halfPeriod=0;bool level=false,idleOn=false;
 };
-inline UpdateBlueTicker49& blueUpdate49(){static UpdateBlueTicker49 indicator;return indicator;}
+inline UpdateBlueTicker& blueUpdate(){static UpdateBlueTicker indicator;return indicator;}
 #endif
-inline bool targetLedFrameDue49(uint32_t now,uint32_t lastFrame,uint32_t lastIr){
+inline bool targetLedFrameDue(uint32_t now,uint32_t lastFrame,uint32_t lastIr){
   // Normal NEC gaps get priority. Continuous noise cannot freeze a nine-pixel
   // (~270-us) LED frame forever; animation position is computed from time.
   return uint32_t(now-lastFrame)>=50&&(uint32_t(now-lastIr)>=20||uint32_t(now-lastFrame)>=100);

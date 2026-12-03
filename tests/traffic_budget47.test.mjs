@@ -5,7 +5,7 @@ test('quiet budget derives from unchanged heartbeats, one kit summary, atomic st
   const gun=readFileSync('gun/gun.ino','utf8'),target=readFileSync('plastron/plastron.ino','utf8');
   const periods=(source,count,lowPower=false,playing=true)=>source.match(new RegExp('periods\\['+count+'\\]\\s*=\\s*\\{([^}]+)\\}'))[1].split(',').map(value=>{
     const clock=value.trim().match(/^uint16_t\(started\?(\d+):(\d+)\)$/);if(clock)return Number(clock[playing?1:2]);
-    const timing=value.trim().match(/^uint16_t\((?:fieldConsole\.)?power410\.on\?(\d+):(\d+)\)$|^(\d+)$/);
+    const timing=value.trim().match(/^uint16_t\((?:fieldConsole\.)?lowPowerState\.on\?(\d+):(\d+)\)$|^(\d+)$/);
     assert.ok(timing,'Unknown cadence expression: '+value);
     return Number(timing[3]??timing[lowPower?1:2]);
   });
@@ -19,8 +19,8 @@ test('quiet budget derives from unchanged heartbeats, one kit summary, atomic st
   assert.equal(heartbeat+summary+clock+stats+health+targetModeReports,684);
   assert.equal(4*60000/1000+summary+stats+health+60000/5000+targetModeReports+gunModeReports,398);
   assert.equal(tp[3],0);
-  assert.match(target,/if\(reportingThroughGun47\(\)\)radio\.sendReport\(connection\.gun,report\)/);
-  assert.match(target,/reportingToken47!=connection\.preparedToken/);
+  assert.match(target,/if\(reportingThroughGun\(\)\)radio\.sendReport\(connection\.gun,report\)/);
+  assert.match(target,/reportingToken!=connection\.preparedToken/);
   assert.match(target,/!throughGun&&!changedStatus/);
-  assert.match(gun,/publishKit47\(liveStatus,detailValue,actionLeft,now\)/);
+  assert.match(gun,/publishKit\(liveStatus,detailValue,actionLeft,now\)/);
 });

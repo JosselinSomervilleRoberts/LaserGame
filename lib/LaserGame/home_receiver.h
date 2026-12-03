@@ -8,7 +8,7 @@
 #include "home_ota.h"
 namespace lasergame {
 inline bool uploadBlink(uint32_t now,bool failed=false) {
-  return !failed&&updateBlue49(now,true);
+  return !failed&&updateBlue(now,true);
 }
 inline bool recordFlashResult(uint32_t token) {
   if(!token||token>0xffffff)return false;
@@ -27,14 +27,14 @@ class HomeReceiver {
   uint32_t token=0;
   const char* error="";
 
-  void begin(uint8_t main,const RadioReport47& image,const char* kind,uint8_t id,int ledPin=-1,ProgressCallback callback=nullptr){
+  void begin(uint8_t main,const RadioReport& image,const char* kind,uint8_t id,int ledPin=-1,ProgressCallback callback=nullptr){
     homeImage=image;homeMain=main;
     token=image.packet.value;strcpy(role,kind);self=id;active=true;started=millis();
     failed=committed=recoverable=false;failureCode=0;failureReports=0;error="";
     activityPin=ledPin;progressCallback=callback;
-    if(activityPin>=0)blueUpdate49().start(activityPin,800);
+    if(activityPin>=0)blueUpdate().start(activityPin,800);
     WiFi.persistent(false);WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(false);WiFi.config(0U,0U,0U);
-    if(!validReport47(image)||!*LASERGAME_HOME_SSID){failHome(-200,"Home update Wi-Fi is not configured");return;}
+    if(!validReport(image)||!*LASERGAME_HOME_SSID){failHome(-200,"Home update Wi-Fi is not configured");return;}
     WiFi.begin(LASERGAME_HOME_SSID,LASERGAME_HOME_PASSWORD);
   }
 
@@ -45,11 +45,11 @@ class HomeReceiver {
     --failureReports;lastFailureReport=now;return true;
   }
  private:
-  uint8_t homeMain=0;RadioReport47 homeImage;
+  uint8_t homeMain=0;RadioReport homeImage;
   void failHome(int32_t code,const char* message){
     if(Update.isRunning()&&!committed)Update.end(false);
     failed=true;recoverable=!committed&&!Update.isRunning()&&!storageGuard().failed;
-    failureCode=code;failureReports=3;lastFailureReport=0;error=message;blueUpdate49().stop();
+    failureCode=code;failureReports=3;lastFailureReport=0;error=message;blueUpdate().stop();
   }
   void serviceHome(){
     if(failed)return;
@@ -73,11 +73,11 @@ class HomeReceiver {
        http.header("X-LaserGame-Firmware")!=String(profileRead16(homeImage.extra+8))){http.end();failHome(-204,"Update image identity mismatch");return;}
     if(ESP.getFreeHeap()<10608){http.end();failHome(-205,"Update staging memory unavailable");return;}
     if(!Update.begin(size,U_FLASH)||!Update.setMD5(md5.c_str())){http.end();failHome(-206,"Update staging unavailable");return;}
-    blueUpdate49().start(activityPin,100);
+    blueUpdate().start(activityPin,100);
     Update.onProgress([this](size_t done,size_t total){if(progressCallback)progressCallback(uint32_t(done),uint32_t(total));});
     const size_t written=Update.writeStream(http.getStream(),15000);http.end();
     if(written!=size||!Update.end()){failHome(-207,"Update transfer or digest verification failed");return;}
-    committed=true;blueUpdate49().stop();
+    committed=true;blueUpdate().stop();
     if(recordFlashResult(token))ESP.restart();
     failHome(-208,"Verified image, but job record failed; inspect through USB");
   }

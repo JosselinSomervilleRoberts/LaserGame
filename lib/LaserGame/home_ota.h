@@ -9,7 +9,7 @@ inline bool homeOtaFields(const FormFields& fields){
 }
 // OTA-only: no larger radio record, steady polling, credentials or gameplay fields.
 struct HomeOtaJob {
-  RadioReport47 image;
+  RadioReport image;
   Mac device;
   uint32_t at=0,lastSend=0;
   uint8_t state=0,attempts=0;
@@ -22,8 +22,8 @@ struct HomeOtaJobs {
   bool dirty=false;uint8_t nextSlot=0;uint32_t sentAt=0;
   bool busy()const{for(const auto& job:jobs)if(job.busy())return true;return false;}
   HomeOtaJob* find(uint32_t token){for(auto& job:jobs)if(job.state&&job.image.packet.value==token)return &job;return nullptr;}
-  bool add(const Mac& device,const RadioReport47& image,uint32_t now){
-    if((!isGun(device)&&!isTarget(device))||!validReport47(image)||image.packet.idMessage!=kHomeOta||find(image.packet.value))return false;
+  bool add(const Mac& device,const RadioReport& image,uint32_t now){
+    if((!isGun(device)&&!isTarget(device))||!validReport(image)||image.packet.idMessage!=kHomeOta||find(image.packet.value))return false;
     for(const auto& job:jobs)if(job.busy()&&job.device==device)return false;
     HomeOtaJob* slot=nullptr;
     for(uint8_t offset=0;offset<kCapacity;++offset){
@@ -51,7 +51,7 @@ struct HomeOtaJobs {
   }
   void interrupted(){for(auto& job:jobs)if(job.busy())job.state=4;dirty=false;} // Never replay a rebooted dispatch.
 };
-inline bool parseHomeOtaSpec(const char* text,RadioReport47& image){
+inline bool parseHomeOtaSpec(const char* text,RadioReport& image){
   // Exact decimal octets, port, size, role release: no arbitrary URL/redirect.
   if(!text||strlen(text)>80)return false;
   uint32_t values[7]={};uint8_t field=0;bool digit=false;
@@ -68,6 +68,6 @@ inline bool parseHomeOtaSpec(const char* text,RadioReport47& image){
   if(values[4]>65535||values[6]>65535)return false;
   image.packet.inSession(uint16_t(values[4]));profileWrite32(image.extra+4,values[5]);
   profileWrite16(image.extra+8,uint16_t(values[6]));profileWrite16(image.extra+10,kRelayStoppedAssertion);
-  return validReport47(image);
+  return validReport(image);
 }
 }

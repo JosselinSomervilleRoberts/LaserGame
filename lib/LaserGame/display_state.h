@@ -10,7 +10,7 @@
 #endif
 
 namespace lasergame {
-inline void displayLiteralCopy41(char* output,size_t size,const char* source){
+inline void displayLiteralCopy(char* output,size_t size,const char* source){
   if(!size)return;
   if(!source){output[0]=0;return;}
 #if defined(ESP8266) || defined(ARDUINO_ARCH_ESP8266)
@@ -21,8 +21,8 @@ inline void displayLiteralCopy41(char* output,size_t size,const char* source){
   output[size-1]=0;
 }
 enum class Menu41 : uint8_t { Closed, Main, Passcode, Rules, RuleValue, Cheats, Team, Volume };
-enum class RoundResult49:uint8_t { None, Pending, Win, Lose, Draw, Unknown };
-enum class DisplayMode41 : uint8_t {
+enum class RoundResult:uint8_t { None, Pending, Win, Lose, Draw, Unknown };
+enum class DisplayMode : uint8_t {
   Error,
   Transfer,
   Blocked,
@@ -38,7 +38,7 @@ enum class DisplayMode41 : uint8_t {
   Dead,
   Result
 };
-enum class MenuAction41 : uint8_t {
+enum class MenuAction : uint8_t {
   None,
   Disconnect,
   BecomeMain,
@@ -51,12 +51,12 @@ enum class MenuAction41 : uint8_t {
   Volume,
   Exit
 };
-struct RuleField41 {
+struct RuleField {
   const char* name;
   int32_t minimum, maximum, step;
   const char* unit;
 };
-inline RuleField41 ruleField41(uint8_t field) {
+inline RuleField ruleField(uint8_t field) {
   switch (field) {
     case 0:
       return {LASERGAME_DISPLAY_LITERAL("Respawn"), 0, 600000, 1000, LASERGAME_DISPLAY_LITERAL("ms")};
@@ -100,7 +100,7 @@ inline RuleField41 ruleField41(uint8_t field) {
       return {LASERGAME_DISPLAY_LITERAL(""), 0, 0, 0, LASERGAME_DISPLAY_LITERAL("")};
   }
 }
-struct DisplayView41 {
+struct DisplayView {
   uint8_t gun = 1, main = 1, team = 0, frontId = 0, backId = 0, ammo = 0, capacity = 40;
   uint8_t readyPlayers = 0;
   uint16_t respawns = 0;
@@ -121,7 +121,7 @@ struct DisplayView41 {
   int32_t score = 0;
 };
 // Main-loop presentation state. Rule/team drafts never change persisted game settings.
-class DisplayState41 {
+class DisplayState {
  public:
   static const uint8_t ruleCount = 19;
   Menu41 menu = Menu41::Closed;
@@ -137,14 +137,14 @@ class DisplayState41 {
   uint8_t noticeSide = 0, noticeOther = 0;
   char errorCode[17] = {}, errorText[17] = {};
   char faultCode[17] = {}, faultText[17] = {};
-  RoundResult49 result=RoundResult49::None;
+  RoundResult result=RoundResult::None;
   uint32_t resultAt=0;
-  void beginResult(uint32_t now){result=RoundResult49::Pending;resultAt=now;noticeActive=false;if(!unsafeFault)errorActive=false;closeMenu();}
-  bool resolveResult(RoundResult49 value,uint32_t now){
-    if(result!=RoundResult49::Pending||value==RoundResult49::None||value==RoundResult49::Pending)return false;
+  void beginResult(uint32_t now){result=RoundResult::Pending;resultAt=now;noticeActive=false;if(!unsafeFault)errorActive=false;closeMenu();}
+  bool resolveResult(RoundResult value,uint32_t now){
+    if(result!=RoundResult::Pending||value==RoundResult::None||value==RoundResult::Pending)return false;
     result=value;resultAt=now;return true;
   }
-  void clearResult(){result=RoundResult49::None;}
+  void clearResult(){result=RoundResult::None;}
   void boot(uint32_t now) {
     bootActive = true;
     bootAt = now;
@@ -233,7 +233,7 @@ class DisplayState41 {
   bool openRules(const int32_t* values, uint32_t now) {
     if (!values) return false;
     for (uint8_t i = 0; i < ruleCount; ++i)
-      if (values[i] < ruleField41(i).minimum || values[i] > ruleField41(i).maximum) return false;
+      if (values[i] < ruleField(i).minimum || values[i] > ruleField(i).maximum) return false;
     memcpy(rules, values, sizeof(rules));
     menu = Menu41::Rules;
     selection = 0;
@@ -292,15 +292,15 @@ class DisplayState41 {
     touch(now);
   }
   static uint8_t menuCount(bool main,bool active=false,bool canPause=true) { return main ? (active&&canPause?7:6) : 4; }
-  static MenuAction41 action(uint8_t item,bool main,bool active=false,bool paused=false,bool canPause=true) {
-    if(!main)return item==0?MenuAction41::Disconnect:item==1?MenuAction41::BecomeMain:item==2?MenuAction41::Volume:MenuAction41::Exit;
-    if(item==0)return MenuAction41::Disconnect;
-    if(item==1)return active?MenuAction41::Stop:MenuAction41::Start;
-    if(item==2)return MenuAction41::Rules;
-    if(item==3)return MenuAction41::Cheats;
-    if(active&&canPause&&item==4)return paused?MenuAction41::Resume:MenuAction41::Pause;
-    if(item==(active&&canPause?5:4))return MenuAction41::Volume;
-    return MenuAction41::Exit;
+  static MenuAction action(uint8_t item,bool main,bool active=false,bool paused=false,bool canPause=true) {
+    if(!main)return item==0?MenuAction::Disconnect:item==1?MenuAction::BecomeMain:item==2?MenuAction::Volume:MenuAction::Exit;
+    if(item==0)return MenuAction::Disconnect;
+    if(item==1)return active?MenuAction::Stop:MenuAction::Start;
+    if(item==2)return MenuAction::Rules;
+    if(item==3)return MenuAction::Cheats;
+    if(active&&canPause&&item==4)return paused?MenuAction::Resume:MenuAction::Pause;
+    if(item==(active&&canPause?5:4))return MenuAction::Volume;
+    return MenuAction::Exit;
   }
   bool syncMainMenu(bool active,bool paused,bool canPause=true){
     if(menu!=Menu41::Main){menuContextKnown=false;return true;}
@@ -327,7 +327,7 @@ class DisplayState41 {
   }
   void editRule(int8_t direction, uint32_t now) {
     if (menu != Menu41::RuleValue || selection >= ruleCount) return;
-    const RuleField41 field = ruleField41(selection);
+    const RuleField field = ruleField(selection);
     int32_t next = rules[selection] + (direction > 0 ? field.step : -field.step);
     rules[selection] = next < field.minimum   ? field.minimum
                        : next > field.maximum ? field.maximum
@@ -335,7 +335,7 @@ class DisplayState41 {
     touch(now);
   }
   void tick(uint32_t now) {
-    if(result!=RoundResult49::None&&result!=RoundResult49::Pending&&elapsed(now,resultAt,10000))clearResult();
+    if(result!=RoundResult::None&&result!=RoundResult::Pending&&elapsed(now,resultAt,10000))clearResult();
     if (errorActive && uint32_t(now - errorAt) >= 5000) errorActive = false;
     if (noticeActive && uint32_t(now - noticeAt) >= 3000) noticeActive = false;
     if (bootActive && uint32_t(now - bootAt) >= 2000) bootActive = false;
@@ -354,22 +354,22 @@ class DisplayState41 {
     return unsafeFault || errorActive || holdActive || menu != Menu41::Closed || bootActive ||
            teamRequired;
   }
-  DisplayMode41 mode(uint32_t now, const DisplayView41& view) {
+  DisplayMode mode(uint32_t now, const DisplayView& view) {
     tick(now);
-    if (errorActive) return DisplayMode41::Error;
-    if (unsafeFault) return DisplayMode41::Blocked;
-    if (view.transfer) return DisplayMode41::Transfer;
-    if (holdActive) return DisplayMode41::Hold;
-    if (menu != Menu41::Closed && menu != Menu41::Team) return DisplayMode41::Menu;
-    if(result!=RoundResult49::None&&!view.playing)return DisplayMode41::Result;
+    if (errorActive) return DisplayMode::Error;
+    if (unsafeFault) return DisplayMode::Blocked;
+    if (view.transfer) return DisplayMode::Transfer;
+    if (holdActive) return DisplayMode::Hold;
+    if (menu != Menu41::Closed && menu != Menu41::Team) return DisplayMode::Menu;
+    if(result!=RoundResult::None&&!view.playing)return DisplayMode::Result;
     // Let the two-second identity splash show while the saved kit initially reconnects.
-    if ((!view.front || !view.back || view.frontLowPower || view.backLowPower) && !bootActive) return DisplayMode41::Missing;
-    if (noticeActive) return DisplayMode41::Notice;
-    if (view.playing && view.alive && view.reloading) return DisplayMode41::Reload;
-    if (bootActive) return DisplayMode41::Boot;
-    if (menu == Menu41::Team || teamRequired) return DisplayMode41::Team;
-    if (!view.playing) return DisplayMode41::Ready;
-    return view.alive ? DisplayMode41::Live : DisplayMode41::Dead;
+    if ((!view.front || !view.back || view.frontLowPower || view.backLowPower) && !bootActive) return DisplayMode::Missing;
+    if (noticeActive) return DisplayMode::Notice;
+    if (view.playing && view.alive && view.reloading) return DisplayMode::Reload;
+    if (bootActive) return DisplayMode::Boot;
+    if (menu == Menu41::Team || teamRequired) return DisplayMode::Team;
+    if (!view.playing) return DisplayMode::Ready;
+    return view.alive ? DisplayMode::Live : DisplayMode::Dead;
   }
 
  private:

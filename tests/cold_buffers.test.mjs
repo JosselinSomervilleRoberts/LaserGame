@@ -24,17 +24,17 @@ void operator delete[](void* pointer) noexcept{if(pointer){auto* raw=static_cast
 #include "settings_wire.h"
 using namespace lasergame;
 size_t budget=100000;bool permit(size_t size){return size<=budget-liveBytes;}
-Packet begin(SettingsDataset kind,uint32_t revision,uint32_t term){Packet p(settingsMessage41(kind,0),revision);p.term=term;p.inSession(settingsSession41(revision,0));return p;}
-Packet ack(SettingsDataset kind,uint32_t revision,uint32_t term){Packet p(settingsMessage41(kind,3),revision);p.term=term;p.inSession(settingsSession41(revision,0));return p;}
+Packet begin(SettingsDataset kind,uint32_t revision,uint32_t term){Packet p(settingsMessage(kind,0),revision);p.term=term;p.inSession(settingsSession(revision,0));return p;}
+Packet ack(SettingsDataset kind,uint32_t revision,uint32_t term){Packet p(settingsMessage(kind,3),revision);p.term=term;p.inSession(settingsSession(revision,0));return p;}
 int main(){
   static_assert(sizeof(SettingsSender)<=40&&sizeof(SettingsReceiver)<=40,"Cold settings state grew");
   ArenaSettings current,updated;auto team=*updated.team(15);team.name[0]='T';assert(updated.setTeam(15,team));
-  settingsMemoryPermit41()=permit;
+  settingsMemoryPermit()=permit;
   {
     SettingsSender sender;SettingsReceiver receiver;receiver.authority(15,22);assert(liveBytes==0);
     assert(sender.begin(RulesDataset,current,22,100)&&liveBytes==32);
-    assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),100,current)==SettingsPending41&&liveBytes==224);
-    const size_t before=allocations;assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),500,current)==SettingsPending41&&allocations==before);
+    assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),100,current)==SettingsPending&&liveBytes==224);
+    const size_t before=allocations;assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),500,current)==SettingsPending&&allocations==before);
     receiver.cancel();assert(liveBytes==32&&!receiver.acknowledgement().idMessage);
     assert(!sender.acknowledge(ack(RulesDataset,1,23))&&liveBytes==32);
     assert(sender.acknowledge(ack(RulesDataset,1,22))&&liveBytes==0);Packet packet;assert(!sender.next(600,packet));
@@ -43,20 +43,20 @@ int main(){
     SettingsSender sender;SettingsReceiver receiver;receiver.authority(15,22);budget=255;
     assert(sender.begin(TeamsDataset,updated,22,1000)&&liveBytes==192);
     const size_t before=allocations;
-    assert(receiver.receive(gunMac(15),begin(NamesDataset,1,22),1000,current)==SettingsRejected41&&allocations==before&&liveBytes==192);
+    assert(receiver.receive(gunMac(15),begin(NamesDataset,1,22),1000,current)==SettingsRejected&&allocations==before&&liveBytes==192);
     ArenaSettings candidate;assert(!receiver.candidate(current,candidate)&&!receiver.acknowledgement().idMessage);
     sender.cancel();assert(liveBytes==0);
-    assert(receiver.receive(gunMac(15),begin(NamesDataset,1,22),1001,current)==SettingsPending41&&liveBytes==120);
+    assert(receiver.receive(gunMac(15),begin(NamesDataset,1,22),1001,current)==SettingsPending&&liveBytes==120);
     receiver.cancel();budget=100000;
     failNext=true;assert(!sender.begin(TeamsDataset,updated,22,2000)&&liveBytes==0);
     assert(sender.begin(TeamsDataset,updated,22,2001)&&liveBytes==192);sender.cancel();
-    failNext=true;assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),2000,current)==SettingsRejected41&&liveBytes==0);
-    assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),2001,current)==SettingsPending41&&liveBytes==192);
-    failNext=true;assert(receiver.receive(gunMac(15),begin(TeamsDataset,3,22),2002,current)==SettingsRejected41&&liveBytes==0&&!receiver.acknowledgement().idMessage);
+    failNext=true;assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),2000,current)==SettingsRejected&&liveBytes==0);
+    assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),2001,current)==SettingsPending&&liveBytes==192);
+    failNext=true;assert(receiver.receive(gunMac(15),begin(TeamsDataset,3,22),2002,current)==SettingsRejected&&liveBytes==0&&!receiver.acknowledgement().idMessage);
   }
   {
     const uint32_t start=UINT32_MAX-100;SettingsSender sender;SettingsReceiver receiver;receiver.authority(15,22);
-    assert(sender.begin(TeamsDataset,updated,22,start));assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),start,current)==SettingsPending41);
+    assert(sender.begin(TeamsDataset,updated,22,start));assert(receiver.receive(gunMac(15),begin(TeamsDataset,2,22),start,current)==SettingsPending);
     assert(liveBytes==384);receiver.tick(start+2999);assert(liveBytes==384);
     receiver.tick(start+3000);assert(liveBytes==192);Packet p;assert(!sender.next(start+3000,p)&&liveBytes==0&&sender.expired(start+3000));
   }
@@ -65,12 +65,12 @@ int main(){
     bool ready=false;Packet packet;
     for(uint32_t now=0;now<3000&&!ready;++now)if(sender.next(now,packet)){
       const auto result=receiver.receive(gunMac(15),packet,now,current);
-      if(result==SettingsReady41){ArenaSettings candidate;assert(receiver.candidate(current,candidate));current=candidate;assert(sender.acknowledge(receiver.acknowledgement()));receiver.cancel();ready=true;}
+      if(result==SettingsReady){ArenaSettings candidate;assert(receiver.candidate(current,candidate));current=candidate;assert(sender.acknowledge(receiver.acknowledgement()));receiver.cancel();ready=true;}
     }
     assert(ready&&liveBytes==0);
   }
-  {SettingsSender sender;SettingsReceiver receiver;receiver.authority(15,22);assert(sender.begin(TeamsDataset,updated,22,0));assert(receiver.receive(gunMac(15),begin(TeamsDataset,3,22),0,current)==SettingsPending41);assert(liveBytes==384);}
-  assert(liveBytes==0&&peakBytes==384);settingsMemoryPermit41()=nullptr;
+  {SettingsSender sender;SettingsReceiver receiver;receiver.authority(15,22);assert(sender.begin(TeamsDataset,updated,22,0));assert(receiver.receive(gunMac(15),begin(TeamsDataset,3,22),0,current)==SettingsPending);assert(liveBytes==384);}
+  assert(liveBytes==0&&peakBytes==384);settingsMemoryPermit()=nullptr;
   std::printf("settings idle=0B, peak datasets=%zuB; sender=%zu receiver=%zu\\n",peakBytes,sizeof(SettingsSender),sizeof(SettingsReceiver));
 }
 `);
@@ -108,7 +108,7 @@ using namespace lasergame;
 struct String:std::string{using std::string::string;String()=default;String(const std::string& value):std::string(value){}
  template<class T,typename std::enable_if<std::is_integral<T>::value||std::is_enum<T>::value,int>::type=0>String(T value):std::string(std::to_string(static_cast<long long>(value))){}
 };
-struct ApiResult{uint16_t status;String body;};struct CommandResult41{uint16_t status;AckCode41 code;uint32_t revision;};
+struct ApiResult{uint16_t status;String body;};struct CommandResult{uint16_t status;AckCode code;uint32_t revision;};
 uint32_t clockNow=100;uint32_t millis(){return clockNow;}
 struct SerialMock{std::deque<char> input;std::string output;size_t room=2,writeLimit=SIZE_MAX,reads=0;
  int availableForWrite()const{return room;}int available()const{return input.size();}
@@ -117,8 +117,8 @@ struct SerialMock{std::deque<char> input;std::string output;size_t room=2,writeL
  void enqueue(const std::string& value){for(char c:value)input.push_back(c);}
 }Serial;
 struct Console{bool localEnabled=true,ready=false,pending=false,emptyReply=false;uint8_t selfId=15;unsigned localCalls=0,remoteCalls=0;uint32_t request=0;std::string lastBody,lastPath;
- bool beginLocalCommand41(const uint8_t* bytes,size_t size,uint32_t){ControlView41 command;assert(decodeControl48(bytes,size,command)&&command.expectedMain==15&&command.expectedMainTerm==42);++remoteCalls;request=command.request;pending=true;return true;}
- bool takeLocalCommand41(CommandResult41& result,uint32_t& id){if(!pending||!ready)return false;pending=ready=false;id=request;result={200,AckOk41,22};return true;}
+ bool beginLocalCommand(const uint8_t* bytes,size_t size,uint32_t){ControlView command;assert(decodeControl48(bytes,size,command)&&command.expectedMain==15&&command.expectedMainTerm==42);++remoteCalls;request=command.request;pending=true;return true;}
+ bool takeLocalCommand(CommandResult& result,uint32_t& id){if(!pending||!ready)return false;pending=ready=false;id=request;result={200,AckOk,22};return true;}
  ApiResult localRequest(const LocalRequest& value){++localCalls;lastBody=value.body;lastPath=value.path;return {200,emptyReply?String():String("{\\"ok\\":true}")};}
 };
 namespace lasergame {${body}}
@@ -129,7 +129,7 @@ int main(){
  static_assert(sizeof(lasergame::SerialConsole)<=96,"USB pending-only RAM regression");
  lasergame::SerialConsole bridge;Console api;
  for(unsigned n=0;n<10;++n)tick(bridge,api);assert(liveBytes==0&&allocations==0);
- uint8_t encoded[148],volume=22;const size_t size=encodeControl48(encoded,sizeof(encoded),77,EditVolume44,1,0,&volume,1,15,42);assert(size);
+ uint8_t encoded[148],volume=22;const size_t size=encodeControl48(encoded,sizeof(encoded),77,EditVolume,1,0,&volume,1,15,42);assert(size);
  Serial.enqueue("LG1 request 5 70 POST /api/command "+hex(encoded,size)+"\\n");
  const size_t firstReads=Serial.reads;ESP.heap=7023;tick(bridge,api);assert(Serial.reads==firstReads&&allocations==0&&liveBytes==0&&!api.pending);
  ESP.heap=7024;failNext=true;tick(bridge,api);assert(!failNext&&Serial.reads==firstReads&&liveBytes==0&&!api.pending&&Serial.output.empty());
@@ -165,8 +165,8 @@ int main(){
  api.emptyReply=true;Serial.output.clear();Serial.enqueue("LG1 request 12 70 GET /api/devices -\\n");drain(bridge,api);assert(Serial.output=="LG1 response 12 200 \\n");api.emptyReply=false;
  {lasergame::SerialConsole partial;Serial.enqueue("unfinished");tick(partial,api);assert(liveBytes==512);}assert(liveBytes==0);
  for(unsigned n=0;n<100;++n)tick(bridge,api);assert(api.remoteCalls==1&&liveBytes==0&&peakBytes==512);
- for(uint8_t operation:{uint8_t(ResetDevice49),uint8_t(SelectMain49)}){
-  Serial.output.clear();const uint8_t reset[]={2,5,48};const auto count=encodeControl48(encoded,sizeof(encoded),88+operation,operation,operation==SelectMain49?1:0,0,operation==ResetDevice49?reset:nullptr,operation==ResetDevice49?3:0,15,42);assert(count);
+ for(uint8_t operation:{uint8_t(ResetDevice),uint8_t(SelectMain)}){
+  Serial.output.clear();const uint8_t reset[]={2,5,48};const auto count=encodeControl48(encoded,sizeof(encoded),88+operation,operation,operation==SelectMain?1:0,0,operation==ResetDevice?reset:nullptr,operation==ResetDevice?3:0,15,42);assert(count);
   const auto before=api.remoteCalls;Serial.enqueue("LG1 request 13 70 POST /api/command "+hex(encoded,count)+"\\n");for(unsigned i=0;i<10&&!api.pending;++i)tick(bridge,api);
   assert(api.pending&&api.remoteCalls==before+1&&Serial.output.empty());api.ready=true;drain(bridge,api);assert(Serial.output.find("LG1 response 13 200")!=std::string::npos&&liveBytes==0);
  }

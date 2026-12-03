@@ -67,7 +67,7 @@ Play requires both final echoes; reboot recovery uses the same saved token.
 Recovery is not Start: it keeps health and scores and needs a surviving clock
 for exact remaining round time. No surviving clock is reported as unknown.
 
-`gun/runtime41.h` adapts the shared state to the gun's EEPROM, buttons and API.
+`gun/runtime_services.h` adapts the shared state to the gun's EEPROM, buttons and API.
 Callbacks copy only; all application state, rendering and persistence stay in
 the serviced loop. Settings are persisted before assignment/acknowledgement.
 Incomplete transfers, changed authority and late replies cannot apply old drafts.

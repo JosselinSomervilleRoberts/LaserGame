@@ -16,7 +16,7 @@ test('actual target renderer has front-only pairing indications and idle linked 
 #include <cassert>
 #include "protocol.h"
 #include "power_policy.h"
-#include "test_mode411.h"
+#include "test_mode.h"
 #define LOW 0
 #define HIGH 1
 struct CHSV { int hue,saturation,value; CHSV(int h,int s,int v):hue(h),saturation(s),value(v){} };
@@ -32,29 +32,29 @@ const CRGB CRGB::Black=CRGB();
 void fill_solid(CRGB* leds,uint8_t count,CRGB color) { for(uint8_t i=0;i<count;++i)leds[i]=color; }
 int draws=0;struct { void show(){++draws;} } FastLED;
 constexpr uint8_t kPowerLed=14,kLinkLed=13,kAliveLed=12,kLedCount=9;
-struct{bool on=false;}power410;bool powerLedsOff410=false;
+struct{bool on=false;}lowPowerState;bool powerLedsOff=false;
 void digitalWrite(uint8_t pin,bool value);
-namespace lasergame{struct Blue{void idle(uint8_t pin,bool on){digitalWrite(pin,on);}void stop(){}};Blue& blueUpdate49(){static Blue blue;return blue;}}
+namespace lasergame{struct Blue{void idle(uint8_t pin,bool on){digitalWrite(pin,on);}void stop(){}};Blue& blueUpdate(){static Blue blue;return blue;}}
 int pins[17]={}; void digitalWrite(uint8_t pin,bool value) { pins[pin]=value; }
 struct Link { bool online=false,paired=false,pending=false;uint8_t baseHue=160,position=1,transactionPhase=3;uint32_t state=0,preparedToken=123;lasergame::Mac gun=lasergame::gunMac(3); } connection;
-uint8_t resetIdleHue49=160;uint8_t targetIdleHue49(){return resetIdleHue49;}
-bool targetTestMode411(){return false;}bool testHadHit411=false;struct{uint32_t started=0;}testHit411;
-lasergame::Mac colorOwner41;uint32_t colorToken41=0,teamColor41=0;
+uint8_t resetIdleHue=160;uint8_t targetIdleHue(){return resetIdleHue;}
+bool targetTestMode(){return false;}bool testHadHit=false;struct{uint32_t started=0;}testHit;
+lasergame::Mac colorOwner;uint32_t colorToken=0,teamColor=0;
 CRGB leds[kLedCount]; uint32_t lastLedUpdate=0,deathAnimationStarted=0,lastIrActivity=0;
-CRGB lastAppliedColor41;bool hasAppliedColor41=false;
+CRGB lastAppliedColor;bool hasAppliedColor=false;
 bool wasAlive=true,deathAnimation=false;
 ${renderer}
 void reset(uint8_t position,bool pending=false) {
   connection=Link();connection.position=position;connection.pending=pending;
-  power410.on=powerLedsOff410=false;hasAppliedColor41=false;lastAppliedColor41=CRGB::Black;
-  resetIdleHue49=connection.baseHue;
-  colorOwner41=lasergame::Mac();colorToken41=teamColor41=0;
+  lowPowerState.on=powerLedsOff=false;hasAppliedColor=false;lastAppliedColor=CRGB::Black;
+  resetIdleHue=connection.baseHue;
+  colorOwner=lasergame::Mac();colorToken=teamColor=0;
   connection.state=(1u<<8)|(1u<<9)|(1u<<11);lastLedUpdate=0;wasAlive=true;deathAnimation=false;
   for(auto& pin:pins)pin=0;fill_solid(leds,kLedCount,CRGB::Black);
 }
 int lit() { int count=0;for(auto led:leds)if(led.value)++count;return count; }
 int main() {
-  reset(1);resetIdleHue49=48;showLeds(450);assert(leds[0].hue==48&&connection.baseHue==160);resetIdleHue49=160;
+  reset(1);resetIdleHue=48;showLeds(450);assert(leds[0].hue==48&&connection.baseHue==160);resetIdleHue=160;
   reset(1);showLeds(450);assert(lit()==9&&pins[kLinkLed]==0);showLeds(850);assert(lit()==0);
   reset(2);showLeds(450);assert(lit()==9&&pins[kLinkLed]==0);showLeds(850);assert(lit()==9);
   reset(1,true);showLeds(150);assert(lit()==9);showLeds(300);assert(lit()==0);
@@ -75,24 +75,24 @@ int main() {
   }
   reset(1);connection.paired=connection.online=true;connection.transactionPhase=2;showLeds(300);assert(pins[kAliveLed]==0&&pins[kLinkLed]==0);
   showLeds(450);assert(pins[kAliveLed]==1); // Commit-ready is blinking, never a finalized link.
-  reset(1);resetIdleHue49=240;showLeds(450);assert(leds[0].hue==240&&connection.baseHue==160);
+  reset(1);resetIdleHue=240;showLeds(450);assert(leds[0].hue==240&&connection.baseHue==160);
   for(int red=0;red<2;++red)for(int green=0;green<2;++green){
     reset(1);showLeds(450);pins[kPowerLed]=red;pins[kAliveLed]=green;
-    power410.on=true;const int before=draws;showLeds(500);
+    lowPowerState.on=true;const int before=draws;showLeds(500);
     assert(lit()==0&&pins[kPowerLed]==red&&pins[kAliveLed]==green&&pins[kLinkLed]==1&&draws==before+1);
     showLeds(550);assert(draws==before+1);
     leds[0]=CRGB(CHSV(32,255,180));showLeds(1000);assert(lit()==0&&draws==before+2);
     assert(pins[kPowerLed]==red&&pins[kAliveLed]==green&&pins[kLinkLed]==1);
-    power410.on=false;showLeds(1050);assert(pins[kPowerLed]==1&&pins[kLinkLed]==0);
+    lowPowerState.on=false;showLeds(1050);assert(pins[kPowerLed]==1&&pins[kLinkLed]==0);
   }
-  reset(1);connection.online=connection.paired=true;colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x123456;
+  reset(1);connection.online=connection.paired=true;colorOwner=connection.gun;colorToken=connection.preparedToken;teamColor=0x123456;
   showLeds(500);assert(lit()==4&&leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56);
-  colorToken41=124;showLeds(550);assert(leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56); // Keep last applied color, not a stale incoming scope.
+  colorToken=124;showLeds(550);assert(leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56); // Keep last applied color, not a stale incoming scope.
   connection.online=false;showLeds(600);assert(leds[0].red==0x12&&leds[0].green==0x34&&leds[0].blue==0x56);
   reset(1);showLeds(450);connection.online=connection.paired=true;connection.state&=~(1u<<8);
-  colorOwner41=connection.gun;colorToken41=connection.preparedToken;teamColor41=0x00ff00;
-  showLeds(500);assert(!hasAppliedColor41&&leds[0].hue==160); // Menu draft does not jump color.
-  connection.state|=1u<<8;showLeds(550);assert(hasAppliedColor41&&leds[0].green==255);
+  colorOwner=connection.gun;colorToken=connection.preparedToken;teamColor=0x00ff00;
+  showLeds(500);assert(!hasAppliedColor&&leds[0].hue==160); // Menu draft does not jump color.
+  connection.state|=1u<<8;showLeds(550);assert(hasAppliedColor&&leds[0].green==255);
   connection.online=false;showLeds(600);assert(leds[0].green==255); // Disconnect keeps applied color.
 }
 `;

@@ -24,9 +24,9 @@ test('build and both normal upload paths enforce the same memory gate',()=>{
 });
 test('gun constant error lines stay flash-backed with bounded, terminated LCD copies',()=>{
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
-  assert.doesNotMatch(gun,/error41\("/);
+  assert.doesNotMatch(gun,/showError\("/);
   assert.match(gun,/char codeLine\[17\] = \{\}, textLine\[17\] = \{\}/);
   assert.match(gun,/strncpy_P\(codeLine, reinterpret_cast<PGM_P>\(code\), 16\)/);
   assert.match(gun,/strncpy_P\(textLine, reinterpret_cast<PGM_P>\(text\), 16\)/);
-  assert.match(gun,/error41\(codeLine, textLine, unsafe\)/);
+  assert.match(gun,/showError\(codeLine, textLine, unsafe\)/);
 });

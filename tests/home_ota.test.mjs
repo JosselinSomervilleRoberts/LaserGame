@@ -17,7 +17,7 @@ test('home OTA keeps exact 24-byte records, bounded slots, role releases and wra
 #include <cassert>
 using namespace lasergame;
 int main(){
- static_assert(sizeof(RadioReport47)==24,"radio grew");static_assert(sizeof(HomeOtaJobs)<160,"job RAM grew");
+ static_assert(sizeof(RadioReport)==24,"radio grew");static_assert(sizeof(HomeOtaJobs)<160,"job RAM grew");
  assert(kFirmwareCode==kGunFirmwareCode&&kMinimumGunFirmware==412&&kMinimumTargetFirmware==412);
  FormFields fields;
  assert(parseForm("kind=gun&id=9&token=100&job=192,168,1,8,8767,600000,413&scope=9,7",fields)&&homeOtaFields(fields));
@@ -26,9 +26,9 @@ int main(){
  assert(fields.add("kind","gun")&&!homeOtaFields(fields));
  assert(parseForm("action=restart&token=100",fields)&&!homeOtaFields(fields));
  assert(parseForm("kind=gun&id=9&token=100&job=192,168,1,8,8767,600000,413&extra=9,7",fields)&&!homeOtaFields(fields));
- RadioReport47 r;r.packet=Packet(kHomeOta,100);r.packet.term=7;
+ RadioReport r;r.packet=Packet(kHomeOta,100);r.packet.term=7;
  assert(parseHomeOtaSpec("192,168,1,8,8767,600000,413",r));assert(r.size()==24);
- uint8_t bytes[24];r.bytes(bytes);RadioReport47 decoded;assert(decodeReport47(bytes,24,decoded));assert(!decodeReport47(bytes,12,decoded));
+ uint8_t bytes[24];r.bytes(bytes);RadioReport decoded;assert(decodeReport(bytes,24,decoded));assert(!decodeReport(bytes,12,decoded));
  assert(!parseHomeOtaSpec("192,168,4,8,8767,600000,413",r));
  assert(!parseHomeOtaSpec("8,8,8,8,8767,600000,413",r));
  assert(!parseHomeOtaSpec("192,168,1,8,0,600000,413",r));

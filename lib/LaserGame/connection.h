@@ -79,7 +79,7 @@ class GunConnection {
   }
   void ping(GunPeer& peer, uint32_t now) {
     // Keep one challenge outstanding so delayed replies aren't invalidated.
-    if (!peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout410:kTimeoutMs)) {
+    if (!peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout:kTimeoutMs)) {
       peer.challenge = now ? now : 1;
       peer.challengeStarted = now;
       peer.pingAttempts=0;
@@ -170,12 +170,12 @@ class GunConnection {
       ping(peers[index], now);
     } else if (index >= 0 && packet.idMessage == Pong) {
       auto& peer = peers[index];
-      if (!peer.validated || !peer.challenge || packet.value != peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout410:kTimeoutMs)) return;
+      if (!peer.validated || !peer.challenge || packet.value != peer.challenge || elapsed(now, peer.challengeStarted, lowPower?kLowPowerTimeout:kTimeoutMs)) return;
       if(!(packet.term&kPingStateMarker)||(packet.term&~(kPingStateMarker|kTargetStateMask)))return;
       if(packet.session()!=match)return;
-      peer.lowPower=packet.term&kLowPowerStateBit410;
+      peer.lowPower=packet.term&kLowPowerStateBit;
       const bool piggy=packet.term&kPingStateMarker;
-      const bool echoed=piggy&&(packet.term&kTargetStateMask&~kLowPowerStateBit410)==(state&~kLowPowerStateBit410);
+      const bool echoed=piggy&&(packet.term&kTargetStateMask&~kLowPowerStateBit)==(state&~kLowPowerStateBit);
       peer.stateEchoed=echoed;
       const bool firstFront = index == 0 && !peer.paired;
       peer.lastSeen = now;
@@ -208,7 +208,7 @@ class GunConnection {
     }
   }
   void tick(uint32_t now) {
-    const uint32_t cadence=lowPower?kLowPowerHeartbeat410:state&(1u<<10)?kHeartbeatMs:kLobbyHeartbeatMs;
+    const uint32_t cadence=lowPower?kLowPowerHeartbeat:state&(1u<<10)?kHeartbeatMs:kLobbyHeartbeatMs;
     const bool changed=!stateKnown||lastState!=state||lastStateMatch!=match;
     if(changed){stateKnown=true;lastState=state;lastStateMatch=match;for(auto& peer:peers){peer.stateEchoed=false;peer.lastPing=now-cadence;}}
     if (pairRequested && elapsed(now, requestedAt, kPairingMs)) pairRequested = false;
@@ -232,7 +232,7 @@ class GunConnection {
     }
     for (auto& peer : peers) {
       if (!peer.mac.valid()) continue;
-      if (peer.online && elapsed(now, peer.lastSeen, lowPower?kLowPowerTimeout410:kTimeoutMs)) {
+      if (peer.online && elapsed(now, peer.lastSeen, lowPower?kLowPowerTimeout:kTimeoutMs)) {
         peer.online = false;
         peer.committed = false;
         peer.prepared = peer.commitReady = false;
@@ -240,7 +240,7 @@ class GunConnection {
       }
       const uint32_t interval=lowPower?cadence:peer.challenge?(peer.pingAttempts<4?kPingRepairMs:kHeartbeatMs):cadence;
       if(peer.validated&&elapsed(now,peer.lastPing,interval))ping(peer,now);
-      if (!peer.online && elapsed(now, peer.lastRetry, lowPower?kLowPowerHeartbeat410:kRetryMs)) {
+      if (!peer.online && elapsed(now, peer.lastRetry, lowPower?kLowPowerHeartbeat:kRetryMs)) {
         out.send(peer.mac, peer.paired ? Probe : Accept, peer.paired ? 0 : 1);
         peer.lastRetry = now;
       }
@@ -287,7 +287,7 @@ class TargetConnection {
     gun=gunMac(record.gun);preparedToken=record.token;
     transactionPhase=record.phase;
     paired=record.phase==3;pending=record.phase==1||record.phase==2;online=accepted=false;
-    previousGun=validPlayer48(record.previousGun)?gunMac(record.previousGun):Mac();previousAccepted=record.previousAccepted;
+    previousGun=validPlayer(record.previousGun)?gunMac(record.previousGun):Mac();previousAccepted=record.previousAccepted;
     previousState=record.previousState;
     if(pending) {proposedState=record.proposedState;state=proposedState&~uint32_t(1<<10);}
     else proposedState=state;
@@ -344,7 +344,7 @@ class TargetConnection {
     if (packet.reserved[0] != kProtocolVersion) return;
     if (packet.idMessage == InviteBack) {
       const uint8_t requestedId=packet.value&255,previousId=(packet.value>>8)&255;
-      if (from == sibling && validPlayer48(requestedId) && (validPlayer48(previousId)||previousId==kUnknownPlayer) &&
+      if (from == sibling && validPlayer(requestedId) && (validPlayer(previousId)||previousId==kUnknownPlayer) &&
           !(packet.value&0xffff0000) && packet.term<=kTargetStateMask &&
           (position==2 || (previousId==kUnknownPlayer && !packet.term))) {
         const Mac requested = gunMac(uint8_t(packet.value));
@@ -352,7 +352,7 @@ class TargetConnection {
         // The fixed front is the kit association source. This keeps rollback
         // owners identical if a new IR attempt interrupts one-side finalization.
         if(position==2 && pending && gun==requested && !preparedToken) {
-          previousGun=validPlayer48(previousId)?gunMac(previousId):Mac();previousState=packet.term;previousAccepted=false;
+          previousGun=validPlayer(previousId)?gunMac(previousId):Mac();previousState=packet.term;previousAccepted=false;
         }
       }
       return;
@@ -367,8 +367,8 @@ class TargetConnection {
       case Ping:
         if (!accepted || !packet.value) break;
         if(!(packet.term&kPingStateMarker)||(packet.term&~(kPingStateMarker|kTargetStateMask)))break;
-        gunLowPower=packet.term&kLowPowerStateBit410;
-        match=packet.session();proposedState=(packet.term&kTargetStateMask&~kLowPowerStateBit410)|(lowPower?kLowPowerStateBit410:0);
+        gunLowPower=packet.term&kLowPowerStateBit;
+        match=packet.session();proposedState=(packet.term&kTargetStateMask&~kLowPowerStateBit)|(lowPower?kLowPowerStateBit:0);
         state=pending?proposedState&~uint32_t(1<<10):proposedState;
         online = true;
         if (!pending) paired = true;
@@ -403,12 +403,12 @@ class TargetConnection {
     }
   }
   void tick(uint32_t now) {
-    if (online && elapsed(now, lastSeen, (lowPower||gunLowPower)?kLowPowerTimeout410:kTimeoutMs)) online = false;
+    if (online && elapsed(now, lastSeen, (lowPower||gunLowPower)?kLowPowerTimeout:kTimeoutMs)) online = false;
     // A prepared transition is a promise to the coordinator. It must recover
     // through its saved token, an explicit rejection, or new deliberate IR;
     // a timeout alone cannot split a kit after one target finalized/rebooted.
     if (pending && !preparedToken && elapsed(now, pairingStarted, kPairingMs)) cancelPair();
-    if ((paired || pending) && !online && elapsed(now, lastRetry, lowPower?kLowPowerHeartbeat410:kRetryMs)) {
+    if ((paired || pending) && !online && elapsed(now, lastRetry, lowPower?kLowPowerHeartbeat:kRetryMs)) {
       request();
       lastRetry = now;
     }

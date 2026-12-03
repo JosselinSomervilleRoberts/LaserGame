@@ -14,10 +14,10 @@ constexpr uint8_t kProtocolVersion = 5;
 constexpr uint8_t kScoreSchema = 4;
 constexpr uint32_t kHeartbeatMs = 500;
 constexpr uint32_t kLobbyHeartbeatMs = 1000;
-constexpr uint8_t kKitReport47=150;
+constexpr uint8_t kKitReport=150;
 constexpr uint32_t kPingRepairMs = 150;
 constexpr uint32_t kPingStateMarker = 0x40000000;
-constexpr uint32_t kLowPowerStateBit410=1u<<20;
+constexpr uint32_t kLowPowerStateBit=1u<<20;
 constexpr uint32_t kTargetStateMask=0x1fffffu;
 constexpr uint32_t kRetryMs = 1000;
 constexpr uint32_t kTimeoutMs = 3000;
@@ -49,8 +49,8 @@ inline Mac gatewayMac() {
   return Mac(bytes);
 }
 inline Mac hostMac() { return gunMac(LASERGAME_HOST_PLAYER); }
-inline bool validPlayer48(uint8_t player){return player>=1&&player<=kPlayers;}
-inline bool validTeamAssignments48(uint16_t mask,const uint8_t* desired,bool strictUnselected){
+inline bool validPlayer(uint8_t player){return player>=1&&player<=kPlayers;}
+inline bool validTeamAssignments(uint16_t mask,const uint8_t* desired,bool strictUnselected){
   if(!desired||!mask||(mask&~uint16_t((1u<<kPlayers)-1u)))return false;
   uint16_t seen=0;
   for(uint8_t slot=0;slot<kPlayers;++slot){const uint8_t team=desired[slot];
@@ -59,10 +59,10 @@ inline bool validTeamAssignments48(uint16_t mask,const uint8_t* desired,bool str
   }
   return true;
 }
-inline uint8_t teamHue48(uint8_t team){return ((team&7)*32)|((team&8)?16:0);}
-inline uint8_t gunStatusTeam48(uint32_t status){return (status>>13)&15;}
+inline uint8_t teamHue(uint8_t team){return ((team&7)*32)|((team&8)?16:0);}
+inline uint8_t gunStatusTeam(uint32_t status){return (status>>13)&15;}
 inline bool isGun(const Mac& mac) {
-  return validPlayer48(mac.bytes[5]) && mac == gunMac(mac.bytes[5]);
+  return validPlayer(mac.bytes[5]) && mac == gunMac(mac.bytes[5]);
 }
 inline bool isTarget(const Mac& mac) {
   return mac.bytes[0] == 0x32 && mac.bytes[1] == 0x32 && mac.bytes[2] == 0x32 &&
@@ -159,28 +159,28 @@ enum Message : uint8_t {
   TargetColor = 109,
   CheatsConfig = 115,
   DisconnectKit = 116,
-  FactoryBegin42 = 117,
-  FactoryEnd42 = 118,
-  ShotsReport42 = 119,
-  ShotsRequest42 = 120,
-  ShotsReply42 = 121,
-  PlayerState42 = 122,
-  GlobalState42 = 123,
-  StateReport42 = 124,
-  DefaultsRevision42 = 125,
-  DefaultsBegin42 = 129,
-  DefaultsChunk42 = 130,
-  DefaultsCommit42 = 131,
-  DefaultsAck42 = 132,
-  DescriptorBegin42 = 133,
-  DescriptorEnd42 = 134,
-  DescriptorState42 = 135,
-  DescriptorCommit42 = 136,
-  DescriptorAck42 = 137,
-  DescriptorRequest42 = 138,
-  TeamAssign43=139,TeamAck43=140,SetupReport43=141,
+  FactoryBegin = 117,
+  FactoryEnd = 118,
+  ShotsReport = 119,
+  ShotsRequest = 120,
+  ShotsReply = 121,
+  PlayerState = 122,
+  GlobalState = 123,
+  StateReport = 124,
+  DefaultsRevision = 125,
+  DefaultsBegin = 129,
+  DefaultsChunk = 130,
+  DefaultsCommit = 131,
+  DefaultsAck = 132,
+  DescriptorBegin = 133,
+  DescriptorEnd = 134,
+  DescriptorState = 135,
+  DescriptorCommit = 136,
+  DescriptorAck = 137,
+  DescriptorRequest = 138,
+  TeamAssign=139,TeamAck=140,SetupReport=141,
   BuildIdentity=142,BuildProbe=143, // Optional read-only identity challenge/reply.
-  UnsafeHit46=144 // Owner-bound, unattributed IR burst; value is side 1/2.
+  UnsafeHit=144 // Owner-bound, unattributed IR burst; value is side 1/2.
 };
 
 inline bool decodePacket(const uint8_t* data, size_t length, Packet& packet) {
@@ -204,7 +204,7 @@ inline uint8_t shotCrc8(uint32_t payload) {
 inline uint32_t encodeShot(uint8_t player, uint8_t weapon, uint8_t role, uint8_t team,
                            uint8_t channel = 0, uint8_t sequence = 0) {
   if (!weapon && !channel) channel = kChannel;
-  if (!validPlayer48(player) || weapon > 1 || role < 1 || role > 2 || team >= kTeams ||
+  if (!validPlayer(player) || weapon > 1 || role < 1 || role > 2 || team >= kTeams ||
       sequence > 15 || (weapon ? channel != 0 : channel < 1 || channel > 13))
     return 0;
   // Canonical version3 is internal/radio only: direct player1..15, team0..15,
@@ -225,7 +225,7 @@ inline bool decodeShot(uint64_t value, Shot& shot) {
   next.weapon = (payload >> 8) & 1;
   next.channel = (payload >> 10) & 15;
   next.sequence = (payload >> 14) & 15;
-  if (!validPlayer48(next.player) ||
+  if (!validPlayer(next.player) ||
       (next.weapon ? next.channel != 0 : next.channel < 1 || next.channel > 13))
     return false;
   shot = next;
@@ -236,13 +236,13 @@ inline bool decodeHit(uint32_t value, Shot& shot, uint8_t& target) {
   return (target == 1 || target == 2) && decodeShot((value & 0x3fffffffu) | (3u << 30), shot) &&
          shot.weapon != 0;
 }
-inline bool encodeTeamConfig41(uint8_t team, uint8_t hue, bool friendly, bool confirmed,
+inline bool encodeTeamConfig(uint8_t team, uint8_t hue, bool friendly, bool confirmed,
                                uint32_t& word) {
   if (team >= kTeams) return false;
   word = hue | (uint32_t(team) << 8) | (uint32_t(friendly) << 16) | (uint32_t(confirmed) << 17);
   return true;
 }
-inline bool decodeTeamConfig41(uint32_t word, uint8_t& team, uint8_t& hue, bool& friendly,
+inline bool decodeTeamConfig(uint32_t word, uint8_t& team, uint8_t& hue, bool& friendly,
                                bool& confirmed) {
   if (word & ~uint32_t(0x30fff)) return false;
   hue = word;

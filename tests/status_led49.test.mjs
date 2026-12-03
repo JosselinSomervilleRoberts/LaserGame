@@ -10,17 +10,17 @@ test('green means finalized pairing and normal-power blue indicates image recept
 #include "power_policy.h"
 using namespace lasergame;
 int main(){for(uint32_t now=0;now<4000;now++){
- assert(pairingGreen49(now,true,false)&&pairingGreen49(now,true,true));
- assert(!pairingGreen49(now,false,false)&&pairingGreen49(now,false,true)==bool((now/140)%2));
- assert(!updateBlue49(now,false,false));
- assert(updateBlue49(now,true,false)==bool((now/100)%2));
- assert(updateBlue49(now,false,true)==bool((now/800)%2));
- assert(updateBlue49(now,true,true)==updateBlue49(now,true,false));
+ assert(pairingGreen(now,true,false)&&pairingGreen(now,true,true));
+ assert(!pairingGreen(now,false,false)&&pairingGreen(now,false,true)==bool((now/140)%2));
+ assert(!updateBlue(now,false,false));
+ assert(updateBlue(now,true,false)==bool((now/100)%2));
+ assert(updateBlue(now,false,true)==bool((now/800)%2));
+ assert(updateBlue(now,true,true)==updateBlue(now,true,false));
 }}
 `});execFileSync('.build/test_status_led49');
   const gun=readFileSync('gun/gun.ino','utf8'),target=readFileSync('plastron/plastron.ino','utf8');
   const normal=gun.slice(gun.indexOf('void gererAttenteDeConnexion()'),gun.indexOf('\nvoid affichage()'));
-  assert.match(normal,/blueUpdate49\(\)\.idle\(led,fieldConsole.power410.on\)/);assert.doesNotMatch(normal,/ledState/);
+  assert.match(normal,/blueUpdate\(\)\.idle\(led,fieldConsole.lowPowerState.on\)/);assert.doesNotMatch(normal,/ledState/);
   const setup=target.slice(target.indexOf('void setup()'),target.indexOf('\nvoid loop()'));
   assert.ok(setup.indexOf('digitalWrite(kPowerLed, HIGH)')<setup.indexOf('initializeInstalledImage()'));
   assert.match(gun,/view\.transfer=fieldConsole\.homeJobs\.busy\(\)/);
@@ -28,7 +28,7 @@ int main(){for(uint32_t now=0;now<4000;now++){
 
 test('OTA-only blue timer cannot alias steady-on with slow chunk callbacks and releases on every stop',()=>{
   const source=readFileSync('lib/LaserGame/power_policy.h','utf8');
-  const timer=source.slice(source.indexOf('class UpdateBlueTicker49'),source.indexOf('#endif',source.indexOf('class UpdateBlueTicker49')));
+  const timer=source.slice(source.indexOf('class UpdateBlueTicker'),source.indexOf('#endif',source.indexOf('class UpdateBlueTicker')));
   mkdirSync('.build',{recursive:true});
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-o','.build/test_blue_timer49','-'],{input:`
 #include <cassert>
@@ -39,7 +39,7 @@ int pinValue=0,starts=0,stops=0,period=0;std::function<void()> tick;
 void digitalWrite(int pin,bool level){assert(pin==15||pin==13);pinValue=level;}
 struct Ticker{void attach_ms(uint16_t ms,std::function<void()> callback){period=ms;tick=callback;++starts;}void detach(){tick=nullptr;++stops;}};
 ${timer}
-int main(){UpdateBlueTicker49 blue;blue.start(-1,100);assert(!starts);blue.start(15,800);assert(starts==1&&period==800&&!pinValue);
+int main(){UpdateBlueTicker blue;blue.start(-1,100);assert(!starts);blue.start(15,800);assert(starts==1&&period==800&&!pinValue);
  tick();assert(pinValue);blue.start(15,100);assert(starts==2&&stops==1&&period==100&&!pinValue);
  for(int callback=0;callback<30;callback++){blue.start(15,100);assert(starts==2);tick();assert(pinValue);tick();assert(!pinValue);}
  blue.stop();assert(stops==2&&!pinValue&&!tick);blue.stop();assert(stops==2);blue.start(13,100);assert(starts==3);blue.stop();assert(!pinValue&&!tick);
@@ -52,9 +52,9 @@ int main(){UpdateBlueTicker49 blue;blue.start(-1,100);assert(!starts);blue.start
 `});execFileSync('.build/test_blue_timer49');
   const receiver=readFileSync('lib/LaserGame/home_receiver.h','utf8');
   assert.match(receiver,/if\(failed\)return/);
-  assert.match(receiver,/blueUpdate49\(\)\.start\(activityPin,800\)/);
-  assert.ok((receiver.match(/blueUpdate49\(\)\.stop\(\)/g)??[]).length>=2);
-  assert.match(readFileSync('lib/LaserGame/maintenance.h','utf8'),/ArduinoOTA\.onError.*blueUpdate49\(\)\.stop\(\)/);
+  assert.match(receiver,/blueUpdate\(\)\.start\(activityPin,800\)/);
+  assert.ok((receiver.match(/blueUpdate\(\)\.stop\(\)/g)??[]).length>=2);
+  assert.match(readFileSync('lib/LaserGame/maintenance.h','utf8'),/ArduinoOTA\.onError.*blueUpdate\(\)\.stop\(\)/);
 });
 
 test('original target red LED is driven by D5 GPIO14 through its resistor, not a direct power LED',()=>{

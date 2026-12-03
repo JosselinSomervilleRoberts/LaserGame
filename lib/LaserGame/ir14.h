@@ -2,9 +2,9 @@
 #include "protocol.h"
 
 namespace lasergame {
-constexpr uint16_t kIrBits44 = 14;
+constexpr uint16_t kIrBits = 14;
 constexpr uint16_t kInvalidIr14=0;
-inline bool validIr14(uint16_t frame){return frame&&frame<(1u<<kIrBits44);}
+inline bool validIr14(uint16_t frame){return frame&&frame<(1u<<kIrBits);}
 // MSB-first CRC over exactly nine bits: x^5 + x^4 + x^2 + 1,
 // initial zero, no reflection/final XOR. HD=4 for this 14-bit codeword.
 inline uint8_t irCrc5(uint16_t payload) {
@@ -17,18 +17,18 @@ inline uint8_t irCrc5(uint16_t payload) {
   return crc;
 }
 inline uint16_t encodeIr14(bool pairing, uint8_t player, uint8_t teamOrChannel) {
-  if (!validPlayer48(player) ||
+  if (!validPlayer(player) ||
       (pairing ? teamOrChannel < 1 || teamOrChannel > 13 : teamOrChannel >= kTeams)) return kInvalidIr14;
   const uint16_t payload = (uint16_t(pairing) << 8) | (uint16_t(player) << 4) | teamOrChannel;
   return (payload << 5) | irCrc5(payload);
 }
 inline bool decodeIr14Strict(uint64_t value, Shot& shot) {
-  if (value >= (1u << kIrBits44)) return false;
+  if (value >= (1u << kIrBits)) return false;
   const uint16_t payload = uint16_t(value) >> 5;
   if ((value & 31) != irCrc5(payload)) return false;
   const bool pairing = payload & 256;
   const uint8_t player = (payload >> 4) & 15, field = payload & 15;
-  if (!validPlayer48(player) || (pairing ? field < 1 || field > 13 : field >= kTeams))
+  if (!validPlayer(player) || (pairing ? field < 1 || field > 13 : field >= kTeams))
     return false;
   Shot next;
   next.player = player;
@@ -47,8 +47,8 @@ inline bool decodeIr14Strict(uint64_t value, Shot& shot) {
 inline bool decodeIr14(uint64_t value, Shot& shot, bool repair = false, bool* corrected = nullptr) {
   if(corrected)*corrected=false;
   if(decodeIr14Strict(value,shot))return true;
-  if(!repair||value>=(1u<<kIrBits44))return false;
-  for(uint8_t bit=0;bit<kIrBits44;++bit){Shot candidate;
+  if(!repair||value>=(1u<<kIrBits))return false;
+  for(uint8_t bit=0;bit<kIrBits;++bit){Shot candidate;
     if(decodeIr14Strict(value^(1u<<bit),candidate)&&candidate.weapon){
       shot=candidate;if(corrected)*corrected=true;return true;
     }

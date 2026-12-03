@@ -23,7 +23,7 @@ test('LGC/LGA bytes match the actual C++ codec and standard CRC32',()=>{
 #include <cstdio>
 #include "control_wire.h"
 using namespace lasergame;
-int main(){uint8_t payload[8]={'P','A','M',0,0,0,0,0},bytes[148]={};size_t n=encodeControl42(bytes,sizeof(bytes),0x12345678,RenamePlayer41,2,7,payload,8);for(size_t i=0;i<n;i++)printf("%02x",bytes[i]);puts("");uint8_t ack[20];encodeAck42(ack,0x12345678,202,AckOk41,8);for(auto value:ack)printf("%02x",value);puts("");}
+int main(){uint8_t payload[8]={'P','A','M',0,0,0,0,0},bytes[148]={};size_t n=encodeControl42(bytes,sizeof(bytes),0x12345678,RenamePlayer,2,7,payload,8);for(size_t i=0;i<n;i++)printf("%02x",bytes[i]);puts("");uint8_t ack[20];encodeAck42(ack,0x12345678,202,AckOk,8);for(auto value:ack)printf("%02x",value);puts("");}
 `});
   const [command,ack]=execFileSync('.build/test_control_client',{encoding:'utf8'}).trim().split('\n');
   const bytes=namedCommand('name',{player:2,name:'PAM',expectedRevision:7,requestId:0x12345678});assert.equal(Buffer.from(bytes).toString('hex'),command);assert.equal(decodeCommand(bytes).expectedRevision,7);

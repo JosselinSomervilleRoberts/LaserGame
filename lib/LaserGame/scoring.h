@@ -36,25 +36,25 @@ struct Scores {
   }
   bool encodePersistent(uint8_t* eeprom,size_t size)const{
     if(!eeprom||size<179||!validOrEmpty())return false;
-    const bool extended=size>=kScoreExtensionOffset48+kScoreExtensionBytes48;
+    const bool extended=size>=kScoreExtensionOffset+kScoreExtensionBytes;
     if(!extended)for(uint8_t i=9;i<kPlayers;++i)if(givenEnemy[i]||givenFriendly[i]||receivedEnemy[i]||receivedFriendly[i])return false;
-    if(extended){const auto* prior=eeprom+kScoreExtensionOffset48;
-      if(!extensionAbsent48(prior,kScoreExtensionBytes48)&&
-         (memcmp(prior,"KD48",4)||prior[6]!=1||prior[7]||profileRead32(prior+60)!=profileCrc41(prior,60)||
-          profileRead32(prior+56)!=profileCrc41(eeprom+101,78)))return false;}
+    if(extended){const auto* prior=eeprom+kScoreExtensionOffset;
+      if(!extensionAbsent48(prior,kScoreExtensionBytes)&&
+         (memcmp(prior,"KD48",4)||prior[6]!=1||prior[7]||profileRead32(prior+60)!=profileCrc(prior,60)||
+          profileRead32(prior+56)!=profileCrc(eeprom+101,78)))return false;}
     encodeLegacy(eeprom+101);
-    if(extended){auto* extra=eeprom+kScoreExtensionOffset48;memcpy(extra,"KD48",4);profileWrite16(extra+4,match);extra[6]=1;extra[7]=0;
+    if(extended){auto* extra=eeprom+kScoreExtensionOffset;memcpy(extra,"KD48",4);profileWrite16(extra+4,match);extra[6]=1;extra[7]=0;
       for(uint8_t i=0;i<6;++i){profileWrite16(extra+8+i*2,givenEnemy[9+i]);profileWrite16(extra+20+i*2,givenFriendly[9+i]);
         profileWrite16(extra+32+i*2,receivedEnemy[9+i]);profileWrite16(extra+44+i*2,receivedFriendly[9+i]);}
-      profileWrite32(extra+56,profileCrc41(eeprom+101,78));profileWrite32(extra+60,profileCrc41(extra,60));}
+      profileWrite32(extra+56,profileCrc(eeprom+101,78));profileWrite32(extra+60,profileCrc(extra,60));}
     return true;
   }
   bool decodePersistent(const uint8_t* eeprom,size_t size){
     if(!eeprom||size<179)return false;Scores next;if(!next.decodeLegacy(eeprom+101,78))return false;
-    if(size>=kScoreExtensionOffset48+kScoreExtensionBytes48){const auto* extra=eeprom+kScoreExtensionOffset48;
-      if(!extensionAbsent48(extra,kScoreExtensionBytes48)){
+    if(size>=kScoreExtensionOffset+kScoreExtensionBytes){const auto* extra=eeprom+kScoreExtensionOffset;
+      if(!extensionAbsent48(extra,kScoreExtensionBytes)){
         if(memcmp(extra,"KD48",4)||extra[6]!=1||extra[7]||profileRead16(extra+4)!=next.match||
-           profileRead32(extra+56)!=profileCrc41(eeprom+101,78)||profileRead32(extra+60)!=profileCrc41(extra,60))return false;
+           profileRead32(extra+56)!=profileCrc(eeprom+101,78)||profileRead32(extra+60)!=profileCrc(extra,60))return false;
         for(uint8_t i=0;i<6;++i){next.givenEnemy[9+i]=profileRead16(extra+8+i*2);next.givenFriendly[9+i]=profileRead16(extra+20+i*2);
           next.receivedEnemy[9+i]=profileRead16(extra+32+i*2);next.receivedFriendly[9+i]=profileRead16(extra+44+i*2);}
         if(!next.validOrEmpty())return false;

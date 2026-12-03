@@ -58,8 +58,8 @@ struct AcceptedNoticeValue {
 bool encodeAcceptedNotice(const AcceptedNoticeValue& value, uint16_t match, Packet& packet);
 bool decodeAcceptedNotice(const Mac& from, const Packet& packet, uint16_t match,
                           AcceptedNoticeValue& value);
-inline bool scoreFits41(int64_t value) { return value >= INT32_MIN && value <= INT32_MAX; }
-inline int64_t ledgerTotal41(int32_t penalty, const int32_t* values) {
+inline bool scoreFits(int64_t value) { return value >= INT32_MIN && value <= INT32_MAX; }
+inline int64_t ledgerTotal(int32_t penalty, const int32_t* values) {
   int64_t total = penalty;
   for (uint8_t i = 0; i < kPlayers; ++i) total += values[i];
   return total;
@@ -69,7 +69,7 @@ inline void ScoreLedger::reset(uint16_t match) {
   round = match;
 }
 inline int32_t ScoreLedger::points() const {
-  const int64_t total = ledgerTotal41(penalty, received);
+  const int64_t total = ledgerTotal(penalty, received);
   return total < INT32_MIN ? INT32_MIN : total > INT32_MAX ? INT32_MAX : int32_t(total);
 }
 inline bool ScoreLedger::award(uint8_t shooter, uint8_t position, bool killing, bool friendly,
@@ -83,7 +83,7 @@ inline bool ScoreLedger::award(uint8_t shooter, uint8_t position, bool killing, 
   (void)killing;
   const int32_t delta = friendly ? -50 : position == 1 ? rules.killFront : rules.killBack;
   const int64_t total = int64_t(awarded[index]) + delta;
-  if (awardedRevision[index] == UINT16_MAX || !scoreFits41(total)) {
+  if (awardedRevision[index] == UINT16_MAX || !scoreFits(total)) {
     overflow = true;
     return false;
   }
@@ -95,8 +95,8 @@ inline bool ScoreLedger::death(uint8_t position, const GameRules& rules) {
   if (!round) return false;
   if ((position != 1 && position != 2) || !rules.valid()) return false;
   const int32_t delta = position == 1 ? rules.deathFront : rules.deathBack;
-  const int64_t next = int64_t(penalty) + delta, total = ledgerTotal41(penalty, received) + delta;
-  if (!scoreFits41(next) || !scoreFits41(total)) {
+  const int64_t next = int64_t(penalty) + delta, total = ledgerTotal(penalty, received) + delta;
+  if (!scoreFits(next) || !scoreFits(total)) {
     overflow = true;
     return false;
   }
@@ -127,7 +127,7 @@ inline bool ScoreLedger::receive(uint8_t victim, uint8_t player, const Packet& p
   const uint8_t index = victim - 1;
   if (!revision || revision <= receivedRevisions[index]) return false;
   const int32_t value = int32_t(packet.value);
-  if (!scoreFits41(ledgerTotal41(penalty, received) - received[index] + value)) {
+  if (!scoreFits(ledgerTotal(penalty, received) - received[index] + value)) {
     overflow = true;
     return false;
   }
@@ -147,7 +147,7 @@ inline bool ScoreLedger::importLegacy(const Scores& scores) {
     next.awardedRevision[i] = scores.givenEnemy[i] || scores.givenFriendly[i] ? 1 : 0;
     next.receivedRevisions[i] = scores.receivedEnemy[i] || scores.receivedFriendly[i] ? 1 : 0;
   }
-  if (!scoreFits41(ledgerTotal41(next.penalty, next.received))) return false;
+  if (!scoreFits(ledgerTotal(next.penalty, next.received))) return false;
   *this = next;
   return true;
 }
@@ -166,14 +166,14 @@ inline void ScoreLedger::encode(uint8_t (&bytes)[128]) const {
     profileWrite16(bytes + 84 + i * 2, awardedRevision[i]);
     profileWrite16(bytes + 102 + i * 2, receivedRevisions[i]);
   }
-  profileWrite32(bytes + 120, profileCrc41(bytes, 120));
+  profileWrite32(bytes + 120, profileCrc(bytes, 120));
 }
 inline bool ScoreLedger::decode(const uint8_t* bytes, size_t size) {
   return decodeLegacy(bytes,size,true);
 }
 inline bool ScoreLedger::decodeLegacy(const uint8_t* bytes,size_t size,bool checkTotal){
   if (!bytes || size != 128 || memcmp(bytes, "SLG1", 4) || bytes[4] != 1 || bytes[5] > 1 ||
-      profileRead32(bytes + 124) || profileRead32(bytes + 120) != profileCrc41(bytes, 120))
+      profileRead32(bytes + 124) || profileRead32(bytes + 120) != profileCrc(bytes, 120))
     return false;
   ScoreLedger next;
   next.round = profileRead16(bytes + 6);
@@ -190,49 +190,49 @@ inline bool ScoreLedger::decodeLegacy(const uint8_t* bytes,size_t size,bool chec
       return false;
   }
   if ((!next.round && (next.penalty || next.overflow)) ||
-      (checkTotal&&!scoreFits41(ledgerTotal41(next.penalty, next.received))))
+      (checkTotal&&!scoreFits(ledgerTotal(next.penalty, next.received))))
     return false;
   *this = next;
   return true;
 }
 inline bool ScoreLedger::encodePersistent(uint8_t* eeprom, size_t size) const {
   if (!eeprom || size < 608) return false;
-  const bool extended=size>=kLedgerExtensionOffset48+kLedgerExtensionBytes48;
+  const bool extended=size>=kLedgerExtensionOffset+kLedgerExtensionBytes;
   if(!extended)for(uint8_t i=9;i<kPlayers;++i)if(awarded[i]||received[i]||awardedRevision[i]||receivedRevisions[i])return false;
-  if(extended){const auto* prior=eeprom+kLedgerExtensionOffset48;
-    if(!extensionAbsent48(prior,kLedgerExtensionBytes48)&&
-       (memcmp(prior,"SL48",4)||prior[6]!=1||prior[7]||profileRead32(prior+84)!=profileCrc41(prior,84)||
-        profileRead32(prior+80)!=profileCrc41(eeprom+480,128)))return false;}
+  if(extended){const auto* prior=eeprom+kLedgerExtensionOffset;
+    if(!extensionAbsent48(prior,kLedgerExtensionBytes)&&
+       (memcmp(prior,"SL48",4)||prior[6]!=1||prior[7]||profileRead32(prior+84)!=profileCrc(prior,84)||
+        profileRead32(prior+80)!=profileCrc(eeprom+480,128)))return false;}
   uint8_t bytes[128];
   encode(bytes);
   memcpy(eeprom + 480, bytes, 128);
-  if(extended){auto* extra=eeprom+kLedgerExtensionOffset48;memcpy(extra,"SL48",4);profileWrite16(extra+4,round);extra[6]=1;extra[7]=0;
+  if(extended){auto* extra=eeprom+kLedgerExtensionOffset;memcpy(extra,"SL48",4);profileWrite16(extra+4,round);extra[6]=1;extra[7]=0;
     for(uint8_t i=0;i<6;++i){profileWrite32(extra+8+i*4,uint32_t(awarded[9+i]));profileWrite32(extra+32+i*4,uint32_t(received[9+i]));
       profileWrite16(extra+56+i*2,awardedRevision[9+i]);profileWrite16(extra+68+i*2,receivedRevisions[9+i]);}
-    profileWrite32(extra+80,profileCrc41(eeprom+480,128));profileWrite32(extra+84,profileCrc41(extra,84));}
+    profileWrite32(extra+80,profileCrc(eeprom+480,128));profileWrite32(extra+84,profileCrc(extra,84));}
   return true;
 }
 inline bool ScoreLedger::decodePersistent(const uint8_t* eeprom, size_t size) {
   if(!eeprom||size<608)return false;
-  const bool extended=size>=kLedgerExtensionOffset48+kLedgerExtensionBytes48;
-  const auto* extra=extended?eeprom+kLedgerExtensionOffset48:nullptr;
-  const bool present=extended&&!extensionAbsent48(extra,kLedgerExtensionBytes48);
+  const bool extended=size>=kLedgerExtensionOffset+kLedgerExtensionBytes;
+  const auto* extra=extended?eeprom+kLedgerExtensionOffset:nullptr;
+  const bool present=extended&&!extensionAbsent48(extra,kLedgerExtensionBytes);
   ScoreLedger next;if(!next.decodeLegacy(eeprom+480,128,!present))return false;
   if(present){
     if(memcmp(extra,"SL48",4)||extra[6]!=1||extra[7]||profileRead16(extra+4)!=next.round||
-       profileRead32(extra+80)!=profileCrc41(eeprom+480,128)||profileRead32(extra+84)!=profileCrc41(extra,84))return false;
+       profileRead32(extra+80)!=profileCrc(eeprom+480,128)||profileRead32(extra+84)!=profileCrc(extra,84))return false;
     for(uint8_t i=0;i<6;++i){next.awarded[9+i]=int32_t(profileRead32(extra+8+i*4));next.received[9+i]=int32_t(profileRead32(extra+32+i*4));
       next.awardedRevision[9+i]=profileRead16(extra+56+i*2);next.receivedRevisions[9+i]=profileRead16(extra+68+i*2);
       if((!next.awardedRevision[9+i]&&next.awarded[9+i])||(!next.receivedRevisions[9+i]&&next.received[9+i])||
          (!next.round&&(next.awardedRevision[9+i]||next.receivedRevisions[9+i])))return false;}
-    if(!scoreFits41(ledgerTotal41(next.penalty,next.received)))return false;
+    if(!scoreFits(ledgerTotal(next.penalty,next.received)))return false;
   }
   *this=next;return true;
 }
 inline bool ScoreLedger::persistentAbsent(const uint8_t* eeprom, size_t size) {
   if (!eeprom || size < 608) return false;
-  if(size>=kLedgerExtensionOffset48+kLedgerExtensionBytes48&&
-     !extensionAbsent48(eeprom+kLedgerExtensionOffset48,kLedgerExtensionBytes48))return false;
+  if(size>=kLedgerExtensionOffset+kLedgerExtensionBytes&&
+     !extensionAbsent48(eeprom+kLedgerExtensionOffset,kLedgerExtensionBytes))return false;
   bool zero = true, erased = true;
   for (size_t i = 480; i < 608; ++i) {
     zero = zero && !eeprom[i];

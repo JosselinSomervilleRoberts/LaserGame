@@ -25,13 +25,13 @@ class SerialConsole {
       }
       return;
     }
-    if(localCommandId41) {
-      CommandResult41 result;uint32_t request=0;
-      if(api.takeLocalCommand41(result,request)) {
-        headerLength=size_t(snprintf_P(storage.get(),kHeaderBytes,PSTR("LG1 response %lu %u "),static_cast<unsigned long>(localCommandId41),result.status));
+    if(localCommandId) {
+      CommandResult result;uint32_t request=0;
+      if(api.takeLocalCommand(result,request)) {
+        headerLength=size_t(snprintf_P(storage.get(),kHeaderBytes,PSTR("LG1 response %lu %u "),static_cast<unsigned long>(localCommandId),result.status));
         reply=String(F("{\"request\":"))+String(request)+F(",\"status\":")+String(result.status)+
           F(",\"code\":")+String(result.code)+F(",\"revision\":")+String(result.revision)+F("}");
-        localCommandId41=0;return;
+        localCommandId=0;return;
       }
       return; // The radio/API loop still services this bounded remote operation.
     }
@@ -53,14 +53,14 @@ class SerialConsole {
           if (parseLocalRequest(storage.get(), request)) {
             if(!strcmp(request.method,"POST")&&!strcmp(request.path,"/api/command")&&
                !strcmp(request.password,LASERGAME_PASSWORD)) {
-              uint8_t bytes[kCommandBufferBytes48];const size_t length=strlen(request.body);bool valid=length>=40&&length%2==0&&length<=sizeof(bytes)*2;
+              uint8_t bytes[kCommandBufferBytes];const size_t length=strlen(request.body);bool valid=length>=40&&length%2==0&&length<=sizeof(bytes)*2;
               for(size_t i=0;valid&&i<length;i+=2){const int high=hexDigit(request.body[i]),low=hexDigit(request.body[i+1]);
                 if(high<0||low<0)valid=false;else bytes[i/2]=uint8_t(high*16+low);}
-              ControlView41 command;
+              ControlView command;
               if(valid&&decodeControl48(bytes,length/2,command)&&
-                 (((command.operation==TestSound41||command.operation==EditSoundMap41||command.operation==EditVolume44)&&command.target!=api.selfId)||command.operation==ResetDevice49||command.operation==SelectMain49||command.operation==LowPower410||command.operation==TargetSetup411||command.operation==TestMode411)&&
-                 api.beginLocalCommand41(bytes,length/2,millis())) {
-                localCommandId41=request.id;used=0;discarding=false;break;
+                 (((command.operation==TestSound||command.operation==EditSoundMap||command.operation==EditVolume)&&command.target!=api.selfId)||command.operation==ResetDevice||command.operation==SelectMain||command.operation==LowPower||command.operation==TargetSetup||command.operation==TestMode)&&
+                 api.beginLocalCommand(bytes,length/2,millis())) {
+                localCommandId=request.id;used=0;discarding=false;break;
               }
             }
             ApiResult result = api.localRequest(request);
@@ -76,7 +76,7 @@ class SerialConsole {
         else storage[used++] = c;
       }
     }
-    if (!used && !writing() && !localCommandId41) storage.reset();
+    if (!used && !writing() && !localCommandId) storage.reset();
   }
  private:
   // Only an in-flight USB request owns this buffer. Parsed requests own their
@@ -86,7 +86,7 @@ class SerialConsole {
   size_t headerLength = 0;
   size_t used = 0, sent = 0;
   uint32_t lastByte = 0;
-  uint32_t localCommandId41=0;
+  uint32_t localCommandId=0;
   bool discarding = false;
   String reply;
 };

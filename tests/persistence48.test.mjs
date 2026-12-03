@@ -15,17 +15,17 @@ test('15-player profiles/scores append typed records while preserving every lega
 using namespace lasergame;
 int main(){
   static_assert(kPlayers==15&&kTeams==16,"Current arena capacity");
-  static_assert(kProfileBytes48==392&&kProfileBytes42==248&&kProfileBytes41==212,"Explicit profile readers");
-  static_assert(kGunEepromBytes48==1152&&kTargetEepromBytes41==256,"Configuration lengths");
+  static_assert(kProfileBytes==392&&kProfileBytes42==248&&kInitialProfileBytes==212,"Explicit profile readers");
+  static_assert(kGunEepromBytes48==1152&&kTargetEepromBytes==256,"Configuration lengths");
   uint8_t data[1152];memset(data,255,sizeof(data));data[249]=13;
   ArenaSettings legacy;assert(legacy.setPlayerName(1,"CUSTOM1"));
   auto custom=*legacy.team(0);strcpy(custom.name,"CUSTOM");custom.rgb[0]=3;assert(legacy.setTeam(0,custom));
   assert(legacy.encodePersistent(data,768));uint8_t before[1152];memcpy(before,data,sizeof(data));
-  ArenaSettings migrated;assert(migrated.decodePersistent(data,sizeof(data))&&!ArenaSettings::migrationDone48(data,sizeof(data)));
+  ArenaSettings migrated;assert(migrated.decodePersistent(data,sizeof(data))&&!ArenaSettings::migrationDone(data,sizeof(data)));
   assert(!strcmp(migrated.playerName(1),"CUSTOM1")&&!strcmp(migrated.team(0)->name,"CUSTOM"));
   assert(!strcmp(migrated.playerName(10),"GUN10")&&!migrated.playerName(0)&&!migrated.playerName(16));
   assert(migrated.setPlayerName(15,"LAST15"));auto high=*migrated.team(15);strcpy(high.name,"WHITE15");assert(migrated.setTeam(15,high));
-  assert(migrated.encodePersistent(data,sizeof(data))&&data[249]==21&&ArenaSettings::migrationDone48(data,sizeof(data)));
+  assert(migrated.encodePersistent(data,sizeof(data))&&data[249]==21&&ArenaSettings::migrationDone(data,sizeof(data)));
   assert(!memcmp(data,before,249)&&!memcmp(data+250,before+250,10)); // Legacy identities/pairings/rules outside profile remain untouched.
   ArenaSettings restored;assert(restored.decodePersistent(data,sizeof(data)));
   assert(!strcmp(restored.playerName(15),"LAST15")&&!strcmp(restored.playerName(1),"CUSTOM1"));

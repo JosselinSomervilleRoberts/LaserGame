@@ -5,14 +5,14 @@
 #include <EEPROM.h>
 #include <eagle_soc.h>
 #include "protocol.h"
-#include "hardware_metadata42.h"
+#include "hardware_metadata.h"
 #include "radio_reports.h"
 #include "access_point.h"
 #include "storage_commit.h"
 
 namespace lasergame {
 struct Received {
-  Mac from;Packet packet;uint8_t extra[kRadioExtraBytes47]={};
+  Mac from;Packet packet;uint8_t extra[kRadioExtraBytes]={};
   Received()=default;Received(const Mac& mac,const Packet& value):from(mac),packet(value){}
 };
 static_assert(sizeof(Received)<=32,"RX queue RAM budget changed");
@@ -33,7 +33,7 @@ class Radio {
   bool begin(const Mac& self, esp_now_recv_cb_t callback) {
     if(!factoryCaptured){
       factoryCaptured=true;
-      factoryKnown=factoryMacFromOtp49(READ_PERI_REG(0x3ff00050),READ_PERI_REG(0x3ff00054),
+      factoryKnown=factoryMacFromOtp(READ_PERI_REG(0x3ff00050),READ_PERI_REG(0x3ff00054),
                                       READ_PERI_REG(0x3ff0005c),ESP.getChipId(),factoryMac);
     }
     head=tail=0;
@@ -70,12 +70,12 @@ class Radio {
     return true;
   }
   void receive(uint8_t* mac, uint8_t* data, uint8_t len) {
-    RadioReport47 report;
-    if (!mac || !decodeReport47(data,len,report)||
-        (extendedReport47(report.packet.idMessage)&&
-         (report.packet.idMessage==kColorAck47?!isTarget(Mac(mac)):
-          report.packet.idMessage==kHealthReport47||ownMetadata47(report.packet.idMessage)?
-            (!isGun(Mac(mac))&&(!isTarget(Mac(mac))||ownMetadata47(report.packet.idMessage)&&targetMetadataSlot47(report.packet.idMessage)<0)):!isGun(Mac(mac))))) { ++malformed; return; }
+    RadioReport report;
+    if (!mac || !decodeReport(data,len,report)||
+        (extendedReport(report.packet.idMessage)&&
+         (report.packet.idMessage==kColorAck?!isTarget(Mac(mac)):
+          report.packet.idMessage==kHealthReport||ownMetadata(report.packet.idMessage)?
+            (!isGun(Mac(mac))&&(!isTarget(Mac(mac))||ownMetadata(report.packet.idMessage)&&targetMetadataSlot(report.packet.idMessage)<0)):!isGun(Mac(mac))))) { ++malformed; return; }
     ++received;
     const uint8_t next = (head + 1) % 32;
     if (next == tail) { ++overflow; return; }
@@ -92,8 +92,8 @@ class Radio {
   bool send(const Mac& to, const Packet& packet) {
     return sendBytes(to,reinterpret_cast<const uint8_t*>(&packet),sizeof(packet));
   }
-  bool sendReport(const Mac& to,const RadioReport47& report){
-    if(!validReport47(report))return false;uint8_t bytes[24];report.bytes(bytes);return sendBytes(to,bytes,report.size());
+  bool sendReport(const Mac& to,const RadioReport& report){
+    if(!validReport(report))return false;uint8_t bytes[24];report.bytes(bytes);return sendBytes(to,bytes,report.size());
   }
   bool sendBytes(const Mac& to,const uint8_t* data,size_t length){
     if(!data||(length!=12&&length!=16&&length!=20&&length!=24))return false;
@@ -139,7 +139,7 @@ class Radio {
   void broadcast(const Packet& packet) {
     const uint8_t b[6] = {255,255,255,255,255,255}; send(Mac(b),packet);
   }
-  void broadcastReport(const RadioReport47& report){const uint8_t b[6]={255,255,255,255,255,255};sendReport(Mac(b),report);}
+  void broadcastReport(const RadioReport& report){const uint8_t b[6]={255,255,255,255,255,255};sendReport(Mac(b),report);}
   void tune(uint8_t next) {
     if (next < 1 || next > 13) return;
     if(next==channel) {
