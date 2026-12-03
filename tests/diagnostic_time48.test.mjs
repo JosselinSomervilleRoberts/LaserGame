@@ -12,15 +12,15 @@ test('compact diagnostic clocks preserve freshness, history and ordering across 
 using namespace lasergame;
 Mac target(uint8_t id){Mac m=gunMac(1);m.bytes[4]=0x50;m.bytes[5]=id;return m;}
 void present(Fleet& f,const Mac& m,uint32_t now){f.receive(m,Packet(Telemetry,0),now);}
-bool fresh(const Fleet& f,const ReportState47& s,const Device& d,MeasurementKind48 kind,uint32_t now){
-  return f.measurementFresh47(s,d,kind,now);
+bool fresh(const Fleet& f,const ReportState& s,const Device& d,MeasurementKind kind,uint32_t now){
+  return f.measurementFresh(s,d,kind,now);
 }
 int main(){
-  const auto diag=MeasurementKind48::Diagnostics,res=MeasurementKind48::Resources,up=MeasurementKind48::Uptime;
+  const auto diag=MeasurementKind::Diagnostics,res=MeasurementKind::Resources,up=MeasurementKind::Uptime;
   // Independent legacy samples expire at exactly four seconds. Continued
   // presence/uptime must invalidate old diagnostics before their 16-bit alias.
   for(uint32_t start: {100u,65500u,UINT32_MAX-2000u}){
-    Fleet f;ReportState47 s;const Mac m=target(1);present(f,m,start);
+    Fleet f;ReportState s;const Mac m=target(1);present(f,m,start);
     auto* d=f.find(m);assert(d&&!fresh(f,s,*d,diag,start)&&!d->hasDiagnostics);
     f.receive(m,Packet(Diagnostics,3u|(2u<<16)),start);
     f.receive(m,Packet(Resources,12000u|(25u<<16)),start);
@@ -45,7 +45,7 @@ int main(){
   // No receive/expiry pass for an entire compact wrap: the full-width
   // presence guard rejects the alias, and return clears validity first.
   for(uint32_t start: {100u,UINT32_MAX-1000u}){
-    Fleet f;ReportState47 s;const Mac m=target(2);present(f,m,start);
+    Fleet f;ReportState s;const Mac m=target(2);present(f,m,start);
     f.receive(m,Packet(Diagnostics,7),start);auto* d=f.find(m);
     assert(!fresh(f,s,*d,diag,start+65536));
     present(f,m,start+65536);assert(d->statusFresh(start+65536));
@@ -55,34 +55,34 @@ int main(){
   // Current ten-second health samples remain atomic/fresh for twelve seconds;
   // expiry retains source-uptime ordering so duplicates cannot restart age.
   for(uint32_t start: {65000u,UINT32_MAX-5000u}){
-    Fleet f;ReportState47 s;const Mac m=target(3);present(f,m,start);
-    const auto h=healthReport47(4u|(3u<<16),14000u|(26u<<16),100,41);
-    assert(f.receiveHealth47(m,h,start,s));auto* d=f.find(m);
+    Fleet f;ReportState s;const Mac m=target(3);present(f,m,start);
+    const auto h=healthReport(4u|(3u<<16),14000u|(26u<<16),100,41);
+    assert(f.receiveHealth(m,h,start,s));auto* d=f.find(m);
     for(uint32_t age=1000;age<=11000;age+=1000){present(f,m,start+age);assert(fresh(f,s,*d,diag,start+age));}
     present(f,m,start+11999);
     assert(fresh(f,s,*d,diag,start+11999)&&fresh(f,s,*d,res,start+11999)&&fresh(f,s,*d,up,start+11999));
     present(f,m,start+12000);assert(!fresh(f,s,*d,diag,start+12000)&&!d->diagnosticsValid&&d->hasUptime);
     const uint16_t at=d->uptimeAt;
-    assert(!f.receiveHealth47(m,h,start+12001,s)&&d->uptimeAt==at);
-    assert(!f.receiveHealth47(m,healthReport47(9,15000,99,41),start+12001,s)&&d->rx==4);
-    assert(f.receiveHealth47(m,healthReport47(5,15000,110,41),start+12002,s));
+    assert(!f.receiveHealth(m,h,start+12001,s)&&d->uptimeAt==at);
+    assert(!f.receiveHealth(m,healthReport(9,15000,99,41),start+12001,s)&&d->rx==4);
+    assert(f.receiveHealth(m,healthReport(5,15000,110,41),start+12002,s));
     assert(fresh(f,s,*d,diag,start+12002)&&d->rx==5);
-    present(f,m,start+22002);assert(f.receiveHealth47(m,healthReport47(6,16000,120,41),start+22002,s));
+    present(f,m,start+22002);assert(f.receiveHealth(m,healthReport(6,16000,120,41),start+22002,s));
     assert(fresh(f,s,*d,diag,start+22002)&&fresh(f,s,*d,res,start+22002)&&fresh(f,s,*d,up,start+22002));
-    assert(f.receiveHealth47(m,healthReport47(8,17000,1,42),start+22003,s));
+    assert(f.receiveHealth(m,healthReport(8,17000,1,42),start+22003,s));
     f.receive(m,Packet(Capabilities,15),start+22004);
-    assert(!f.receiveHealth47(m,h,start+22005,s)&&d->capabilities==15&&d->rx==8);
+    assert(!f.receiveHealth(m,h,start+22005,s)&&d->capabilities==15&&d->rx==8);
     present(f,m,start+87539);assert(!fresh(f,s,*d,diag,start+87539)&&d->hasUptime);
-    assert(!f.receiveHealth47(m,healthReport47(8,17000,1,42),start+87540,s));
+    assert(!f.receiveHealth(m,healthReport(8,17000,1,42),start+87540,s));
     assert(!d->diagnosticsValid&&d->rx==8);
   }
   // Forwarded target presence is older than the newly received measurement;
   // sample age cannot be computed by subtracting it from lastSeen.
-  Fleet f;ReportState47 s;assert(f.receiveKitScope47(gunMac(1),kitScope47(7,99,1,11,12),s));
-  auto k=kitReport47(7,0x300,40u<<8,0,11,12,64,7,99,12,4,2);
-  assert(f.receiveKit47(gunMac(1),k,70000,s));auto* t=f.find(target(11));assert(t&&t->lastSeen==67000);
-  auto h=healthReport47(3,14000,10,42,11);profileWrite32(h.extra+8,99);
-  assert(f.receiveHealth47(gunMac(1),h,70001,s));
+  Fleet f;ReportState s;assert(f.receiveKitScope(gunMac(1),kitScope(7,99,1,11,12),s));
+  auto k=kitReport(7,0x300,40u<<8,0,11,12,64,7,99,12,4,2);
+  assert(f.receiveKit(gunMac(1),k,70000,s));auto* t=f.find(target(11));assert(t&&t->lastSeen==67000);
+  auto h=healthReport(3,14000,10,42,11);profileWrite32(h.extra+8,99);
+  assert(f.receiveHealth(gunMac(1),h,70001,s));
   assert(fresh(f,s,*t,diag,70001)&&fresh(f,s,*t,res,70001)&&fresh(f,s,*t,up,70001));
   const Fleet copied=f;const auto* ct=copied.find(target(11));assert(ct&&fresh(copied,s,*ct,diag,70001));
 }
@@ -103,14 +103,14 @@ test('gun refreshes its serviced clock after local metadata and persistence befo
 #include "fleet.h"
 using namespace lasergame;
 int main(){for(uint32_t start:{1000u,65530u,UINT32_MAX-1000u}){
- Fleet f;ReportState47 state;const auto self=gunMac(1);f.receive(self,Packet(Telemetry,0),start);
- assert(f.receiveHealth47(self,healthReport47(7,15000,10,41),start,state));
+ Fleet f;ReportState state;const auto self=gunMac(1);f.receive(self,Packet(Telemetry,0),start);
+ assert(f.receiveHealth(self,healthReport(7,15000,10,41),start,state));
  for(uint32_t step=0;step<3000;++step){
    const uint32_t publishedAt=start+step+1;f.receive(self,Packet(Firmware,408),publishedAt);
    // The serviced producer now resamples after the metadata publication.
    f.receive(self,Packet(Telemetry,0),publishedAt);
    const auto* d=f.find(self);assert(d&&d->onlineSince==start);
-   assert(f.measurementFresh47(state,*d,MeasurementKind48::Resources,publishedAt));
+   assert(f.measurementFresh(state,*d,MeasurementKind::Resources,publishedAt));
  }
  assert(f.find(self)->readyForMain(1,12,start+3000));
 }}

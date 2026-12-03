@@ -16,8 +16,8 @@ class NetworkRoutes {
   }
   void observeMain(const Mac& from,const Packet& packet,const MainRole& role,uint32_t now) {
     const bool claim=packet.idMessage==MainClaim&&packet.value==role.id;
-    const bool heartbeat=packet.idMessage==Telemetry||packet.idMessage==kKitReport47;
-    const bool kit=packet.idMessage==kKitReport47&&from==gunMac(role.id)&&packet.reserved[0]==kProtocolVersion&&
+    const bool heartbeat=packet.idMessage==Telemetry||packet.idMessage==kKitReport;
+    const bool kit=packet.idMessage==kKitReport&&from==gunMac(role.id)&&packet.reserved[0]==kProtocolVersion&&
       seenMain&&seenMainId==role.id&&seenMainTerm==role.generation;
     if(kit||((claim||heartbeat)&&role.controls(from,packet))) {
       seenMain=true;seenMainId=role.id;seenMainTerm=role.generation;lastMainSeen=now;
@@ -27,7 +27,7 @@ class NetworkRoutes {
     return self!=role.id&&seenMain&&seenMainId==role.id&&seenMainTerm==role.generation&&
       !elapsed(now,lastMainSeen,5000);
   }
-  void begin(uint8_t gun) { self=gun; if (self) {homeKnown=loadHomeCache46(homeBssid,homeChannel,LASERGAME_HOME_SSID);lastJoin=millis()-20000;discovery.begin(14766);} }
+  void begin(uint8_t gun) { self=gun; if (self) {homeKnown=loadHomeCache(homeBssid,homeChannel,LASERGAME_HOME_SSID);lastJoin=millis()-20000;discovery.begin(14766);} }
   void service(Radio& radio, const MainRole& role, bool playing,bool mainEnabled=true) {
     const uint32_t now=millis();
     const bool ownMain=self&&self==role.id&&mainEnabled;
@@ -39,7 +39,7 @@ class NetworkRoutes {
     }
     if(ownMain&&homeConnected()){
       homeChannel=wifi_get_channel();memcpy(homeBssid,WiFi.BSSID(),6);homeKnown=true;joining=false;
-      if(self&&!homeCacheError&&!saveHomeCache46(homeBssid,homeChannel,LASERGAME_HOME_SSID))homeCacheError=true;
+      if(self&&!homeCacheError&&!saveHomeCache(homeBssid,homeChannel,LASERGAME_HOME_SSID))homeCacheError=true;
     }
     if(joining&&elapsed(now,joinAt,15000)){
       WiFi.disconnect();joining=false;if(!playing)homeKnown=false;mdns=false;

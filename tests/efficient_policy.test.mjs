@@ -107,7 +107,7 @@ int main(){
 }
 `);
   assert.match(out,/30s steady link\/state\/handoff: \d+ frames/);
-  assert.match(readFileSync('gun/runtime41.h','utf8'),/colorDelivery47\.next\(/);
+  assert.match(readFileSync('gun/runtime_services.h','utf8'),/colorDelivery\.next\(/);
 });
 test('native idle timer closes an unsendable queued connection even when the response poll cannot run',{skip:!existsSync('.pio/libdeps/gun/ESPAsyncTCP/src/ESPAsyncTCP.cpp')},()=>{
   const tcp=readFileSync('.pio/libdeps/gun/ESPAsyncTCP/src/ESPAsyncTCP.cpp','utf8');
@@ -138,7 +138,7 @@ int main(){auto errors=std::make_shared<ACErrorTracker>();AsyncClient old;now=60
 });
 test('IR noise cannot starve target LED frames, ordinary shot gaps retain priority and capture/decode work stays bounded',()=>{
  const target=readFileSync('plastron/plastron.ino','utf8'),pio=readFileSync('platformio.ini','utf8');
- assert.match(target,/IRrecv irrecv\(kRecvPin, 40, 15, true\)/);assert.match(target,/targetLedFrameDue49\(now,lastLedUpdate,lastIrActivity\)/);
+ assert.match(target,/IRrecv irrecv\(kRecvPin, 40, 15, true\)/);assert.match(target,/targetLedFrameDue\(now,lastLedUpdate,lastIrActivity\)/);
  assert.match(target,/phase=\(now\/50\)%kLedCount/);assert.doesNotMatch(target,/currentLed\s*=/);
  assert.match(pio,/\[env:plastron\][\s\S]*?-D_IR_ENABLE_DEFAULT_=false[\s\S]*?-DDECODE_HASH=true/);
  compile('test_target_led_fairness49',`
@@ -148,10 +148,10 @@ test('IR noise cannot starve target LED frames, ordinary shot gaps retain priori
 using namespace lasergame;
 int main(){for(uint32_t start:{0u,UINT32_MAX-100u}){
  uint32_t frame=start;unsigned frames=0;
- for(uint32_t delta=0;delta<=1000;delta++)if(targetLedFrameDue49(start+delta,frame,start+delta)){frame=start+delta;frames++;}
+ for(uint32_t delta=0;delta<=1000;delta++)if(targetLedFrameDue(start+delta,frame,start+delta)){frame=start+delta;frames++;}
  assert(frames==10); // A stuck-low/flooded input still advances, with 0.27% LED duty bound.
- assert(!targetLedFrameDue49(start+49,start,start));assert(!targetLedFrameDue49(start+99,start,start+80));
- assert(targetLedFrameDue49(start+100,start,start+100));assert(targetLedFrameDue49(start+63,start,start+43));
+ assert(!targetLedFrameDue(start+49,start,start));assert(!targetLedFrameDue(start+99,start,start+80));
+ assert(targetLedFrameDue(start+100,start,start+100));assert(targetLedFrameDue(start+63,start,start+43));
 }}
 `);
 });
@@ -161,7 +161,7 @@ test('dispatch memory fence blocks new large readers, renews only on busy reques
 #include <initializer_list>
 #include "power_policy.h"
 using namespace lasergame;
-int main(){for(uint32_t at:{0u,UINT32_MAX-500u}){DispatchReadFence49 f;assert(!f.active(at));f.busy(at);
+int main(){for(uint32_t at:{0u,UINT32_MAX-500u}){DispatchReadFence f;assert(!f.active(at));f.busy(at);
  assert(f.active(at+999)&&!f.active(at+1000));f.busy(at+500);assert(f.active(at+1499)&&!f.active(at+1500));
  f.busy(at+1501);f.clear();assert(!f.active(at+1501));}}
 `);

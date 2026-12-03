@@ -1,5 +1,5 @@
 #pragma once
-#include "hardware_metadata42.h"
+#include "hardware_metadata.h"
 #include "protocol.h"
 #include "firmware_identity.h"
 #include "radio_reports.h"
@@ -24,13 +24,13 @@ struct Device {
   uint32_t status=0,lastSeen=0,statusAt=0,uptime=0;
   uint32_t capabilitiesAt=0,lastFlashToken=0;
   uint32_t onlineSince=0,mainGeneration=0;
-  MetadataReceiver42 metadata;
+  MetadataReceiver metadata;
   GunData* gunData=nullptr;
   uint16_t match=0,heap=0,gap=0,firmware=0,rx=0,drops=0;
   uint16_t diagnosticsAt=0,resourcesAt=0,uptimeAt=0;
   Mac mac;
   uint8_t capabilities=0,protocol=0,mainPlayer=0;
-  uint8_t powerRevision411[3]={};
+  uint8_t powerRevision[3]={};
   bool seen:1,hasStatus:1,hasDiagnostics:1,hasResources:1,hasUptime:1,
        diagnosticsValid:1,resourcesValid:1,uptimeValid:1;
   Device():seen(false),hasStatus(false),hasDiagnostics(false),hasResources(false),hasUptime(false),
@@ -38,13 +38,13 @@ struct Device {
   bool lowPower()const{return capabilities&64;}
   bool lowPowerKnown()const{return capabilities&128;}
   void setLowPower(bool on,bool known=true){capabilities=(capabilities&63)|(on?64:0)|(known?128:0);}
-  uint32_t powerTicket411()const{return uint32_t(powerRevision411[0])|(uint32_t(powerRevision411[1])<<8)|(uint32_t(powerRevision411[2])<<16);}
-  void setPowerTicket411(uint32_t ticket){for(uint8_t i=0;i<3;++i)powerRevision411[i]=uint8_t(ticket>>(i*8));}
-  bool observePower411(uint32_t value){
+  uint32_t powerTicket()const{return uint32_t(powerRevision[0])|(uint32_t(powerRevision[1])<<8)|(uint32_t(powerRevision[2])<<16);}
+  void setPowerTicket(uint32_t ticket){for(uint8_t i=0;i<3;++i)powerRevision[i]=uint8_t(ticket>>(i*8));}
+  bool observePower(uint32_t value){
     const uint32_t ticket=value>>8;const bool on=value&1;
-    if(uint8_t(value)>1||(on&&!ticket)||ticket<powerTicket411()||
-       (ticket==powerTicket411()&&ticket&&(on!=lowPower())))return false;
-    setPowerTicket411(ticket);setLowPower(on);return true;
+    if(uint8_t(value)>1||(on&&!ticket)||ticket<powerTicket()||
+       (ticket==powerTicket()&&ticket&&(on!=lowPower())))return false;
+    setPowerTicket(ticket);setLowPower(on);return true;
   }
   bool testMode()const{return capabilities&32;}
   void setTestMode(bool on){capabilities=uint8_t((capabilities&~32u)|(on?32:0));}
@@ -68,13 +68,13 @@ struct Device {
   bool scoreFresh(uint32_t now)const{return scoreKnown()&&statusFresh(now)&&
     !elapsed(now,gun().scoreAt,4000)&&!elapsed(now,gun().statsAt,4000);}
 };
-enum class MeasurementKind48 { Diagnostics, Resources, Uptime };
+enum class MeasurementKind { Diagnostics, Resources, Uptime };
 // Console-local report scopes, separate from the fixed 40-device registry.
-struct ReportState47 {
-  uint32_t kitBoot47[kPlayers]={},retiredKitBoot47[kPlayers]={};
-  uint32_t kitToken47[kPlayers]={},kitSequence47[kPlayers]={},kitScopeSequence47[kPlayers]={};
-  uint8_t kitTargets47[kPlayers][2]={};
-  uint32_t healthBoot47[48]={},retiredHealthBoot47[48]={};
+struct ReportState {
+  uint32_t kitBoot[kPlayers]={},retiredKitBoot[kPlayers]={};
+  uint32_t kitToken[kPlayers]={},kitSequence[kPlayers]={},kitScopeSequence[kPlayers]={};
+  uint8_t kitTargets[kPlayers][2]={};
+  uint32_t healthBoot[48]={},retiredHealthBoot[48]={};
 };
 class Fleet {
  public:
@@ -85,8 +85,8 @@ class Fleet {
   GunBuildIdentity targetBuild;  // One selected target probe, not a 254-entry cache.
   uint8_t buildTargetId = 0;
   uint32_t dropped = 0;
-  uint64_t testKnownMask411=0;
-  uint32_t statsRevision47[kPlayers]={};
+  uint64_t testKnownMask=0;
+  uint32_t statsRevision[kPlayers]={};
   Fleet()=default;
   Fleet(const Fleet& other){*this=other;}
   Fleet(Fleet&& other):Fleet(static_cast<const Fleet&>(other)){}
@@ -94,79 +94,79 @@ class Fleet {
   Fleet& operator=(const Fleet& other){
     if(this==&other)return *this;
     for(uint8_t slot=0;slot<kCapacity;++slot)devices[slot]=other.devices[slot];
-    for(uint8_t slot=0;slot<kPlayers;++slot){guns[slot]=other.guns[slot];builds[slot]=other.builds[slot];statsRevision47[slot]=other.statsRevision47[slot];}
-    targetBuild=other.targetBuild;buildTargetId=other.buildTargetId;dropped=other.dropped;testKnownMask411=other.testKnownMask411;
+    for(uint8_t slot=0;slot<kPlayers;++slot){guns[slot]=other.guns[slot];builds[slot]=other.builds[slot];statsRevision[slot]=other.statsRevision[slot];}
+    targetBuild=other.targetBuild;buildTargetId=other.buildTargetId;dropped=other.dropped;testKnownMask=other.testKnownMask;
     for(auto& device:devices)device.gunData=isGun(device.mac)?&guns[device.mac.bytes[5]-1]:nullptr;
     return *this;
   }
-  uint32_t reportBoot47(const ReportState47& state,const Mac& from)const{
-    if(isGun(from))return state.kitBoot47[from.bytes[5]-1];
-    const auto* entry=find(from);return entry?state.healthBoot47[entry-devices]:0;
+  uint32_t reportBoot(const ReportState& state,const Mac& from)const{
+    if(isGun(from))return state.kitBoot[from.bytes[5]-1];
+    const auto* entry=find(from);return entry?state.healthBoot[entry-devices]:0;
   }
-  bool measurementFresh47(const ReportState47& state,const Device& device,MeasurementKind48 kind,uint32_t now)const{
-    const uint16_t at=kind==MeasurementKind48::Diagnostics?device.diagnosticsAt:
-      kind==MeasurementKind48::Resources?device.resourcesAt:device.uptimeAt;
-    const bool valid=kind==MeasurementKind48::Diagnostics?device.diagnosticsValid:
-      kind==MeasurementKind48::Resources?device.resourcesValid:device.uptimeValid;
+  bool measurementFresh(const ReportState& state,const Device& device,MeasurementKind kind,uint32_t now)const{
+    const uint16_t at=kind==MeasurementKind::Diagnostics?device.diagnosticsAt:
+      kind==MeasurementKind::Resources?device.resourcesAt:device.uptimeAt;
+    const bool valid=kind==MeasurementKind::Diagnostics?device.diagnosticsValid:
+      kind==MeasurementKind::Resources?device.resourcesValid:device.uptimeValid;
     return valid&&device.statusFresh(now)&&!elapsed(now,device.lastSeen,12000)&&
-      uint16_t(uint16_t(now)-at)<(state.healthBoot47[&device-devices]?12000:4000);
+      uint16_t(uint16_t(now)-at)<(state.healthBoot[&device-devices]?12000:4000);
   }
-  bool capabilitiesFresh47(const ReportState47& state,const Device& device,uint32_t now)const{
-    return device.statusFresh(now)&&(reportBoot47(state,device.mac)||!elapsed(now,device.capabilitiesAt,4000));
+  bool capabilitiesFresh(const ReportState& state,const Device& device,uint32_t now)const{
+    return device.statusFresh(now)&&(reportBoot(state,device.mac)||!elapsed(now,device.capabilitiesAt,4000));
   }
-  bool rulesFresh47(const ReportState47& state,const Device& device,uint32_t now)const{
+  bool rulesFresh(const ReportState& state,const Device& device,uint32_t now)const{
     return device.gun().hasRules&&device.gun().rulesMatch==device.match&&device.statusFresh(now)&&
-      (reportBoot47(state,device.mac)||!elapsed(now,device.gun().rulesAt,4000));
+      (reportBoot(state,device.mac)||!elapsed(now,device.gun().rulesAt,4000));
   }
-  bool receiveKitScope47(const Mac& from,const RadioReport47& report,ReportState47& state){
-    if(!isGun(from)||report.packet.idMessage!=kKitScope47||!validReport47(report))return false;
+  bool receiveKitScope(const Mac& from,const RadioReport& report,ReportState& state){
+    if(!isGun(from)||report.packet.idMessage!=kKitScope||!validReport(report))return false;
     const uint8_t index=from.bytes[5]-1;const uint32_t boot=report.packet.term,token=report.packet.value,sequence=profileRead32(report.extra);
     const uint8_t front=report.packet.session(),back=report.packet.session()>>8;
-    const bool newBoot=boot!=state.kitBoot47[index];
-    if(boot==state.retiredKitBoot47[index])return false;
-    if(boot==state.kitBoot47[index]){
-      const bool same=token==state.kitToken47[index]&&front==state.kitTargets47[index][0]&&back==state.kitTargets47[index][1];
-      if(!newerReport47(sequence,state.kitScopeSequence47[index]))return same; // Duplicate ACK only; no freshness/order reset.
+    const bool newBoot=boot!=state.kitBoot[index];
+    if(boot==state.retiredKitBoot[index])return false;
+    if(boot==state.kitBoot[index]){
+      const bool same=token==state.kitToken[index]&&front==state.kitTargets[index][0]&&back==state.kitTargets[index][1];
+      if(!newerReport(sequence,state.kitScopeSequence[index]))return same; // Duplicate ACK only; no freshness/order reset.
     }else{
-      state.retiredKitBoot47[index]=state.kitBoot47[index];state.kitBoot47[index]=boot;
+      state.retiredKitBoot[index]=state.kitBoot[index];state.kitBoot[index]=boot;
       builds[index]=GunBuildIdentity();
       auto* previous=find(from);if(previous){previous->gun().hasScore=previous->gun().hasStats=previous->gun().hasClock=previous->gun().hasRules=false;
-        previous->capabilities=0;previous->mainPlayer=0;previous->mainGeneration=0;previous->firmware=0;previous->setPowerTicket411(0);
-        testKnownMask411&=~(uint64_t(1)<<uint8_t(previous-devices));
+        previous->capabilities=0;previous->mainPlayer=0;previous->mainGeneration=0;previous->firmware=0;previous->setPowerTicket(0);
+        testKnownMask&=~(uint64_t(1)<<uint8_t(previous-devices));
         previous->gun().namesRevision=previous->gun().teamsRevision=previous->gun().rulesRevision=previous->gun().defaultsRevision=0;}
     }
-    if(newBoot||!state.kitSequence47[index]||newerReport47(sequence,state.kitSequence47[index]))state.kitSequence47[index]=sequence;
-    state.kitScopeSequence47[index]=sequence;state.kitToken47[index]=token;
-    state.kitTargets47[index][0]=front;state.kitTargets47[index][1]=back;
+    if(newBoot||!state.kitSequence[index]||newerReport(sequence,state.kitSequence[index]))state.kitSequence[index]=sequence;
+    state.kitScopeSequence[index]=sequence;state.kitToken[index]=token;
+    state.kitTargets[index][0]=front;state.kitTargets[index][1]=back;
     return true;
   }
-  bool targetMetadataSource47(const Mac& from,const RadioReport47& report,uint32_t now,
-                              const ReportState47& state,Mac& source,Packet& inner)const{
-    if(!isGun(from)||report.packet.idMessage!=kTargetMetadata47||!validReport47(report))return false;
+  bool targetMetadataSource(const Mac& from,const RadioReport& report,uint32_t now,
+                              const ReportState& state,Mac& source,Packet& inner)const{
+    if(!isGun(from)||report.packet.idMessage!=kTargetMetadata||!validReport(report))return false;
     const uint8_t index=from.bytes[5]-1,target=report.packet.session();
-    if(report.packet.term!=state.kitBoot47[index]||report.packet.value!=state.kitToken47[index])return false;
+    if(report.packet.term!=state.kitBoot[index]||report.packet.value!=state.kitToken[index])return false;
     const auto* owner=find(from);if(!owner||!owner->statusFresh(now))return false;
     bool linked=false;for(uint8_t slot=0;slot<2;++slot)
-      if(state.kitTargets47[index][slot]==target&&(owner->status&(uint32_t(256)<<slot)))linked=true;
+      if(state.kitTargets[index][slot]==target&&(owner->status&(uint32_t(256)<<slot)))linked=true;
     if(!linked)return false;
     source=from;source.bytes[4]=0x50;source.bytes[5]=target;
     const auto* device=find(source);if(!device||!device->statusFresh(now)||uint8_t(device->status>>16)!=index+1)return false;
     memcpy(&inner,report.extra,12);return true;
   }
-  bool receiveKit47(const Mac& from,const RadioReport47& report,uint32_t now,ReportState47& state){
-    auto& kitTargets47=state.kitTargets47;
-    if(!isGun(from)||report.packet.idMessage!=kKitReport47||!validReport47(report))return false;
-    const uint8_t player=from.bytes[5],index=player-1;const uint32_t kit=kitData47(report),sequence=kitSequence47(report),status=kitStatus47(report);
-    const uint8_t ids[2]={kitTargets47[index][0],kitTargets47[index][1]};
-    if(kitBoot47(report)!=state.kitBoot47[index]||kitToken47(report)!=state.kitToken47[index]||
+  bool receiveKit(const Mac& from,const RadioReport& report,uint32_t now,ReportState& state){
+    auto& kitTargets=state.kitTargets;
+    if(!isGun(from)||report.packet.idMessage!=kKitReport||!validReport(report))return false;
+    const uint8_t player=from.bytes[5],index=player-1;const uint32_t kit=kitData(report),sequence=kitSequence(report),status=kitStatus(report);
+    const uint8_t ids[2]={kitTargets[index][0],kitTargets[index][1]};
+    if(kitBoot(report)!=state.kitBoot[index]||kitToken(report)!=state.kitToken[index]||
        ((status&256)&&!ids[0])||((status&512)&&!ids[1])||
-       !newerReport47(sequence,state.kitSequence47[index]))return false;
-    state.kitSequence47[index]=sequence;
+       !newerReport(sequence,state.kitSequence[index]))return false;
+    state.kitSequence[index]=sequence;
     receive(from,Packet(Telemetry,status).inSession(report.packet.session()),now,true);
-    Packet details(GunDetails,kitDetails47(report));details.inSession(report.packet.session());details.term=kitAction47(report);
+    Packet details(GunDetails,kitDetails(report));details.inSession(report.packet.session());details.term=kitAction(report);
     receive(from,details,now);
     for(uint8_t slot=0;slot<2;++slot){
-      kitTargets47[player-1][slot]=ids[slot];
+      kitTargets[player-1][slot]=ids[slot];
       if(!ids[slot]||!(status&(uint32_t(256)<<slot)))continue;
       Mac target=from;target.bytes[4]=0x50;target.bytes[5]=ids[slot];
       const auto* previous=find(target);
@@ -183,35 +183,35 @@ class Fleet {
     }
     return true;
   }
-  bool receiveHealth47(const Mac& from,const RadioReport47& report,uint32_t now,ReportState47& state){
-    auto& kitBoot47=state.kitBoot47;auto& kitTargets47=state.kitTargets47;auto& healthBoot47=state.healthBoot47;
-    if(report.packet.idMessage!=kHealthReport47||!validReport47(report)||(!isGun(from)&&!isTarget(from)))return false;
+  bool receiveHealth(const Mac& from,const RadioReport& report,uint32_t now,ReportState& state){
+    auto& kitBoot=state.kitBoot;auto& kitTargets=state.kitTargets;auto& healthBoot=state.healthBoot;
+    if(report.packet.idMessage!=kHealthReport||!validReport(report)||(!isGun(from)&&!isTarget(from)))return false;
     Mac source=from;
     if(report.packet.session()){
       if(!isGun(from))return false;
       const uint8_t player=from.bytes[5],target=report.packet.session();const auto* owner=find(from);
       if(!owner||!owner->statusFresh(now))return false;
       bool linked=false;for(uint8_t slot=0;slot<2;++slot)
-        if(kitTargets47[player-1][slot]==target&&(owner->status&(uint32_t(256)<<slot)))linked=true;
-      if(!linked||profileRead32(report.extra+8)!=kitBoot47[player-1])return false;
+        if(kitTargets[player-1][slot]==target&&(owner->status&(uint32_t(256)<<slot)))linked=true;
+      if(!linked||profileRead32(report.extra+8)!=kitBoot[player-1])return false;
       source.bytes[4]=0x50;source.bytes[5]=target;
     }
     auto* entry=find(source);if(!entry||!entry->statusFresh(now))return false;
     if(report.packet.session()&&uint8_t(entry->status>>16)!=from.bytes[5])return false;
-    auto& boot=healthBoot47[entry-devices];const uint32_t incomingBoot=profileRead32(report.extra+4);
-    auto& retired=state.retiredHealthBoot47[entry-devices];const uint32_t uptime=profileRead32(report.extra);
-    if(isGun(source)&&kitBoot47[source.bytes[5]-1]&&incomingBoot!=kitBoot47[source.bytes[5]-1])return false;
+    auto& boot=healthBoot[entry-devices];const uint32_t incomingBoot=profileRead32(report.extra+4);
+    auto& retired=state.retiredHealthBoot[entry-devices];const uint32_t uptime=profileRead32(report.extra);
+    if(isGun(source)&&kitBoot[source.bytes[5]-1]&&incomingBoot!=kitBoot[source.bytes[5]-1])return false;
     if(incomingBoot==retired)return false;
     // Compare source uptime on the original millis scale so a delayed pre-wrap
     // sample cannot replace a post-wrap sample. Duplicate samples do not age anew.
-    if(boot==incomingBoot&&entry->hasUptime&&!newerReport47(uptime*1000,entry->uptime*1000))return false;
+    if(boot==incomingBoot&&entry->hasUptime&&!newerReport(uptime*1000,entry->uptime*1000))return false;
     if(boot&&boot!=incomingBoot){retired=boot;entry->hasUptime=false;
       // A gun's new kit scope already invalidated its previous boot metadata.
       // The first later health sample must not erase freshly ACKed firmware or
       // a verified build again. Targets/legacy guns still learn boots here.
-      if(!isGun(source)||!kitBoot47[source.bytes[5]-1]){
-        entry->capabilities=0;entry->mainPlayer=0;entry->mainGeneration=0;entry->firmware=0;entry->setPowerTicket411(0);
-        testKnownMask411&=~(uint64_t(1)<<uint8_t(entry-devices));
+      if(!isGun(source)||!kitBoot[source.bytes[5]-1]){
+        entry->capabilities=0;entry->mainPlayer=0;entry->mainGeneration=0;entry->firmware=0;entry->setPowerTicket(0);
+        testKnownMask&=~(uint64_t(1)<<uint8_t(entry-devices));
         if(isGun(source))builds[source.bytes[5]-1]=GunBuildIdentity();else if(source.bytes[5]==buildTargetId)targetBuild=GunBuildIdentity();}}
     boot=incomingBoot;entry->expireMeasurements(now);
     // Measurements are not presence proof and never keep a dead board online.
@@ -225,11 +225,11 @@ class Fleet {
     entry->diagnosticsValid=entry->resourcesValid=entry->uptimeValid=true;
     entry->diagnosticsAt=entry->resourcesAt=entry->uptimeAt=uint16_t(now);return true;
   }
-  bool receiveStats47(const Mac& from,const RadioReport47& report,uint32_t now){
-    if(!isGun(from)||report.packet.idMessage!=kStatsReport47||!validReport47(report))return false;
+  bool receiveStats(const Mac& from,const RadioReport& report,uint32_t now){
+    if(!isGun(from)||report.packet.idMessage!=kStatsReport||!validReport(report))return false;
     auto* d=find(from);if(!d||!d->hasStatus||d->match!=report.packet.session())return false;
     const uint32_t revision=profileRead32(report.extra+8),shots=profileRead32(report.extra),tag=profileRead32(report.extra+4);
-    auto& previous=statsRevision47[from.bytes[5]-1];
+    auto& previous=statsRevision[from.bytes[5]-1];
     if(revision<previous||(!d->gun().hasStats&&previous&&revision==previous))return false;
     if(d->gun().hasScore&&d->gun().hasStats&&revision==previous&&
       (d->gun().score!=int32_t(report.packet.value)||d->gun().kills!=uint16_t(report.packet.term)||
@@ -258,7 +258,7 @@ class Fleet {
     return nullptr;
   }
   void receive(const Mac& from, const Packet& packet, uint32_t now,bool currentGunStatus=false) {
-    if(packet.idMessage==ScorePoints||packet.idMessage==ScoreStats||packet.idMessage==ShotsReport42)return;
+    if(packet.idMessage==ScorePoints||packet.idMessage==ScoreStats||packet.idMessage==ShotsReport)return;
     if(packet.idMessage==BuildIdentity) {
       if((!isGun(from)&&!(isTarget(from)&&from.bytes[5]==buildTargetId))||packet.reserved[0]!=kProtocolVersion||!packet.session())return;
       const auto* entry=find(from);
@@ -271,9 +271,9 @@ class Fleet {
     }
     const bool details = packet.idMessage == GunDetails || packet.idMessage == NamesRevision ||
                          packet.idMessage == TeamsRevision || packet.idMessage == RuleRevision ||
-                         packet.idMessage == DefaultsRevision42 ||
-                         packet.idMessage == FactoryBegin42 || packet.idMessage == FactoryEnd42 ||
-                         packet.idMessage == ShotsReport42 || packet.idMessage == StateReport42;
+                         packet.idMessage == DefaultsRevision ||
+                         packet.idMessage == FactoryBegin || packet.idMessage == FactoryEnd ||
+                         packet.idMessage == ShotsReport || packet.idMessage == StateReport;
     if ((!isGun(from) && !isTarget(from)) || packet.idMessage < Telemetry ||
         (packet.idMessage > Firmware && packet.idMessage != RulesStatus && !details) ||
         packet.idMessage == KillCredit)
@@ -297,7 +297,7 @@ class Fleet {
       if(isGun(from)&&((packet.idMessage==NamesRevision&&packet.value<entry->gun().namesRevision)||
          (packet.idMessage==TeamsRevision&&packet.value<entry->gun().teamsRevision)||
          (packet.idMessage==RuleRevision&&packet.value<entry->gun().rulesRevision)||
-         (packet.idMessage==DefaultsRevision42&&packet.value<entry->gun().defaultsRevision)))return;
+         (packet.idMessage==DefaultsRevision&&packet.value<entry->gun().defaultsRevision)))return;
     }
     if (!entry)
       for (auto& candidate : devices)
@@ -319,7 +319,7 @@ class Fleet {
       case Telemetry:
         if (entry->match != packet.session()) {
           if(isGun(from)){
-            statsRevision47[from.bytes[5]-1]=0;
+            statsRevision[from.bytes[5]-1]=0;
             entry->gun().hasScore = entry->gun().hasStats = entry->gun().hasClock = entry->gun().hasAction = false;
             entry->gun().shotsKnown = false;
             entry->gun().shotRevision = entry->gun().adminRevision = entry->gun().globalRevision = 0;
@@ -333,7 +333,7 @@ class Fleet {
           (packet.value&0xff00ffffu)|(((packet.value>>16)&127)<<17):packet.value;
         entry->statusAt = now;
         entry->hasStatus = true;
-        if(isTarget(from)&&(packet.value&(1u<<12))&&!entry->lowPowerKnown()&&!entry->powerTicket411())entry->setLowPower(true,false);
+        if(isTarget(from)&&(packet.value&(1u<<12))&&!entry->lowPowerKnown()&&!entry->powerTicket())entry->setLowPower(true,false);
         break;
       case Diagnostics:
         entry->rx = packet.value & 65535;
@@ -396,14 +396,14 @@ class Fleet {
       case RuleRevision:
         if (isGun(from) && packet.value) entry->gun().rulesRevision = packet.value;
         break;
-      case DefaultsRevision42:
+      case DefaultsRevision:
         if (isGun(from) && packet.value) entry->gun().defaultsRevision = packet.value;
         break;
-      case FactoryBegin42:
-      case FactoryEnd42:
+      case FactoryBegin:
+      case FactoryEnd:
         entry->metadata.receive(from, packet, now);
         break;
-      case StateReport42: {
+      case StateReport: {
         if (!isGun(from) || !entry->hasStatus || packet.session() != entry->match) break;
         const uint32_t local = packet.value >> 8, global = packet.term >> 8;
         if (!local || !global || !(packet.value&128)||!(packet.term&128)||(packet.value & ~0xffffff83u) || (packet.term & ~0xffffff81u))

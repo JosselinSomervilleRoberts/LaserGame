@@ -7,33 +7,33 @@ test('factory metadata recovers after a lost End, ignores only live duplicates, 
   mkdirSync('.build',{recursive:true});
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_lock_recovery_audit','-'],{input:`
 #include <cassert>
-#include "hardware_metadata42.h"
+#include "hardware_metadata.h"
 using namespace lasergame;
 Mac target(uint8_t id){Mac m=gunMac(1);m.bytes[4]=0x50;m.bytes[5]=id;return m;}
 int main(){
-  HardwareMetadata42 metadata;const uint8_t physical[6]={2,3,4,5,6,7};
+  HardwareMetadata metadata;const uint8_t physical[6]={2,3,4,5,6,7};
   metadata.factory=Mac(physical);metadata.sibling=3;metadata.position=1;metadata.known=true;
   const Mac logical=target(2);assert(metadata.valid(logical));Packet begin,end;
   assert(metadata.packet(0,begin)&&metadata.packet(1,end));
-  MetadataReceiver42 lost;
+  MetadataReceiver lost;
   assert(!lost.receive(logical,begin,1000));
   assert(!lost.receive(logical,end,4000)); // The first transaction expired.
   assert(!lost.value.known);
   assert(!lost.receive(logical,begin,5000)); // Same Begin starts a new bounded transaction.
   assert(lost.receive(logical,end,5001)&&lost.value.known&&lost.value.factory==metadata.factory);
-  MetadataReceiver42 duplicates;
+  MetadataReceiver duplicates;
   assert(!duplicates.receive(logical,begin,1000));
   assert(!duplicates.receive(logical,begin,2000));
   assert(!duplicates.receive(logical,end,4000)); // A live duplicate did not extend the first deadline.
   assert(!duplicates.receive(logical,begin,4001));
   assert(duplicates.receive(logical,end,4002));
-  MetadataReceiver42 wrongSource;
+  MetadataReceiver wrongSource;
   assert(!wrongSource.receive(logical,begin,100));
   assert(!wrongSource.receive(gunMac(2),end,101)); // Equal ID, different logical kind.
   assert(!wrongSource.receive(target(4),end,102));
   auto corrupt=end;corrupt.value^=1;assert(!wrongSource.receive(logical,corrupt,103));
   assert(wrongSource.receive(logical,end,104)&&wrongSource.value.known);
-  MetadataReceiver42 wrap;const uint32_t start=UINT32_MAX-1000;
+  MetadataReceiver wrap;const uint32_t start=UINT32_MAX-1000;
   assert(!wrap.receive(logical,begin,start));
   assert(!wrap.receive(logical,begin,start+500));
   assert(!wrap.receive(logical,end,start+3000));
@@ -110,7 +110,7 @@ void stress(uint32_t start){
   unsigned guns[kPlayers]={},targetPackets[3][2]={};Outgoing out;
   for(uint32_t age=0;age<=3000;age+=5){
     if(!queue.next(start+age,out))continue;
-    assert(out.packet.term==(out.packet.idMessage==kMetadataRequest47?0u:11u));
+    assert(out.packet.term==(out.packet.idMessage==kMetadataRequest?0u:11u));
     if(isGun(out.to)){
       assert(out.packet.idMessage==Game&&out.packet.value==0x181&&out.packet.session()==7);
       ++guns[out.to.bytes[5]-1];
@@ -118,7 +118,7 @@ void stress(uint32_t start){
       assert(isTarget(out.to)&&out.to.bytes[5]>=201&&out.to.bytes[5]<=203);
       const uint8_t row=out.to.bytes[5]-201;
       if(row==0){assert(out.packet.idMessage==BuildProbe&&out.packet.value==17);++targetPackets[row][0];}
-      else if(row==1){if(out.packet.idMessage==MainClaim){assert(out.packet.value==9);++targetPackets[row][0];}else{assert(out.packet.idMessage==kMetadataRequest47&&!out.packet.value&&!out.packet.session());++targetPackets[row][1];}}
+      else if(row==1){if(out.packet.idMessage==MainClaim){assert(out.packet.value==9);++targetPackets[row][0];}else{assert(out.packet.idMessage==kMetadataRequest&&!out.packet.value&&!out.packet.session());++targetPackets[row][1];}}
       else if(out.packet.idMessage==MainClaim){assert(out.packet.value==9);++targetPackets[row][0];}
       else{assert(out.packet.idMessage==RelayUpdate&&out.packet.value==0xabc123);++targetPackets[row][1];}
     }

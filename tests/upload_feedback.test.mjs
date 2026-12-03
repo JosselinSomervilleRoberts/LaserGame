@@ -14,23 +14,23 @@ test('actual upload indicator and LCD progress are bounded and suppress duplicat
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include "lcd41.h"
+#include "lcd.h"
 #include "power_policy.h"
-using lasergame::updateBlue49;
+using lasergame::updateBlue;
 template<typename T>T min(T a,T b){return a<b?a:b;}
 uint32_t clockNow=250;uint32_t millis(){return clockNow;}constexpr uint8_t led=15;
 void digitalWrite(uint8_t,bool){}
 ${blink}
 namespace lasergame {using ::uploadBlink;}
-namespace lasergame {struct Blue{void start(int,uint16_t){}};Blue& blueUpdate49(){static Blue blue;return blue;}}
+namespace lasergame {struct Blue{void start(int,uint16_t){}};Blue& blueUpdate(){static Blue blue;return blue;}}
 int draws=0;uint8_t units=0;
-lasergame::DisplayState41 display41;lasergame::LcdDiff41 diff;std::string title;
-void drawFrame41(const lasergame::LcdFrame41& frame){
+lasergame::DisplayState display;lasergame::LcdDiff diff;std::string title;
+void drawFrame(const lasergame::LcdFrame& frame){
   bool changed=diff.bankChanged(frame);for(uint8_t row=0;row<2;++row)for(uint8_t col=0;col<16;++col)changed=changed||diff.changed(frame,row,col);
   if(changed)++draws;diff.remember(frame);units=0;for(uint8_t col=0;col<16;++col)if(frame.rows[1][col]>=1&&frame.rows[1][col]<=5)units+=frame.rows[1][col];
   title=std::string(frame.rows[0],16);while(!title.empty()&&title.back()==' ')title.pop_back();
 }
-void drawHold(const char* text,uint8_t value,bool){lasergame::LcdFrame41 frame;lasergame::lcdBar41(frame,text,value);drawFrame41(frame);}
+void drawHold(const char* text,uint8_t value,bool){lasergame::LcdFrame frame;lasergame::lcdBar(frame,text,value);drawFrame(frame);}
 ${progress}
 int main(){
  assert(!uploadBlink(0)&&uploadBlink(100)&&!uploadBlink(200));
@@ -47,7 +47,7 @@ int main(){
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:fixture});
   execFileSync(binary);
-  assert.match(receiver,/blueUpdate49\(\)\.start\(activityPin,100\)/);
+  assert.match(receiver,/blueUpdate\(\)\.start\(activityPin,100\)/);
   assert.match(receiver,/Update\.onProgress/);
   assert.match(receiver,/Update\.begin\(size,U_FLASH\)/);
   assert.match(gun,/homeReceiver\.begin\([^;]*showUploadProgress\)/);

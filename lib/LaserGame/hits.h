@@ -30,7 +30,7 @@ class HitDelivery {
     if (!pending) return;
     if (elapsed(now, started, 500)) { pending = false; return; }
     if (attempts < 4 && elapsed(now, lastSend, 80)) {
-      const uint8_t before=out.count;out.send(gun, unsafe ? UnsafeHit46 : Hit, value);
+      const uint8_t before=out.count;out.send(gun, unsafe ? UnsafeHit : Hit, value);
       if(out.count!=before){out.items[before].packet.term=sequence;out.items[before].packet.inSession(match);}
       ++attempts;
       lastSend = now;

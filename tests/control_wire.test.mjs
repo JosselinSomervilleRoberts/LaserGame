@@ -13,8 +13,8 @@ test('packed controls validate shape, bounds, CRC and request IDs',()=>{
 #include "control_wire.h"
 using namespace lasergame;
 int main(){
- assert(controlCrc41(reinterpret_cast<const uint8_t*>("123456789"),9)==0xcbf43926);
- uint8_t data[148]={},payload[32]={};ControlView41 view;
+ assert(controlCrc(reinterpret_cast<const uint8_t*>("123456789"),9)==0xcbf43926);
+ uint8_t data[148]={},payload[32]={};ControlView view;
  const uint8_t targets[]={1,1,0,0,0,1,1,0,1,1};
  const size_t sizes[]={8,1,12,32,4,3,1,3,1,29};
  for(uint8_t op=1;op<=10;++op){
@@ -28,9 +28,9 @@ int main(){
  assert(!encodeControl41(data,1,1,1,1,0,payload,8));assert(!encodeControl41(data,sizeof(data),0,1,1,0,payload,8));
  assert(!encodeControl41(data,sizeof(data),1,1,0,0,payload,8));assert(!controlShape41(11,1,1));
  assert(!encodeControl41(data,sizeof(data),1,4,0,0,payload,SIZE_MAX));
- uint8_t ack[20];encodeAck41(ack,123,202,AckOk41,9);
+ uint8_t ack[20];encodeAck41(ack,123,202,AckOk,9);
  assert(!memcmp(ack,"LGA\\1",4)&&controlRead32(ack+4)==123&&controlRead16(ack+8)==202);
- assert(controlRead32(ack+12)==9&&controlRead32(ack+16)==controlCrc41(ack,16));
+ assert(controlRead32(ack+12)==9&&controlRead32(ack+16)==controlCrc(ack,16));
 }
 `;
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o',binary,'-'],{input:source});

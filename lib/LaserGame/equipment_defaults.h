@@ -8,7 +8,7 @@
 #endif
 
 namespace lasergame {
-constexpr char kEquipmentPlayerNames42[15][8] LASERGAME_EQUIPMENT_STORAGE = {
+constexpr char kEquipmentPlayerNames[15][8] LASERGAME_EQUIPMENT_STORAGE = {
   "MICHAEL",
   "PAM",
   "JIM",
@@ -25,6 +25,6 @@ constexpr char kEquipmentPlayerNames42[15][8] LASERGAME_EQUIPMENT_STORAGE = {
   "GUN14",
   "GUN15"
 };
-static_assert(sizeof(kEquipmentPlayerNames42) == 120, "Equipment name slots changed");
+static_assert(sizeof(kEquipmentPlayerNames) == 120, "Equipment name slots changed");
 }
 #undef LASERGAME_EQUIPMENT_STORAGE

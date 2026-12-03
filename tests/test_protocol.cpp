@@ -64,6 +64,16 @@ static void protocolTests() {
   for (int size = 0; size <= 16; ++size)
     if (size != sizeof(Packet)) CHECK(!decodePacket(reinterpret_cast<uint8_t*>(&original), size, decoded));
   CHECK(!decodePacket(nullptr, sizeof(Packet), decoded));
+  // The report decoder accepts frames longer than Packet. A claimed length
+  // must always fit the supplied buffer, even when testing rejection.
+  uint8_t reportBytes[24] = {};
+  memcpy(reportBytes, &original, sizeof(original));
+  RadioReport report;
+  CHECK(decodeReport(reportBytes, sizeof(Packet), report));
+  CHECK(report.packet.idMessage == Hit && report.packet.value == original.value);
+  for (size_t length = 0; length <= sizeof(reportBytes); ++length)
+    if (length != sizeof(Packet)) CHECK(!decodeReport(reportBytes, length, report));
+  CHECK(!decodeReport(nullptr, sizeof(Packet), report));
   CHECK(!Mac().valid());
   CHECK(isGun(gunMac(15)) && !isGun(gunMac(0)) && !isGun(gunMac(16)));
   CHECK(isTarget(targetMac(1)) && !isTarget(targetMac(0)));
@@ -334,24 +344,24 @@ int main() {
   CHECK(!validControl(hostMac(), gunMac(1), Packet(LightsRule, 2)));
   CHECK(!validControl(hostMac(), gunMac(1), Packet(Doom, 31)));
   for(uint8_t flags=0;flags<16;++flags){
-    const Packet playerState(PlayerState42,(1u<<8)|128|flags);
-    CHECK(isControl(PlayerState42));
+    const Packet playerState(PlayerState,(1u<<8)|128|flags);
+    CHECK(isControl(PlayerState));
     CHECK(validControl(hostMac(),hostMac(),playerState)==((flags&12)!=12));
     CHECK(!validControl(gunMac(2),hostMac(),playerState));
     CHECK(!validControl(targetMac(1),hostMac(),playerState));
   }
-  CHECK(!validControl(hostMac(),hostMac(),Packet(PlayerState42,0)));
-  CHECK(!validControl(hostMac(),hostMac(),Packet(PlayerState42,(1u<<8)|16)));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(PlayerState,0)));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(PlayerState,(1u<<8)|16)));
   for(uint8_t flags=0;flags<8;++flags)
-    CHECK(validControl(hostMac(),hostMac(),Packet(GlobalState42,(2u<<8)|128|flags))==(flags<=3));
-  CHECK(!validControl(hostMac(),hostMac(),Packet(GlobalState42,1)));
+    CHECK(validControl(hostMac(),hostMac(),Packet(GlobalState,(2u<<8)|128|flags))==(flags<=3));
+  CHECK(!validControl(hostMac(),hostMac(),Packet(GlobalState,1)));
   CHECK(validControl(hostMac(),hostMac(),Packet(CheatsConfig,(1u<<8)|135)));
   CHECK(!validControl(hostMac(),hostMac(),Packet(CheatsConfig,8)));
   CHECK(validControl(hostMac(),hostMac(),Packet(DisconnectKit,(1u<<8)|129)));
   CHECK(!validControl(hostMac(),hostMac(),Packet(DisconnectKit,2)));
   CHECK(!validControl(hostMac(),hostMac(),Packet(255,1)));
-  CHECK(teamAssignmentScope42(true,5,5));CHECK(!teamAssignmentScope42(true,5,0));CHECK(!teamAssignmentScope42(true,5,4));
-  CHECK(!teamAssignmentScope42(true,0,0));CHECK(teamAssignmentScope42(false,5,0));CHECK(!teamAssignmentScope42(false,5,5));
+  CHECK(teamAssignmentScope(true,5,5));CHECK(!teamAssignmentScope(true,5,0));CHECK(!teamAssignmentScope(true,5,4));
+  CHECK(!teamAssignmentScope(true,0,0));CHECK(teamAssignmentScope(false,5,0));CHECK(!teamAssignmentScope(false,5,5));
   CHECK(validKill(gunMac(9), 9 | (2 << 5)));
   CHECK(!validKill(gunMac(8), 9 | (2 << 5)));
   CHECK(!validKill(gunMac(9), 9));

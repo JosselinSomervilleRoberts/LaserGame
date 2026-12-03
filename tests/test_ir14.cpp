@@ -86,8 +86,8 @@ int main() {
   assert(!decodeIr14(UINT64_MAX, sentinel) && sentinel.player == 99);
   for (uint8_t player = 0; player <= 16; ++player)
     for (uint8_t field = 0; field <= 16; ++field) {
-      assert(validIr14(encodeIr14(false, player, field)) == (validPlayer48(player) && field < kTeams));
-      assert(validIr14(encodeIr14(true, player, field)) == (validPlayer48(player) && field >= 1 && field <= 13));
+      assert(validIr14(encodeIr14(false, player, field)) == (validPlayer(player) && field < kTeams));
+      assert(validIr14(encodeIr14(true, player, field)) == (validPlayer(player) && field >= 1 && field <= 13));
     }
   // Sequence-free IR cannot distinguish a delayed cross-target delivery from
   // another same-shooter hit during this bounded window, even after admin revive.

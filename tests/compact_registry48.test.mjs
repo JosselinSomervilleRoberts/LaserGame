@@ -32,17 +32,17 @@ int main(){
   Fleet temporary=returned();assert(temporary.find(gunMac(15))->gun().score==987&&temporary.find(gunMac(15))->gunData==&temporary.guns[14]);
   f.receive(target(34),Packet(Telemetry,0),100);assert(f.dropped==1&&!f.find(target(34)));
   f.receive(target(1),Packet(Telemetry,32).inSession(7),101);assert(cf.find(target(1))->gun().score==0&&!cf.find(target(1))->scoreKnown());
-  ReportState47 state;
-  assert(f.receiveKitScope47(gunMac(15),kitScope47(123,99,1,1,2),state));
-  const uint32_t status=teamHue48(15)|0x1f00|(15u<<13)|(99u<<17)|(255u<<24);
-  assert(f.receiveKit47(gunMac(15),kitReport47(9,status,(40u<<8)|(8u<<16),100,1,2,32,123,99,0,0,2),200,state));
+  ReportState state;
+  assert(f.receiveKitScope(gunMac(15),kitScope(123,99,1,1,2),state));
+  const uint32_t status=teamHue(15)|0x1f00|(15u<<13)|(99u<<17)|(255u<<24);
+  assert(f.receiveKit(gunMac(15),kitReport(9,status,(40u<<8)|(8u<<16),100,1,2,32,123,99,0,0,2),200,state));
   assert(d->gun().capacity==40&&d->gun().hasAction&&d->gun().actionRemaining==100);
-  assert(f.receiveStats47(gunMac(15),statsReport47(9,-50,5,3,200,201,true,1000),201));
+  assert(f.receiveStats(gunMac(15),statsReport(9,-50,5,3,200,201,true,1000),201));
   assert(d->gun().score==-50&&d->gun().kills==5&&d->gun().deaths==3&&d->gun().shots==200&&d->scoreFresh(201));
   Packet rules(RulesStatus,123);rules.inSession(9);rules.term=1;f.receive(gunMac(15),rules,202);
   assert(d->gun().hasRules&&d->gun().rules==123&&d->gun().rulesMatch==9&&d->gun().friendlyFire);
   f.receive(gunMac(15),Packet(NamesRevision,7),203);f.receive(gunMac(15),Packet(NamesRevision,6),204);assert(d->gun().namesRevision==7);
-  assert(f.receiveHealth47(target(1),healthReport47(10|(2u<<16),12000|(25u<<16),10,77),204,state));
+  assert(f.receiveHealth(target(1),healthReport(10|(2u<<16),12000|(25u<<16),10,77),204,state));
   const auto* measured=cf.find(target(1));assert(measured->rx==10&&measured->drops==2&&measured->heap==12000&&measured->gap==25&&measured->uptime==10&&!measured->scoreKnown());
   printf("Device=%zu GunData=%zu Fleet=%zu; 48/15, copy/move/rebind and target isolation passed\\n",sizeof(Device),sizeof(GunData),sizeof(Fleet));
 }

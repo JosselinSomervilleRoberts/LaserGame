@@ -93,7 +93,7 @@ test('firmware initial defaults consume generated names but stored AP42/AP41 cus
 #include "game_profile.h"
 int main(){
   lasergame::ArenaSettings initial;
-  for(uint8_t id=1;id<=lasergame::kPlayers;++id)assert(!strcmp(initial.playerName(id),lasergame::kEquipmentPlayerNames42[id-1]));
+  for(uint8_t id=1;id<=lasergame::kPlayers;++id)assert(!strcmp(initial.playerName(id),lasergame::kEquipmentPlayerNames[id-1]));
   assert(lasergame::kPlayers==15&&sizeof(initial.data().names)==120);
   assert(initial.setPlayerName(9,"CUSTOM")&&initial.setPlayerName(6,"SAVED6"));
   uint8_t eeprom[768];memset(eeprom,0x5a,sizeof(eeprom));assert(initial.encodePersistent(eeprom,sizeof(eeprom)));
@@ -105,8 +105,8 @@ int main(){
   legacy[10]=40;legacy[11]=1;legacy[12]=3;legacy[13]=2;legacy[14]=20;legacy[15]=3;
   lasergame::profileWrite16(legacy+20,100);lasergame::profileWrite16(legacy+22,100);memcpy(eeprom+428,legacy,32);
   for(uint8_t i=0;i<3;++i)lasergame::profileWrite32(eeprom+460+4*i,1);
-  lasergame::profileWrite32(eeprom+472,lasergame::profileCrc41(eeprom+260,212));
-  lasergame::ArenaSettings migrated;assert(migrated.migrateLegacy41(eeprom,sizeof(eeprom)));
+  lasergame::profileWrite32(eeprom+472,lasergame::profileCrc(eeprom+260,212));
+  lasergame::ArenaSettings migrated;assert(migrated.migrateInitialProfile(eeprom,sizeof(eeprom)));
   assert(!strcmp(migrated.playerName(9),"CUSTOM")&&!strcmp(migrated.playerName(6),"SAVED6"));
   for(size_t offset=0;offset<256;++offset)assert(eeprom[offset]==0x5a);
 }

@@ -1,5 +1,10 @@
 # Working on LaserGame
 
+Never merge a PR until all required CI checks pass on its exact current head.
+An infrastructure failure is still not a passing check. Preserve existing
+behavior and stored-data acceptance during cleanup; test-only use is not proof
+that a helper is dead.
+
 OTA `otaLifecycleV1` preserves the native15-second socket timeout even when the
 pinned server resets it to zero. Status/deferred replies retain short writes and
 the network reserve; image files release after their last read. Bootstrap only

@@ -45,8 +45,8 @@ struct Console{
 struct Receiver{bool active=false,failed=true,recoverable=true,committed=false;uint32_t token=0x112233;int calls=0;void service(){++calls;}}homeReceiver;
 struct{void println(const char*){}}Serial;
 std::string errorCode,errorText;bool unsafeError=false;int errorCalls=0,displayCalls=0;
-void error41(const char* code,const char* text,bool unsafe=false){errorCode=code;errorText=text;unsafeError=unsafe;++errorCalls;}
-void serviceDisplay41(){++displayCalls;}
+void showError(const char* code,const char* text,bool unsafe=false){errorCode=code;errorText=text;unsafeError=unsafe;++errorCalls;}
+void serviceDisplay(){++displayCalls;}
 uint8_t addressSelf[6]={0x32,0x32,0x32,0x32,0x32,7};
 struct{int reads=0;const uint8_t* getConstDataPtr(){++reads;return addressSelf;}}EEPROM;
 GunConnection connection;
@@ -102,7 +102,7 @@ int main(){
 `);
   assert.doesNotMatch(recovery,/EEPROM\.(write|put|commit|begin)|ESP\.restart|Update\.|recordFlashResult|\.unpair\(|\.beginLocal\(|fieldConsole\.begin\(/);
   const receiverGuard=block(block(gun,'void loop('),'if (serviceReceiverUpdate())');
-  assert.match(receiverGuard,/triggerGate42\.block\(\)/);
+  assert.match(receiverGuard,/triggerGate\.block\(\)/);
   assert.match(receiverGuard,/return;/);
   assert.doesNotMatch(receiverGuard,/verifierConnexion|\bshoot\(|startReload/);
 });
@@ -124,7 +124,7 @@ struct Context{
   bool enabled=false,localEnabled=false,routesRegistered=true;uint8_t selfId=0;Mac host;
   uint16_t buildNonce=0;
   int resultReleases=0;bool resultPending=true;uint32_t committedResult=0x123456;
-  void releaseResult42(){++resultReleases;resultPending=false;}
+  void releaseResult(){++resultReleases;resultPending=false;}
   struct{int begins=0,ends=0,registered=12;int* releases=nullptr;bool* pending=nullptr;
     void begin(){++begins;}
     void end(){assert(releases&&pending&&!*pending&&*releases==ends+1);++ends;}
@@ -157,7 +157,7 @@ int main(){
   const resume=block(consoleSource,'bool resume(');
   assert.doesNotMatch(resume,/server\.on|cache\.begin|EEPROM|\.claim\(/);
   const end=block(consoleSource,'void end(');
-  assert.ok(end.indexOf('releaseResult42()')<end.indexOf('server.end()'));
+  assert.ok(end.indexOf('releaseResult()')<end.indexOf('server.end()'));
   assert.doesNotMatch(end,/EEPROM|LittleFS|\.format\(|\.claim\(|\.unpair\(/);
 });
 

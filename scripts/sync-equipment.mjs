@@ -53,8 +53,8 @@ export async function syncEquipment({root=PROJECT_ROOT,check=false}={}){
       'export const DEFAULT_PLAYER_NAMES = '+JSON.stringify(names)+';\n'},
     {path:'lib/LaserGame/equipment_defaults.h',text:MARKER+'#pragma once\n'+
       '#if defined(ESP8266) || defined(ARDUINO_ARCH_ESP8266)\n#include <pgmspace.h>\n#define LASERGAME_EQUIPMENT_STORAGE PROGMEM\n#else\n#define LASERGAME_EQUIPMENT_STORAGE\n#endif\n\nnamespace lasergame {\n'+
-      'constexpr char kEquipmentPlayerNames42[15][8] LASERGAME_EQUIPMENT_STORAGE = {\n'+names.map(name=>'  '+JSON.stringify(name)).join(',\n')+
-      '\n};\nstatic_assert(sizeof(kEquipmentPlayerNames42) == 120, "Equipment name slots changed");\n}\n#undef LASERGAME_EQUIPMENT_STORAGE\n'}
+      'constexpr char kEquipmentPlayerNames[15][8] LASERGAME_EQUIPMENT_STORAGE = {\n'+names.map(name=>'  '+JSON.stringify(name)).join(',\n')+
+      '\n};\nstatic_assert(sizeof(kEquipmentPlayerNames) == 120, "Equipment name slots changed");\n}\n#undef LASERGAME_EQUIPMENT_STORAGE\n'}
   ];
   const changed=[];
   for(const output of outputs){

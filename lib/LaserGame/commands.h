@@ -10,7 +10,7 @@ struct Command {
   uint8_t authority = 0;
   bool announceMain = false;
   uint32_t lastSend = 0;
-  bool resyncMetadata()const{return packet.idMessage==MainClaim&&validPlayer48(authority)&&packet.value==authority&&packet.term;}
+  bool resyncMetadata()const{return packet.idMessage==MainClaim&&validPlayer(authority)&&packet.value==authority&&packet.term;}
 };
 struct CommandQueue {
   // Nine fixed gun slots plus the selected probe, claim and update targets.
@@ -54,7 +54,7 @@ struct CommandQueue {
         outgoing={entry.to,Packet(MainClaim,entry.authority)};
         outgoing.packet.term=entry.packet.term;entry.announceMain=false;
       } else {
-        outgoing = {entry.to, entry.resyncMetadata()?Packet(kMetadataRequest47,0):entry.packet};
+        outgoing = {entry.to, entry.resyncMetadata()?Packet(kMetadataRequest,0):entry.packet};
         --entry.remaining;entry.announceMain=entry.packet.idMessage==RelayUpdate||entry.resyncMetadata();
       }
       entry.lastSend = now;

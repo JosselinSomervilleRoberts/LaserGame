@@ -13,7 +13,7 @@ test('volume is one scoped byte 0–30; old controls and invalid levels cannot e
   assert.throws(()=>namedCommand('volume',{version:2,player:2,volume:22}));
 });
 test('actual volume saves only on Apply, before DFPlayer changes, preserves identity and fails safely',()=>{
-  const source=readFileSync('gun/runtime41.h','utf8'),start=source.indexOf('bool setVolume44(');let depth=0,end=source.indexOf('{',start);
+  const source=readFileSync('gun/runtime_services.h','utf8'),start=source.indexOf('bool setVolume(');let depth=0,end=source.indexOf('{',start);
   for(;end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth){++end;break;}}
   mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-Ilib/LaserGame','-o','.build/test_volume44','-'],{input:`
 #include <cassert>
@@ -24,12 +24,12 @@ uint8_t volume=22;int commits=0,calls=0,errors=0;bool fail=false;
 namespace lasergame{bool commitStorage(){++commits;return !fail;}}
 struct{uint8_t bytes[768];uint8_t read(size_t at){return bytes[at];}void write(size_t at,uint8_t value){bytes[at]=value;}}EEPROM;
 struct{void volume(uint8_t value){assert(EEPROM.bytes[254]==value&&EEPROM.bytes[255]==0x56);++calls;}}myDFPlayer;
-void error41(const char*,const char*,bool unsafe){assert(unsafe);++errors;}
+void showError(const char*,const char*,bool unsafe){assert(unsafe);++errors;}
 ${source.slice(start,end)}
-int main(){memset(EEPROM.bytes,0xa9,sizeof(EEPROM.bytes));assert(lasergame::savedVolume44(255,255)==22);assert(lasergame::savedVolume44(0,0x56)==0);
- assert(setVolume44(0)&&volume==0&&commits==1&&calls==1);assert(setVolume44(0)&&commits==1&&calls==1);assert(!setVolume44(31)&&commits==1);
+int main(){memset(EEPROM.bytes,0xa9,sizeof(EEPROM.bytes));assert(lasergame::savedVolume(255,255)==22);assert(lasergame::savedVolume(0,0x56)==0);
+ assert(setVolume(0)&&volume==0&&commits==1&&calls==1);assert(setVolume(0)&&commits==1&&calls==1);assert(!setVolume(31)&&commits==1);
  for(size_t i=0;i<768;i++)if(i!=254&&i!=255)assert(EEPROM.bytes[i]==0xa9);
- fail=true;assert(!setVolume44(30)&&volume==0&&calls==1&&errors==1);
+ fail=true;assert(!setVolume(30)&&volume==0&&calls==1&&errors==1);
 }`});execFileSync('.build/test_volume44');
 });
 test('LCD legend and firmware share exact distinct 5×8 bitmap data, with no extra blank splash',()=>{

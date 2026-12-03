@@ -84,7 +84,7 @@ int main() {
   fleet.receive(gunMac(1),status,100);
   fleet.receive(gunMac(1),Packet(ScorePoints,uint32_t(-50)).inSession(123),110);
   assert(!fleet.find(gunMac(1))->scoreKnown());
-  fleet.receiveStats47(gunMac(1),statsReport47(123,-50,1,3,10,11,true,40),120);
+  fleet.receiveStats(gunMac(1),statsReport(123,-50,1,3,10,11,true,40),120);
   assert(fleet.find(gunMac(1))->scoreKnown());
   assert(fleet.find(gunMac(1))->gun().score==-50 && fleet.find(gunMac(1))->gun().kills==1);
   assert(fleet.runningMatch(200)==123 && fleet.runningMatch(4100)==0);
@@ -92,7 +92,7 @@ int main() {
   fleet.receive(gunMac(1),Packet(Telemetry,0x300).inSession(124),4300);
   fleet.receive(gunMac(1),Packet(ScoreStats,99).inSession(123),4310);
   assert(!fleet.find(gunMac(1))->scoreKnown()); // Never mix games.
-  fleet.receiveStats47(gunMac(1),statsReport47(124,0,0,0,0,1,true,2),4330);
+  fleet.receiveStats(gunMac(1),statsReport(124,0,0,0,0,1,true,2),4330);
   assert(fleet.find(gunMac(1))->scoreKnown() && fleet.find(gunMac(1))->gun().score==0);
   CommandQueue queue;
   assert(queue.add(1,Packet(Game,1).inSession(124),100));

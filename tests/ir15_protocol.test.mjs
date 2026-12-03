@@ -13,11 +13,11 @@ test('15 players and16 teams fit IR14 without aliasing0, changing CRC5 or weaken
 using namespace lasergame;
 int main(){
   static_assert(kPlayers==15&&kTeams==16,"15-player/16-team capacity changed");
-  static_assert(sizeof(RadioReport47)==24&&kRadioExtraBytes47==12,"RX body grew");
+  static_assert(sizeof(RadioReport)==24&&kRadioExtraBytes==12,"RX body grew");
   static_assert(Outbox::kCapacity==8,"TX queue grew");
   assert(!isGun(gunMac(0))&&isGun(gunMac(15))&&!isGun(gunMac(16)));
   unsigned accepted=0;for(uint16_t frame=0;frame<16384;++frame){Shot shot;
-    if(!decodeIr14(frame,shot))continue;++accepted;assert(validPlayer48(shot.player));
+    if(!decodeIr14(frame,shot))continue;++accepted;assert(validPlayer(shot.player));
     assert(encodeIr14(!shot.weapon,shot.player,shot.weapon?shot.team:shot.channel)==frame);
     const uint32_t canonical=encodeShot(shot.player,shot.weapon,shot.role,shot.team,shot.channel);
     assert((canonical>>30)==3);Shot decoded;assert(decodeShot(canonical,decoded));
@@ -36,14 +36,14 @@ int main(){
   const uint32_t oldPayload=9u|(7u<<4)|(1u<<8)|(2u<<18);
   const uint32_t legacy=(oldPayload<<12)|(uint32_t(shotCrc8(oldPayload))<<4)|10;uint8_t side;
   assert(!decodeShot(legacy,empty)&&!decodeHit((legacy&0x3fffffffu)|(1u<<30),empty,side));
-  for(uint8_t team=0;team<16;++team){const auto state=targetState(teamHue48(team),true,true,true,true,team,true,true);
+  for(uint8_t team=0;team<16;++team){const auto state=targetState(teamHue(team),true,true,true,true,team,true,true);
     assert(state<=kTargetStateMask&&((state>>12)&15)==team&&(state&(1u<<16))&&(state&(1u<<17)));
-    uint32_t word;assert(encodeTeamConfig41(team,teamHue48(team),true,true,word));uint8_t decodedTeam,hue;bool friendly,confirmed;
-    assert(decodeTeamConfig41(word,decodedTeam,hue,friendly,confirmed)&&decodedTeam==team&&hue==teamHue48(team));
-    const uint32_t status=teamHue48(team)|(0x1fu<<8)|(uint32_t(team)<<13)|(99u<<17)|(255u<<24);
-    const auto kit=kitReport47(7,status,(99u<<8)|(8u<<16),599999,1,2,240,123,456,11,12,0xffffffffu);
-    assert(validReport47(kit)&&kitStatus47(kit)==status&&kitBoot47(kit)==456&&kitToken47(kit)==123&&kitSequence47(kit)==0xffffffffu);
-    assert(kitAction47(kit)==600000&&((kitData47(kit)>>16)&15)==15);
+    uint32_t word;assert(encodeTeamConfig(team,teamHue(team),true,true,word));uint8_t decodedTeam,hue;bool friendly,confirmed;
+    assert(decodeTeamConfig(word,decodedTeam,hue,friendly,confirmed)&&decodedTeam==team&&hue==teamHue(team));
+    const uint32_t status=teamHue(team)|(0x1fu<<8)|(uint32_t(team)<<13)|(99u<<17)|(255u<<24);
+    const auto kit=kitReport(7,status,(99u<<8)|(8u<<16),599999,1,2,240,123,456,11,12,0xffffffffu);
+    assert(validReport(kit)&&kitStatus(kit)==status&&kitBoot(kit)==456&&kitToken(kit)==123&&kitSequence(kit)==0xffffffffu);
+    assert(kitAction(kit)==600000&&((kitData(kit)>>16)&15)==15);
   }
 }
 `});execFileSync('.build/test_ir15_protocol');
@@ -51,17 +51,17 @@ int main(){
 test('IR capture and Wi-Fi servicing retain pinned timing, bounded queues and safe LED scheduling',()=>{
   const sender=readFileSync('lib/LaserGame/ir_sender.h','utf8'),receiver=readFileSync('lib/LaserGame/ir_receiver.h','utf8');
   const protocol=readFileSync('lib/LaserGame/protocol.h','utf8'),target=readFileSync('plastron/plastron.ino','utf8'),radio=readFileSync('lib/LaserGame/radio.h','utf8');
-  assert.match(sender,/kIrCommandUs44 = 68000/);assert.match(sender,/kIrPulseUs44 = 560/);
-  assert.match(sender,/22400/);assert.match(sender,/kIrBits44, 38, true, 0, 33/);
+  assert.match(sender,/kIrCommandUs = 68000/);assert.match(sender,/kIrPulseUs = 560/);
+  assert.match(sender,/22400/);assert.match(sender,/kIrBits, 38, true, 0, 33/);
   assert.match(receiver,/capture\.overflow \|\| capture\.repeat \|\| !capture\.rawbuf/);
   assert.match(receiver,/decodeIr14\(value,candidate,repair\)/);assert.doesNotMatch(receiver,/decodeNEC\([^]*32/);
   assert.match(protocol,/kHeartbeatMs = 500/);assert.match(protocol,/kLobbyHeartbeatMs = 1000/);assert.match(protocol,/kTimeoutMs = 3000/);
   assert.match(radio,/Received inbox\[32\]/);assert.match(radio,/sizeof\(Received\)<=32/);
   assert.match(target,/FASTLED_ALLOW_INTERRUPTS 0/);assert.match(target,/kLedCount = 9/);
-  assert.match(target,/targetLedFrameDue49\(now,lastLedUpdate,lastIrActivity\)/);
+  assert.match(target,/targetLedFrameDue\(now,lastLedUpdate,lastIrActivity\)/);
   const policy=readFileSync('lib/LaserGame/power_policy.h','utf8');
   assert.match(policy,/now-lastIr\)>=20/);assert.match(policy,/now-lastFrame\)>=50/);
-  assert.match(target,/const bool unsafe =[^;]+1u << 17/);assert.match(target,/decodeIrCapture44\([^;]+1u << 16/);
-  assert.match(readFileSync('lib/LaserGame/game_profile.h','utf8'),/kFireFloorMs42 = 80/);
+  assert.match(target,/const bool unsafe =[^;]+1u << 17/);assert.match(target,/decodeIrCapture\([^;]+1u << 16/);
+  assert.match(readFileSync('lib/LaserGame/game_profile.h','utf8'),/kFireFloorMs = 80/);
   assert.match(readFileSync('lib/LaserGame/game_profile.h','utf8'),/fireIntervalMs = 120/);
 });

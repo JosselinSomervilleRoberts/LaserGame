@@ -3,10 +3,10 @@
 #include <vector>
 
 #include "fleet.h"
-#include "game_descriptor42.h"
-#include "hardware_metadata42.h"
+#include "game_descriptor.h"
+#include "hardware_metadata.h"
 #include "hits.h"
-#include "runtime_state42.h"
+#include "runtime_state.h"
 #include "score_ledger.h"
 using namespace lasergame;
 Mac target42(uint8_t id) {
@@ -15,54 +15,54 @@ Mac target42(uint8_t id) {
   return value;
 }
 int main() {
-  GameRules score, lives = GameRules::preset(GameMode42::Lives);
+  GameRules score, lives = GameRules::preset(GameMode::Lives);
   assert(score.irCorrection()&&lives.irCorrection()&&!score.unsafeIr()&&!lives.unsafeIr());
   for(uint8_t mode=0;mode<=3;++mode){
     GameRules selected=mode==3?lives:score;selected.reservedByte=mode;if(mode==3)selected.flags|=128;
-    uint8_t bytes[32];encodeRules41(bytes,selected);GameRules decoded;
-    assert(bytes[15]==mode&&decodeRules41(bytes,32,decoded)&&decoded.irDecoder()==mode);
+    uint8_t bytes[32];encodeRules(bytes,selected);GameRules decoded;
+    assert(bytes[15]==mode&&decodeRules(bytes,32,decoded)&&decoded.irDecoder()==mode);
     assert(!memcmp(&selected,&decoded,sizeof(GameRules)));
   }
   GameRules invalidDecoder=score;invalidDecoder.reservedByte=3;assert(!invalidDecoder.valid());
   invalidDecoder=lives;invalidDecoder.reservedByte=3;assert(!invalidDecoder.valid());
   invalidDecoder.flags|=128;assert(invalidDecoder.valid());invalidDecoder.reservedByte=4;assert(!invalidDecoder.valid());
   GameRules savedStrict=score;savedStrict.flags&=~uint8_t(64);
-  uint8_t strictBytes[32];encodeRules41(strictBytes,savedStrict);GameRules strictRoundTrip;
-  assert(decodeRules41(strictBytes,sizeof(strictBytes),strictRoundTrip)&&!strictRoundTrip.irCorrection());
+  uint8_t strictBytes[32];encodeRules(strictBytes,savedStrict);GameRules strictRoundTrip;
+  assert(decodeRules(strictBytes,sizeof(strictBytes),strictRoundTrip)&&!strictRoundTrip.irCorrection());
   assert(score.valid() && score.minutes == 20 && score.lives == 255 && lives.valid() &&
          lives.minutes == 0 && lives.lives == 5);
   assert(!score.holdToFire());
   assert(!score.disableShootingSound() && !score.disableKillConfirmationSound());
   GameRules muted;
-  muted.flags |= RuleDisableShootingSound42 | RuleDisableKillConfirmationSound42;
+  muted.flags |= RuleDisableShootingSound | RuleDisableKillConfirmationSound;
   uint8_t mutedBytes[32];
-  encodeRules41(mutedBytes, muted);
+  encodeRules(mutedBytes, muted);
   GameRules decodedMute;
-  assert((mutedBytes[13] & 48) == 48 && decodeRules41(mutedBytes, 32, decodedMute) &&
+  assert((mutedBytes[13] & 48) == 48 && decodeRules(mutedBytes, 32, decodedMute) &&
          decodedMute.disableShootingSound() && decodedMute.disableKillConfirmationSound());
-  RuntimeState42 noReload;
+  RuntimeState noReload;
   noReload.begin(10, score, 0);
   noReload.ammo = 7;
   GameRules unlimitedRules = score;
-  unlimitedRules.flags |= RuleUnlimitedAmmo42;
+  unlimitedRules.flags |= RuleUnlimitedAmmo;
   noReload.reload(unlimitedRules, 100);
-  assert(noReload.ammo == 7 && noReload.action == ActionKind42::None && !noReload.timer.active);
+  assert(noReload.ammo == 7 && noReload.action == ActionKind::None && !noReload.timer.active);
   noReload.cheats = 2;
   noReload.reload(score, 100);
-  assert(noReload.ammo == 7 && noReload.action == ActionKind42::None && !noReload.timer.active);
+  assert(noReload.ammo == 7 && noReload.action == ActionKind::None && !noReload.timer.active);
   GameRules held;
-  held.flags |= RuleHoldToFire42;
+  held.flags |= RuleHoldToFire;
   assert(held.valid() && held.holdToFire());
   uint8_t heldBytes[32];
-  encodeRules41(heldBytes, held);
+  encodeRules(heldBytes, held);
   GameRules decodedHeld;
-  assert((heldBytes[13] & 8) && decodeRules41(heldBytes, 32, decodedHeld) &&
+  assert((heldBytes[13] & 8) && decodeRules(heldBytes, 32, decodedHeld) &&
          decodedHeld.holdToFire());
   held.flags |= 128;
   assert(!held.valid());
   held.flags &= ~128;
-  TriggerGate42 gate;
-  RuntimeState42 heldState;
+  TriggerGate gate;
+  RuntimeState heldState;
   heldState.begin(11, held, 0);
   assert(!gate.poll(true, true, true));  // A held trigger at boot must be released first.
   assert(!gate.poll(false, true, true));
@@ -82,7 +82,7 @@ int main() {
   held.fireIntervalMs = 5000;
   heldState.begin(12, held, 0);
   heldState.cheats = 4;
-  TriggerGate42 rapidGate;
+  TriggerGate rapidGate;
   rapidGate.poll(false, true, true);
   for (uint32_t now = 0; now <= 2000; now += 4)
     if (rapidGate.poll(true, true, true) && heldState.canFire(held, now))
@@ -90,13 +90,13 @@ int main() {
   assert(heldState.shots == 26);  // Held rapid fire respects the 80-ms IR14 floor.
   heldState.begin(13, held, 0);
   heldState.ammo = 0;
-  TriggerGate42 emptyGate;
+  TriggerGate emptyGate;
   emptyGate.poll(false, true, false);
   for (uint32_t now = 0; now <= 2000; now += 4)
     if (emptyGate.poll(true, true, false) && heldState.canFire(held, now))
       heldState.shotCompleted(held, now);
   assert(heldState.shots == 0 && heldState.ammo == 0);
-  RuntimeState42 state;
+  RuntimeState state;
   state.begin(5, lives, 1000);
   assert(state.budget == 4 && state.ammo == 40 && state.shots == 0);
   assert(state.canFire(lives, 1000) && state.shotCompleted(lives, 1000) && state.ammo == 39 &&
@@ -132,7 +132,7 @@ int main() {
   GameRules inherited=score;inherited.lives=10;
   state.begin(8,inherited,0);assert(state.budget==255);
   for(int death=0;death<20;++death){state.kill(inherited,death*9000);assert(state.budget==255);state.tick(inherited,death*9000+8000);assert(state.alive&&state.budget==255);}
-  state.alive=false;state.budget=0;state.action=ActionKind42::None;state.timer.cancel();
+  state.alive=false;state.budget=0;state.action=ActionKind::None;state.timer.cancel();
   assert(state.normalizeScoreBudget(inherited,200000)&&state.budget==255&&!state.alive);
   assert(!state.tick(inherited,207999));assert(state.tick(inherited,208000)&&state.alive);
   state.begin(7, score, 0);
@@ -151,7 +151,7 @@ int main() {
   uint8_t eeprom[768];
   memset(eeprom, 0xa9, sizeof(eeprom));
   assert(state.encode(eeprom, 768, 60000));
-  RuntimeState42 reboot;
+  RuntimeState reboot;
   reboot.started = true;
   reboot.match = 7;
   reboot.alive = true;
@@ -161,12 +161,12 @@ int main() {
   assert(reboot.globalState((3u << 8)|128, 200000) && reboot.clock.left(201000) == clockBefore - 1000);
   state.stop();
   assert(state.encode(eeprom, 768, 60000));
-  RuntimeState42 stopped;
+  RuntimeState stopped;
   stopped.match = 7;
   assert(stopped.decode(eeprom, 768, score, 100000) && stopped.shotsKnown);
   eeprom[676] ^= 1;
   assert(!stopped.decode(eeprom, 768, score, 100000));
-  RuntimeState42 unlimited;
+  RuntimeState unlimited;
   score.flags |= 4;
   unlimited.begin(9, score, 0);
   unlimited.ammo = 0;
@@ -189,10 +189,10 @@ int main() {
               uint32_t actual = 16u * 560 + 8u * 560 + 560;
               for (uint8_t bit = 0; bit < 32; ++bit)
                 actual += 560 + (((word >> bit) & 1) ? 3u * 560 : 560);
-              assert(actual == necFrameUs42(word));
+              assert(actual == necFrameUs(word));
               actual += 22400;
               if (actual < 193u * 560) actual = 193u * 560;
-              assert(actual == necCommandUs42(word));
+              assert(actual == necCommandUs(word));
               if (actual > maximum) maximum = actual;
             }
   assert(maximum <= 108080 && 120000 - maximum >= 11920);
@@ -217,10 +217,10 @@ int main() {
   profileWrite16(legacy + 22, 456);
   memcpy(eeprom + 428, legacy, 32);
   for (uint8_t i = 0; i < 3; ++i) profileWrite32(eeprom + 460 + i * 4, 1);
-  profileWrite32(eeprom + 472, profileCrc41(eeprom + 260, 212));
+  profileWrite32(eeprom + 472, profileCrc(eeprom + 260, 212));
   uint8_t before[768];
   memcpy(before, eeprom, 768);
-  assert(profile.migrateLegacy41(eeprom, 768) && profile.rules().fireIntervalMs == 120 &&
+  assert(profile.migrateInitialProfile(eeprom, 768) && profile.rules().fireIntervalMs == 120 &&
          profile.rules().killFront == 123 && profile.rules().killBack == 456 &&
          profile.defaults().killBack == 456);
   assert(profile.encodePersistent(eeprom, 768));
@@ -230,37 +230,37 @@ int main() {
   // acceptance.
   memset(eeprom + 740, 255, 8);
   uint64_t id;
-  assert(nextGameId42(eeprom, 768, 5, 7, id));
-  GameDescriptor42 descriptor;
+  assert(nextGameId(eeprom, 768, 5, 7, id));
+  GameDescriptor descriptor;
   descriptor.id = id;
   descriptor.match = 9;
   descriptor.participants = 3;
   assert(descriptor.valid() && descriptor.encode(eeprom, 768));
-  GameDescriptor42 copied;
+  GameDescriptor copied;
   assert(copied.decode(eeprom, 768) && copied.same(descriptor));
-  DescriptorReceiver42 receiver;
-  GameDescriptor42 candidate;
+  DescriptorReceiver receiver;
+  GameDescriptor candidate;
   for (uint8_t part = 0; part < 4; ++part) {
     Packet packet;
-    assert(descriptorPacket42(descriptor, part, 7, packet));
+    assert(descriptorPacket(descriptor, part, 7, packet));
     assert(!receiver.receive(gunMac(2), packet, 1, 7, part * 60, {}, candidate));
   }
   for (uint8_t part = 0; part < 4; ++part) {
     Packet packet;
-    descriptorPacket42(descriptor, part, 7, packet);
+    descriptorPacket(descriptor, part, 7, packet);
     assert(receiver.receive(gunMac(1), packet, 1, 7, part * 60, {}, candidate) == (part == 3));
   }
   copied.ended = true;
   for (uint8_t part = 0; part < 4; ++part) {
     Packet packet;
-    descriptorPacket42(descriptor, part, 7, packet);
+    descriptorPacket(descriptor, part, 7, packet);
     assert(!receiver.receive(gunMac(1), packet, 1, 7, 300 + part * 60, copied, candidate));
   }
   const uint64_t first = id;
-  assert(nextGameId42(eeprom, 768, 5, 7, id) && id != first);
+  assert(nextGameId(eeprom, 768, 5, 7, id) && id != first);
   eeprom[744] ^= 1;
-  assert(!nextGameId42(eeprom, 768, 5, 7, id));
-  HardwareMetadata42 metadata;
+  assert(!nextGameId(eeprom, 768, 5, 7, id));
+  HardwareMetadata metadata;
   const uint8_t factory[] = {0x84, 0xcc, 0xa8, 1, 2, 3};
   metadata.factory = Mac(factory);
   metadata.sibling = 18;
@@ -268,7 +268,7 @@ int main() {
   metadata.known = true;
   Packet begin, end;
   assert(metadata.packet(0, begin) && metadata.packet(1, end));
-  MetadataReceiver42 hw;
+  MetadataReceiver hw;
   assert(!hw.receive(target42(17), begin, 0) && !hw.receive(target42(19), end, 1) &&
          hw.receive(target42(17), end, 2));
   Fleet fleet;
