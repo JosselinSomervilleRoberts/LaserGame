@@ -4,7 +4,7 @@ import {FleetUpdater} from '../scripts/fleet-updater.mjs';
 import {decodeCommand} from '../web/control-wire.mjs';
 
 const peer=(kind,id,firmwareCode=411)=>({kind,id,firmwareCode,online:true,statusFresh:true,protocol:5,playing:0,
- updateReady:true,sharedUpdateReady:true,controlReady:true,lowPower:false,testMode:false});
+ updateReady:true,sharedUpdateReady:true,controlReady:true,lowPower:false,testMode:false,paired:kind==='target'?0:null});
 class Harness extends FleetUpdater{
  constructor({oldMain=false,missingReceiver=false,testing=false}={}){
   let clock=0;const bytes=Buffer.alloc(4096);bytes[0]=0xe9;
@@ -13,6 +13,7 @@ class Harness extends FleetUpdater{
   this.events=[];this.failure=null;this.ambiguousPower=false;this.cleanupBusy=false;
   this.data={hostPlayer:7,mainPlayer:7,mainTerm:13,firmware:oldMain?'4.10':'4.11',controlVersion:4,testMode:testing,
    meta:{descriptorKnown:true,gameId:'070000000d000009',gameEnded:true},devices:[peer('gun',7,oldMain?410:411),peer(oldMain?'target':'gun',oldMain?3:9,oldMain?409:411)]};
+  this.data.devices.push(peer('target',21),peer('target',22));
   if(missingReceiver){this.data.devices[1].firmwareCode=0;this.data.devices[1].updateReady=false;this.data.devices[1].sharedUpdateReady=false;this.data.devices[1].controlReady=false;}
   this.data.devices.forEach(d=>d.testMode=testing);
   this.report={mainPlayer:7,mainTerm:13,lastFlashToken:1,device:null,relay:{token:0,state:0,sent:0,bytes:0,error:''},
@@ -37,33 +38,34 @@ class Harness extends FleetUpdater{
   const device=this.job.devices[index];this.events.push('dispatch:'+device.kind+':'+device.id);
   this.job.index=index;this.job.state='uploading';device.state='uploading';device.token=index+11;
   if(this.failure===device.id){this.cleanupBusy=!!this.keepActiveOnFailure;throw new Error('Receiver failed');}
-  const peer=this.data.devices.find(d=>d.kind===device.kind&&d.id===device.id);peer.firmwareCode=411;peer.lowPower=false;
+  const peer=this.data.devices.find(d=>d.kind===device.kind&&d.id===device.id);peer.firmwareCode=411;if(device.kind==='target')peer.lowPower=false;
   if(device.id===7){this.report.deviceTools411=true;this.data.firmware='4.11';for(const d of this.data.devices)if(!d.firmwareCode){d.firmwareCode=409;d.updateReady=d.sharedUpdateReady=d.controlReady=true;}}
   this.report.relay.state=5;device.state='complete';device.receiptVerified=true;
   return {report:this.report,data:structuredClone(this.data)};
  }
  async startAndFinish(keys){await this.start({keys,confirmed:true,password:'private-test-only'});for(let i=0;i<200&&this.active();i++)await new Promise(r=>setImmediate(r));assert.equal(this.active(),false);return this.status();}
 }
-test('large update stops testing, enters standby before dispatch and returns all supported boards to normal afterward',async()=>{
+test('large update puts only targets in standby and restores them without changing guns or Main power',async()=>{
  const h=new Harness({testing:true}),job=await h.startAndFinish(['gun:7','gun:9']);assert.equal(job.state,'complete');
- assert.deepEqual(h.events,['test:false:all','power:true:all','cache:gun','dispatch:gun:9','power:true:1:9','dispatch:gun:7','power:true:1:7','power:false:all']);
+ assert.deepEqual(h.events,['test:false:all','power:true:2:21','power:true:2:22','cache:gun','dispatch:gun:9','dispatch:gun:7','power:false:2:21','power:false:2:22']);
  assert(h.data.devices.every(d=>d.lowPower===false&&!d.testMode));assert(job.devices.every(d=>d.receiptVerified));
 });
 test('old Main bootstraps before unknown receiver admission; older receivers are put in standby only after their upgrade',async()=>{
  const h=new Harness({oldMain:true,missingReceiver:true}),job=await h.startAndFinish(['gun:7','target:3']);assert.equal(job.state,'complete');
- const main=h.events.indexOf('dispatch:gun:7'),power=h.events.indexOf('power:true:all'),target=h.events.indexOf('dispatch:target:3');
- assert(main>=0&&power>main&&target>power);assert(h.events.includes('power:true:2:3'));assert.equal(h.events.at(-1),'power:false:all');
+ const main=h.events.indexOf('dispatch:gun:7'),power=h.events.indexOf('power:true:2:21'),target=h.events.indexOf('dispatch:target:3');
+ assert(main>=0&&power>main&&target>power);assert(h.events.includes('power:true:2:3'));assert(h.events.at(-1).startsWith('power:false:2:'));
+ assert(!h.events.some(e=>e.startsWith('power:')&&(e.endsWith(':all')||e.includes(':1:'))));
  assert.deepEqual(job.devices.map(d=>d.kind+':'+d.id),['gun:7','target:3']);
 });
 test('lost standby reply is never repeated and a separate normal-power cleanup restores reachable boards',async()=>{
  const h=new Harness();h.ambiguousPower=true;const job=await h.startAndFinish(['gun:7','gun:9']);assert.equal(job.state,'failed');
  assert.equal(h.events.filter(x=>x.startsWith('power:true')).length,1);assert(!h.events.some(x=>x.startsWith('dispatch:')));
- assert.equal(h.events.filter(x=>x==='power:false:all').length,1);
+ assert.equal(h.events.filter(x=>x==='power:false:2:21').length,1);
  assert(h.data.devices.every(d=>d.lowPower===false));
 });
 test('power cleanup never sends controls while a failed receiver flash is still active',async()=>{
  const h=new Harness();h.failure=9;h.keepActiveOnFailure=true;const job=await h.startAndFinish(['gun:7','gun:9']);assert.equal(job.state,'failed');
- assert.equal(job.errorCode,'UPDATE_POWER_UNCONFIRMED');assert.match(job.error,/still active/);assert(!h.events.includes('power:false:all'));
+ assert.equal(job.errorCode,'UPDATE_POWER_UNCONFIRMED');assert.match(job.error,/still active/);assert(!h.events.some(x=>x.startsWith('power:false:')));
 });
 test('malformed power ACK version, revision or request never dispatches or repeats standby',async()=>{
  for(const mutate of [a=>a.version=3,a=>a.revision=0,a=>a.revision=0x1000000,a=>a.requestId++]){
@@ -79,6 +81,21 @@ test('Main or game changes during standby stop the batch and prevent out-of-scop
   const h=new Harness(),request=h.request;
   h.request=async(config,path,options)=>{const response=await request(config,path,options);if(path==='/api/command')mutate(h);return response;};
   const job=await h.startAndFinish(['gun:7','gun:9']);assert.equal(job.state,'failed');
-  assert.deepEqual(h.events,['power:true:all']);assert.match(job.error,/changed/);
+  assert.deepEqual(h.events,['power:true:2:21']);assert.match(job.error,/changed/);
  }
+});
+test('automatic target standby preserves a manually sleeping Main and never sends a global power command',async()=>{
+ const h=new Harness();h.data.devices.find(d=>d.kind==='gun'&&d.id===7).lowPower=true;
+ const job=await h.startAndFinish(['target:21','target:22']);assert.equal(job.state,'complete');
+ assert.equal(h.data.devices.find(d=>d.kind==='gun'&&d.id===7).lowPower,true);
+ assert(h.events.filter(e=>e.startsWith('power:')).every(e=>/^power:(true|false):2:/.test(e)));
+ assert(h.events.includes('power:true:2:21')&&h.events.includes('power:true:2:22'));
+ assert(h.data.devices.filter(d=>d.kind==='target').every(d=>d.lowPower===false));
+});
+test('paired targets with unverified builds enter standby only after their checked upgrade',async()=>{
+ const h=new Harness();h.data.devices.find(d=>d.kind==='target'&&d.id===21).paired=1;
+ const job=await h.startAndFinish(['target:21','target:22']);assert.equal(job.state,'complete');
+ assert(h.events.indexOf('power:true:2:21')>h.events.indexOf('dispatch:target:21'));
+ assert(h.events.indexOf('power:true:2:22')<h.events.indexOf('dispatch:target:21'));
+ assert(h.events.filter(e=>e.startsWith('power:')).every(e=>/^power:(true|false):2:/.test(e)));
 });

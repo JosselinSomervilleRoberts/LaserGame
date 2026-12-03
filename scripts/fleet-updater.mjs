@@ -249,7 +249,7 @@ export class FleetUpdater {
     const bound=ack.version===4&&ack.requestId===command.requestId&&ack.status===response.status;
     if(!bound||response.status!==200||ack.code!==0||!Number.isInteger(ack.revision)||ack.revision<1||ack.revision>0xffffff){
       const error=new ConnectionError('UPDATE_POWER_UNCONFIRMED','Update power control was not fully acknowledged; no command repeated');
-      error.rejected=bound&&response.status===409&&[4,7,8].includes(ack.code);throw error;
+      throw error;
     }
     return ack;
   }
@@ -264,19 +264,22 @@ export class FleetUpdater {
     throw new ConnectionError('UPDATE_POWER_UNCONFIRMED','Power ACK received, but fresh equipment power reports are incomplete; no command repeated');
   }
   async updatePower411(enabled,cleanup=false,only=null){
+    // Automatic OTA standby never changes a gun, including the API Main.
+    if(only&&only.kind!=='target')return;
     const data=this.powerScope411(await this.snapshot());this.job.power??={};
-    const candidates=data.devices.filter(d=>d.online&&(!only||d.kind===only.kind&&d.id===only.id));
-    const eligible=candidates.filter(d=>d.firmwareCode>=410&&d.statusFresh!==false&&d.controlReady!==false);
+    const candidates=data.devices.filter(d=>d.kind==='target'&&d.online&&(!only||d.id===only.id));
+    const eligible=candidates.filter(d=>{
+      const selected=this.job.devices.find(p=>p.kind==='target'&&p.id===d.id);
+      // Old paired builds can disappear when only their target sleeps. Do not
+      // enable standby until an exact current-build skip or verified upgrade.
+      const safeStandby=d.paired===0||d.paired===false||selected?.state==='skipped'||selected?.receiptVerified===true;
+      return d.firmwareCode>=410&&d.statusFresh!==false&&d.controlReady!==false&&(!enabled||safeStandby);
+    });
     this.job.power.skipped=candidates.filter(d=>!eligible.includes(d)).map(d=>d.kind+':'+d.id);
     const keys=eligible.map(d=>d.kind+':'+d.id),needed=eligible.filter(d=>d.lowPower!==enabled);
     if(!needed.length){this.job.power[enabled?'onConfirmed':'offConfirmed']=keys;return data;}
     this.checkOpen();if(!cleanup)this.checkStop();this.job.state=enabled?'power-on':'power-off';
-    let global=false;
-    if(!only){
-      try{await this.updateControl411('lowPower',enabled,null,cleanup);global=true;}
-      catch(error){if(!error.rejected)throw error;}
-    }
-    if(!global)for(const device of needed){
+    for(const device of needed){
       this.checkOpen();if(!cleanup)this.checkStop();const current=this.powerScope411(await this.snapshot());
       if(current.devices.some(d=>d.kind===device.kind&&d.id===device.id&&d.online&&d.statusFresh!==false&&d.lowPower===enabled))continue;
       await this.updateControl411('lowPower',enabled,device,cleanup);
@@ -637,7 +640,6 @@ export class FleetUpdater {
             if(image.buildIdentity&&build?.kind===device.kind&&build.firmwareCode===image.firmwareCode&&build.fingerprint?.toLowerCase()===image.md5.slice(0,16))device.state='skipped';}
         }
         if(this.job.deviceTools411Required&&!this.job.powerPrepared411)await this.prepareUpdatePower411(verified.report);
-        else if(this.job.autoPower411)await this.updatePower411(true,false,this.job.devices[0]);
         if(remaining.length)this.job.phase='receivers';
         const kinds=new Set(this.job.devices.slice(1).filter(d=>d.state!=='skipped').map(d=>d.kind));
         if(kinds.size)await this.cacheImages(password,images.filter(image=>kinds.has(image.kind)),verified.report);
@@ -647,7 +649,7 @@ export class FleetUpdater {
         this.checkStop();
         if(this.job.devices[index].state==='skipped')continue;
         await this.updateDevice(index,password,images);
-        if(this.job.autoPower411&&this.job.powerReady411)await this.updatePower411(true,false,this.job.devices[index]);
+        if(this.job.autoPower411&&this.job.powerReady411&&this.job.devices[index].kind==='target')await this.updatePower411(true,false,this.job.devices[index]);
       }
       this.job.state=this.stopRequested?'cancelled':'complete';
     }catch(error){
