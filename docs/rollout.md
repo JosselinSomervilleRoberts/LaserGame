@@ -1,5 +1,35 @@
 # Deployment checks
 
+## Front Target21 recovered by explicit sector replacement · 2026-12-03
+
+The operator explicitly waived preservation of this board's old EEPROM sector
+and approved Front21/sibling Back22 recovery. Factory E8:DB:84:98:6E:40 and real
+4-MB flash were verified. Earlier ROM/stub comparisons showed changing bits in
+the old mirror; this did not establish a dead chip. The first write reached an
+exact pending Bank A payload, then short unaligned readback failed before its
+commit marker, mirror erase, firmware programming or normal boot.
+
+Three later aligned reads of Bank A matched the exact factory-bound header and
+Front21/Back22 payload. Bank B was erased and the preserved legacy sector was
+stable. The verifier now reads aligned sectors for small writes; regressions
+cover headers, payloads, markers, truncated reads and cross-sector refusal.
+48 Python tests and586 JavaScript tests plus native suites passed.
+
+Completion did not replay Bank A's payload. It verified and committed that
+pending journal, replaced only the waived0x3fb000 sector, verified repeated new
+mirror reads and preserved Bank B/0x3f9000, then uploaded the already-checked
+normal413040-byte target411 image at115200 baud. Image MD5 and configuration
+checks passed before one normal boot on the same handle. Exit0 and stagecomplete
+reported Front21, sibling22, unpaired gun0. No initializer, full-chip erase,
+other board update or extra post-boot serial reopen occurred.
+
+Private evidence: `.build/target21-completion-2026-12-03.log` and factory-bound
+capture1796256766014088000. Image SHA256 remains
+`a24560901a12608b727b86e9e36c122a00893207160ec5c903d390488f32db92`.
+Old raw captures remain available but are not stable recovery checkpoints.
+Main was unreachable, so this proves USB recovery/boot, not radio pairing,
+LED output, RF/IR range or long-term flash health. No further write was repeated.
+
 ## 4.11 prepared / console1.23 · 2026-12-03
 
 Independent test mode, per-device power/color, atomic reset/wake, dismissible

@@ -263,6 +263,9 @@ def spi_write_enable(device):
 
 
 def spi_program(device, address, data):
+    sector = address // EEPROM_BYTES * EEPROM_BYTES
+    if not data or address < 0 or address + len(data) > sector + EEPROM_BYTES:
+        raise ValueError("Configuration write must fit one flash sector")
     offset = 0
     while offset < len(data):
         count = min(60, 256 - ((address + offset) % 256), len(data) - offset)
@@ -272,7 +275,13 @@ def spi_program(device, address, data):
             device.run_spiflash_command(0x02, (address + offset).to_bytes(3, "big") + chunk)
             spi_wait(device)
         offset += count
-    if bytes(device.read_flash(address, len(data))) != data:
+    # Verify small headers/payloads from an aligned full-sector read. Avoid
+    # depending on short, unaligned stub readback; whole checkpoint checks stay.
+    readback = bytes(device.read_flash(sector, EEPROM_BYTES))
+    if len(readback) != EEPROM_BYTES:
+        raise ValueError("Incomplete configuration write readback; no automatic retry")
+    start = address - sector
+    if readback[start:start + len(data)] != data:
         raise ValueError("Provisioning write did not verify; no automatic retry")
 
 

@@ -67,6 +67,10 @@ Guns and targets have separate ID spaces; target siblings need not be consecutiv
 
 The uploader uses one serial handle throughout:
 
+Small configuration writes are verified through aligned full-sector reads,
+then an exact range comparison. This avoids short unaligned stub readbacks;
+whole journal/mirror verification and no-replay guards remain unchanged.
+
 1. Enter the bootloader; verify the role, stored ID/sibling and real 4-MB flash.
 2. Save the full 4-KB configuration sector at 0x3fb000 to an ignored,
    factory-MAC/timestamp-named `.build/usb-…-before.bin` checkpoint.
