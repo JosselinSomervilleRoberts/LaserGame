@@ -54,6 +54,7 @@ struct Context{
   ApiResult apiError(uint16_t status,const char* text){return {status,text};}
   ApiResult apply(const FormFields& fields){++writes;assert(pendingHttpFields.get()==&fields&&httpWriteRunning);const char* id=fields.get("id");
     const char* digest=fields.get("md5");if(duringWrite)duringWrite();assert(pendingHttpFields.get()==&fields);captured=id?id:"";if(digest)assert(strlen(digest)==32);return {outcome,"committed"};}
+  ApiResult homeAction(const FormFields& fields){return apply(fields);}
   ApiResult imageAction(const FormFields& fields){return apply(fields);}ApiResult chunkAction(const FormFields& fields){return apply(fields);}
   ApiResult reconcileAction(const FormFields& fields){return apply(fields);}ApiResult cancelRelayAction(const char*){++writes;return {outcome,"committed"};}
   ApiResult dispatchAction(const char* kind,const char* id,bool,const char* digest,const char* size){

@@ -19,7 +19,7 @@ int main() {
          !verifiedSelfJob43(true, true, 42, 42, 9, 10, false));
   ArenaSettings profile;
   assert(!strcmp(profile.team(0)->name, "PINK") && profile.team(0)->color() == 0xef60a6);
-  assert(kFirmwareCode == 412 && kProtocolVersion == 5 && sizeof(Packet) == 12);
+  assert(kFirmwareCode == kGunFirmwareCode && kMinimumGunFirmware == 412 && kMinimumTargetFirmware == 412 && kProtocolVersion == 5 && sizeof(Packet) == 12);
   uint8_t eeprom[768];
   memset(eeprom, 0xa9, sizeof(eeprom));
   assert(profile.setPlayerName(9, "CUSTOM") && profile.encodePersistent(eeprom, 768));

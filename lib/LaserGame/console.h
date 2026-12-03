@@ -20,6 +20,7 @@
 #include "game_validation.h"
 #include "http_access.h"
 #include "image_cache.h"
+#include "home_ota.h"
 #include "local_api.h"
 #include "main_role.h"
 #include "kit_control49.h"
@@ -560,6 +561,9 @@ class Console {
   }
   MainRole role;
   ImageCache cache;
+  HomeOtaJobs homeJobs;
+  HomeOtaJob* homeSelfRequested=nullptr;
+  bool homeJournalValid=true;
   uint8_t selfId = 0;
   uint32_t relayToken = 0, relayAt = 0;
   DispatchReadFence49 dispatchReadFence49;
@@ -590,10 +594,10 @@ class Console {
   bool readyToStart41(uint8_t id, uint32_t now) const {
     if (!profileReady41 || !powerStartReady410(id,now)||!testStartReady411(id,now)) return false;
     const auto* main = fleet.find(gunMac(role.id));
-    if (!main || !main->online(now) || main->firmware < kFirmwareCode) return false;
+    if (!main || !main->online(now) || main->firmware < kMinimumGunFirmware) return false;
     const auto* gun = fleet.find(gunMac(id));
     if(gun&&gun->firmware>=409&&(!gun->gun().hasRules||!gun->gun().hasRuleMode||gun->gun().livesMode!=arena.rules().livesMode()))return false;
-    if (!gun || !gun->statusFresh(now) || gun->firmware < kFirmwareCode || !gun->gun().adminRevision || !gun->gun().globalRevision || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
+    if (!gun || !gun->statusFresh(now) || gun->firmware < kMinimumGunFirmware || !gun->gun().adminRevision || !gun->gun().globalRevision || gun->gun().disabled || (gun->status & 0x300) != 0x300 ||
         !gun->gun().hasAction || elapsed(now, gun->gun().actionAt, 4000) ||
         !(gun->gun().actionFlags & ActionTeamConfirmed41) ||
         gun->gun().namesRevision != arena.namesRevision() ||
@@ -601,7 +605,7 @@ class Console {
       return false;
     bool front = false, back = false;
     for (const auto& target : fleet.devices)
-      if (isTarget(target.mac) && target.statusFresh(now) && target.firmware >= kFirmwareCode &&
+      if (isTarget(target.mac) && target.statusFresh(now) && target.firmware >= kMinimumTargetFirmware &&
           ((target.status >> 16) & 255) == id && (target.status & (1 << 8)) &&
           (target.status & (1 << 11))) {
         if (target.status & (1 << 9))
@@ -630,6 +634,7 @@ class Console {
                                  !strcmp(fields->get("recovery"), "1"),fields->get("md5"),fields->get("size"))
         : pendingHttpRoute == 4 ? reconcileAction(*fields)
         : pendingHttpRoute == 5 ? cancelRelayAction(fields->get("token"))
+        : pendingHttpRoute == 6 ? homeAction(*fields)
             : blobAction();
     if (pendingHttpWrite == response) response->complete(result.status, result.body);
     // A disconnect may have deleted the request while flash or TCP yielded.
@@ -650,6 +655,10 @@ class Console {
       return apiError(401, F("Incorrect API password"));
     if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/relay") && !*request.body)
       return {200, relaySnapshot()};
+    if(!strcmp(request.method,"GET")&&!strncmp(request.path,"/api/home?t=",12)&&!*request.body){
+      uint32_t token=0;if(!requestId(request.path+12,token))return apiError(400,F("Invalid home job"));
+      return {200,homeSnapshot(token)};
+    }
     if(!strcmp(request.method,"GET")&&!strncmp(request.path,"/api/builds",11)&&!*request.body){
       uint32_t nonce=0,target=0;
       if(request.path[11]){FormFields fields;
@@ -730,6 +739,7 @@ class Console {
     FormFields fields;
     if (!parseForm(request.body, fields)) return apiError(400, F("Invalid request"));
     if(!strcmp(request.path,"/api/relay"))return cancelRelayAction(fields.get("token"));
+    if(!strcmp(request.path,"/api/home"))return homeAction(fields);
     if ((pendingBlobRequest || pendingHttpWrite || httpWriteRunning) &&
         (!strcmp(request.path, "/api/image") || !strcmp(request.path, "/api/chunk") ||
          !strcmp(request.path, "/api/dispatch")))
@@ -797,6 +807,17 @@ class Console {
       httpRelay(request,request->hasParam("scope")&&request->getParam("scope")->value()=="1");
     });
     server.on("/api/relay",HTTP_POST,[this](AsyncWebServerRequest* request){httpImage(request,5);});
+    server.on("/api/home",HTTP_POST,[this](AsyncWebServerRequest* request){httpImage(request,6);});
+    server.on("/api/home",HTTP_GET,[this](AsyncWebServerRequest* request){
+      if(!privateAuthorize(request))return;
+      uint32_t token=0;
+      if(!request->hasParam("t")||!requestId(request->getParam("t")->value().c_str(),token)){request->send(400,"text/plain",F("Invalid home job"));return;}
+      const String body=homeSnapshot(token);auto* response=new(std::nothrow) SnapshotResponse(body.length());
+      if(!response||!response->valid()||response->write(reinterpret_cast<const uint8_t*>(body.c_str()),body.length())!=body.length()||!response->complete()){
+        delete response;request->send(503,"text/plain",F("Home status memory unavailable"));return;
+      }
+      request->send(response);
+    });
     server.on("/api/builds",HTTP_GET,[this](AsyncWebServerRequest* request){httpBuilds(request);});
     for (uint8_t page = 1; page < 6; ++page)
       server.on(("/api/devices/" + String(page)).c_str(), HTTP_GET,
@@ -852,6 +873,7 @@ class Console {
       request->send(response);
     });
     cache.begin();
+    loadHomeJournal();
     if (cache.mounted) {
       File journal = LittleFS.open("/lg-job.bin", "r");
       uint32_t record[3] = {};
@@ -879,6 +901,8 @@ class Console {
     return true;
   }
   void observe(const Received& event, uint32_t now) {
+    if(event.packet.idMessage==FlashFailure){auto* job=homeJobs.find(event.packet.value);
+      if(job&&job->device==event.from)homeJobs.fail(*job);}
     if(event.packet.idMessage==kTestStateAck411||event.packet.idMessage==kTestStateReport411){
       syncTestScope411();auto* device=fleet.find(event.from);
       if(!device||!device->statusFresh(now)||device->firmware<411||event.packet.term!=role.generation)return;
@@ -1055,6 +1079,7 @@ class Console {
     return currentMatch;
   }
   void serviceRelay(uint32_t now) {
+    serviceHomeJobs(now);
     serviceTestMode411(now);
     serviceBuildProbes(now);
     serviceVerifiedSelfJob43();
@@ -1916,7 +1941,7 @@ class Console {
                     F(",\"bytes\":") + String(relayBytes) + F(",\"error\":\"") + String(relayError) +
                     F("\",\"failureCode\":") + String(relayFailureCode) + F("}");
     result+=F(",\"dispatchImageGuard\":true,\"memory\":{\"heap\":")+String(heap)+F(",\"maxBlock\":")+String(block)+F(",\"monitorBytes\":")+String(monitorCapacity())+F(",\"apClients\":")+String(WiFi.softAPgetStationNum())+F(",\"largeSnapshot\":")+String(SnapshotResponse::largeBusy()?F("true"):F("false"))+F("},\"cachedImages\":{\"gun\":")+cachedManifest43("gun")+F(",\"target\":")+cachedManifest43("target")+F("}");
-    result+=F(",\"otaLifecycleV1\":true,\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
+    result+=F(",\"homeOtaV1\":true,\"otaLifecycleV1\":true,\"gunOnlyPower412\":true,\"deviceTools411\":true,\"testMode411\":true,\"metadataReconcile410\":true,\"reconcileUpdates\":true,\"buildIdentity\":true,\"targetBuildIdentity\":true,\"buildNonce\":")+String(buildNonce)+F(",\"runningImageRelay\":true,\"runningImage\":")+runningManifest()+F(",\"device\":");
     if(!device)return result+F("null}");
     result += F("{\"kind\":\"") + String(isGun(relayDevice) ? F("gun") : F("target")) +
               F("\",\"id\":") + String(relayDevice.bytes[5]) +
@@ -2258,7 +2283,82 @@ class Console {
       return apiError(409, cache.error);
     return {200, "{\"received\":" + String(cache.received) + "}"};
   }
-  bool relayBusy() const { return relayToken && relayState != 4 && relayState != 5; }
+  bool relayBusy() const { return homeJobs.busy()||(relayToken && relayState != 4 && relayState != 5); }
+  bool saveHomeJournal(){
+    uint8_t bytes[101]={};memcpy(bytes,"HO13",4);
+    for(uint8_t i=0;i<HomeOtaJobs::kCapacity;++i){const auto& job=homeJobs.jobs[i];const size_t at=4+i*31;
+      memcpy(bytes+at,&job.image.packet,12);memcpy(bytes+at+12,job.image.extra,12);memcpy(bytes+at+24,job.device.bytes,6);bytes[at+30]=job.state;}
+    profileWrite32(bytes+97,profileCrc41(bytes,97));
+    File file=LittleFS.open("/lg-home.tmp","w");
+    if(!file||file.write(bytes,sizeof(bytes))!=sizeof(bytes)){file.close();return false;}
+    file.close();uint8_t verified[101];File check=LittleFS.open("/lg-home.tmp","r");
+    const bool valid=check&&check.size()==sizeof(verified)&&check.read(verified,sizeof(verified))==sizeof(verified)&&!memcmp(bytes,verified,sizeof(bytes));check.close();
+    if(!valid||!LittleFS.rename("/lg-home.tmp","/lg-home.bin"))return false;homeJobs.dirty=false;return true;
+  }
+  void loadHomeJournal(){
+    if(!cache.mounted||!LittleFS.exists("/lg-home.bin"))return;
+    uint8_t bytes[101];File file=LittleFS.open("/lg-home.bin","r");
+    homeJournalValid=file&&file.size()==sizeof(bytes)&&file.read(bytes,sizeof(bytes))==sizeof(bytes)&&
+      !memcmp(bytes,"HO13",4)&&profileRead32(bytes+97)==profileCrc41(bytes,97);file.close();
+    if(!homeJournalValid)return;
+    for(uint8_t i=0;i<HomeOtaJobs::kCapacity;++i){auto& job=homeJobs.jobs[i];const size_t at=4+i*31;
+      job.state=bytes[at+30];if(!job.state)continue;
+      memcpy(&job.image.packet,bytes+at,12);memcpy(job.image.extra,bytes+at+12,12);memcpy(job.device.bytes,bytes+at+24,6);
+      if(!validReport47(job.image)||job.image.packet.idMessage!=kHomeOta||(!isGun(job.device)&&!isTarget(job.device))||job.state>5){homeJournalValid=false;return;}
+      if(job.busy()){job.state=job.device==host&&job.image.packet.term==role.generation&&lastFlashResult()==job.image.packet.value&&kFirmwareCode==profileRead16(job.image.extra+8)?5:4;homeJobs.dirty=true;}
+    }
+  }
+  void serviceHomeJobs(uint32_t now){
+    if(!homeJournalValid||!radioForCommands41)return;
+    for(auto& job:homeJobs.jobs)if(job.busy()){
+      if(role.id!=selfId||job.image.packet.term!=role.generation){homeJobs.fail(job);continue;}
+      const auto* device=fleet.find(job.device);
+      if(device)homeJobs.recovered(job,device->firmware,job.device==host?lastFlashResult():device->lastFlashToken,device->statusFresh(now));
+    }
+    if(homeJobs.dirty&&!saveHomeJournal()){homeJournalValid=false;return;}
+    auto* job=homeJobs.next(now);if(!job)return;
+    if(job->device==host){job->attempts=3;job->state=2;homeSelfRequested=job;return;}
+    if(job->announce){Packet claim(MainClaim,role.id);claim.term=role.generation;radioForCommands41->send(job->device,claim);job->announce=false;}
+    else{radioForCommands41->sendReport(job->device,job->image);++job->attempts;job->announce=true;job->state=2;}
+  }
+  String homeSnapshot(uint32_t token){
+    const auto* job=homeJobs.find(token);const auto* device=job?fleet.find(job->device):nullptr;
+    String body=F("{\"mainPlayer\":")+String(role.id)+F(",\"mainTerm\":")+String(role.generation)+F(",\"token\":")+String(token)+
+      F(",\"state\":")+String(job?job->state:0)+F(",\"kind\":\"")+String(job&&isGun(job->device)?F("gun"):F("target"))+
+      F("\",\"id\":")+String(job?job->device.bytes[5]:0)+F(",\"online\":")+String(device&&device->statusFresh(millis())?F("true"):F("false"))+
+      F(",\"firmwareCode\":")+String(device?device->firmware:0)+F(",\"lastFlashToken\":")+String(job&&job->device==host?lastFlashResult():device?device->lastFlashToken:0)+F("}");
+    return body;
+  }
+  ApiResult homeAction(const FormFields& fields){
+    uint32_t token=0;if(!fields.get("token")||!requestId(fields.get("token"),token)||token>0xffffff)return apiError(400,F("Invalid home token"));
+    if(fields.get("action")){
+      if(strcmp(fields.get("action"),"cancel")||selfId!=role.id||!homeJobs.cancel(token))return apiError(409,F("Home job may already be flashing; wait for its result"));
+      if(!saveHomeJournal())return apiError(503,F("Cannot journal home cancellation"));return {200,homeSnapshot(token)};
+    }
+    if(selfId!=role.id||!mainReady||storageGuard().failed||!homeJournalValid||!cache.mounted||cache.busy()||
+       (relayToken&&relayState!=4&&relayState!=5)||fleet.anyPlaying(millis())||(descriptor42.valid()&&!descriptor42.ended)||
+       test411.mode.state.on()||startJob44.active()||setupBusy43()||commandPending41()||commandExecuting41)
+      return apiError(409,F("Stop games/testing and finish pending operations before home OTA"));
+    const String scope=String(role.id)+","+String(role.generation);
+    if(!fields.get("scope")||scope!=fields.get("scope"))return apiError(409,F("Home OTA Main scope changed"));
+    uint8_t id=0;if(!fields.get("kind")||!fields.get("id")||!ImageCache::kindValid(fields.get("kind"))||!parseDeviceId(fields.get("id"),id)||
+       (!strcmp(fields.get("kind"),"gun")&&id>kPlayers))return apiError(400,F("Invalid home receiver"));
+    RadioReport47 image;image.packet=Packet(kHomeOta,token);image.packet.term=role.generation;
+    if(!parseHomeOtaSpec(fields.get("job"),image))return apiError(400,F("Invalid home image job"));
+    const IPAddress address(image.extra[0],image.extra[1],image.extra[2],image.extra[3]);const uint32_t mask=uint32_t(WiFi.subnetMask()),local=uint32_t(WiFi.localIP());
+    if(WiFi.status()!=WL_CONNECTED||!*LASERGAME_HOME_SSID||!mask||(uint32_t(address)&mask)!=(local&mask)||uint32_t(address)==local)
+      return apiError(409,F("Connect Main and the updater to the same home LAN"));
+    if(ESP.getFreeHeap()<12422||SnapshotResponse::largeBusy())return apiError(503,F("Home dispatch memory busy; receiver untouched"));
+    Mac receiver=gunMac(id);if(!strcmp(fields.get("kind"),"target"))receiver.bytes[4]=0x50;
+    const auto* device=fleet.find(receiver);
+    if(!device||!device->statusFresh(millis())||device->firmware<413||!(device->capabilities&8)||
+       (receiver!=host&&!device->readyForMain(role.id,role.generation,millis()))||token==device->lastFlashToken)
+      return apiError(409,F("Receiver needs verified home OTA migration/readiness first"));
+    if(receiver==host&&homeJobs.busy())return apiError(409,F("Verify receivers before Main"));
+    if(!homeJobs.add(receiver,image,millis()))return apiError(409,F("Home OTA slots busy or token reused"));
+    if(!saveHomeJournal()){homeJobs.cancel(token);return apiError(503,F("Cannot journal home job; receiver untouched"));}
+    return {202,homeSnapshot(token)};
+  }
   bool arpMaintenanceAddresses(const Mac& client, uint32_t& occupied) const {
     if (!client.valid()) return false;
     bool known = false;

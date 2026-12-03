@@ -3,7 +3,9 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current code is firmware 4.12, Android console 1.26 and macOS shell 1.13. Deployment and
+Current gun and target releases are 4.13; gameplay compatibility remains 4.12.
+Their release numbers are independent in `lib/LaserGame/version.h`.
+Android console is 1.26 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -273,6 +275,18 @@ Scans expire in 8 seconds, association attempts in 15, with 20-second retries.
 A changed router channel still requires stopping the game before retuning.
 
 ## Update equipment
+
+Home Wi-Fi updates download directly from the laptop, up to three receivers at
+once. Stop games/testing, keep power stable, and use Device debug → Wi-Fi updates
+→ Home Wi-Fi. Main coordinates entry but does not cache or stream these images;
+it updates last. All selected boards need one 4.13 migration through Main relay
+or checked USB first. Direct mode fails explicitly rather than falling back.
+The laptop and boards must reach each other on the configured 2.4-GHz home LAN.
+No internet, pairing reset or gameplay network change is required.
+Gun-only releases do not require unchanged targets to share their version:
+Start checks the separate gun/target compatibility floors, not the release label.
+Keep the temporary relay until the complete physical inventory is migrated;
+see [the removal gate](docs/maintenance.md#direct-home-wi-fi-ota).
 
 For4.12, select Main to bootstrap `gunOnlyPower412` before receivers, then verify
 its exact image/reboot/full feed. Control17 kind3 changes only a gun; kind1 retains

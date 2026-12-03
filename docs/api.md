@@ -1,4 +1,26 @@
-# Game API · 4.12
+# Game API · gun/target 4.13
+
+Home OTA leaves the gameplay/API packed layouts unchanged and compatible with412.
+Private POST `/api/home` takes exactly `kind,id,token,job,scope`. `scope` is the
+expected `MainID,generation`; `job` is seven decimal comma-separated fields:
+server IPv4 octets, port, exact image size and role release. Only the same home
+subnet is allowed, never an arbitrary URL/redirect or arena192.168.4/24 endpoint.
+Main validates stopped game/testing, selected fresh migrated receiver, image
+bounds and the12422-byte dispatch guard, journals intent in the serviced loop,
+then returns202. It holds at most three jobs, not three firmware streams.
+GET `/api/home?t=TOKEN` is private, below512 bytes and contains exact Main/job/
+receiver/reboot proof. State1/2 is pending/dispatched,4 failed/interrupted,5 fresh
+matching reboot/version; a nonce-bound build still confirms the selected image.
+POST with `action=cancel,token` only cancels a job never sent. Dispatched jobs
+must settle. A reboot never replays journalled direct dispatches.
+`homeOtaV1` on `/api/relay` identifies Main support. Receivers require the initial
+413 migration;412 remains gameplay-compatible but cannot enter direct OTA.
+Laptop `/api/ota/fleet` selects `transport:"home"` or explicit temporary `"relay"`.
+It journals intent and serves full-MD5/size-bound images from a separate private
+LAN-only port; the UI/API/controls stay loopback-only. Home OTA does not touch
+gun/target power or silently start/stop games/testing. Stop bars new dispatches,
+not already dispatched flashes. Main updates last with exact full-feed proof.
+
 
 The `otaLifecycleV1` Main hotfix retains native15-second TCP inactivity limits
 when ESPAsyncWebServer resets them to zero. Relay status and deferred write

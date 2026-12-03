@@ -46,6 +46,7 @@ struct Context {
   void serviceVerifiedSelfJob43(){}
   void serviceBuildProbes(uint32_t){}
   void serviceTestMode411(uint32_t){}
+  void serviceHomeJobs(uint32_t){}
   ${blockAt('bool relayStreamCurrent(')}
   ${blockAt('void failRelayStream(')}
   int32_t relayFailureCode=0;

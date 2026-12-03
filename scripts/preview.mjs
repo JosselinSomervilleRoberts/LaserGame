@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {validateHost,requestHost,validateSnapshot,gameControlReady43,ConnectionError} from './real-source.mjs';
 import {listUsbPorts,UsbSource} from './usb-source.mjs';
 import {OtaUploads,configuredPassword} from './ota-source.mjs';
-import {FleetUpdater} from './fleet-updater.mjs';
+import {HomeFleetUpdater} from './home-fleet-updater.mjs';
 import {UsbRecords} from './usb-records.mjs';
 import {discoverGuns} from './discover.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -37,7 +37,7 @@ export async function waitForUsbMain(usb,initial,{active=()=>true,timeoutMs=1500
   }
   check();return data;
 }
-export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new FleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
+export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=listUsbPorts,openUsb=(port,password)=>new UsbSource(port,password),ota=new OtaUploads(),makeUpdater=options=>new HomeFleetUpdater(options),now=()=>performance.now(),usbRecords=new UsbRecords({listPorts}),history=new GameHistory(),presets=new RulePresets(),discover=discoverGuns,privatePassword=configuredPassword,gunJoined,initialUpdateJob=null}={}) {
   let real=null;
   let lastValidated=null,lastCapturedAt=null,commandBusy=false,commandSending=false;
   const debugEvents=[];
@@ -134,6 +134,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     if(!updater.active())return null;
     if(updater.starting)return new ConnectionError('UPDATE_PREPARING','Checking firmware eligibility; monitoring resumes after the update');
     const job=updater.status(),device=job.devices?.[job.index];
+    if(job.transport==='home')return new ConnectionError('RECEIVER_UPDATING','Direct home-Wi-Fi maintenance is active; reports resume after the batch settles');
     if(job.state==='caching')return new ConnectionError('CACHE_RECEIVING','Main is receiving firmware images; monitoring resumes after the cache is verified');
     if(job.state==='preparing')return new ConnectionError('UPDATE_PREPARING','Preparing firmware dispatch; monitoring resumes after the update');
     if(device?.kind==='gun'&&device.id===job.hostPlayer&&['uploading','verifying','restarting'].includes(device.state))return new ConnectionError('MAIN_UPDATING','Main is committing its firmware; monitoring will resume after its verified reboot');

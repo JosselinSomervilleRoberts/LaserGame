@@ -107,6 +107,7 @@ struct Context{
  bool privateAuthorize(AsyncWebServerRequest* r){if(!r->auth||!r->allowed){r->send(r->auth?403:401,"","");return false;}return true;}
  bool relayBusy(){return false;}static uint32_t millis(){return 100;}
  ApiResult apiError(uint16_t s,const char* b){return {s,b};}
+ ApiResult homeAction(const FormFields&){return {202,"{}"};}
  ApiResult imageAction(const FormFields&){return {200,"{}"};}ApiResult chunkAction(const FormFields&){return {200,"{}"};}ApiResult dispatchAction(const char*,const char*,bool,const char*,const char*){return {202,"{}"};}ApiResult reconcileAction(const FormFields&){return {200,"{}"};}ApiResult cancelRelayAction(const char*){return {200,"{}"};}
  ${methods}
 };

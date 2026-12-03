@@ -116,6 +116,39 @@ board requires separate, explicitly authorized identity provisioning.
 
 ## Subsequent fleet updates
 
+### Direct home Wi-Fi OTA
+
+Gun and target 4.13 add maintenance-only downloads from the laptop. Use the
+Home Wi-Fi route in the update dialog after one explicit Main-relay or checked
+USB migration of the selected boards. Direct mode never silently falls back.
+Main and the laptop must share a reachable home subnet; each updating board
+joins the configured 2.4-GHz SSID with DHCP after stopping IR/ESP-NOW. Routers
+with client isolation, a blocked laptop firewall or missing home credentials
+fail without an automatic second programming request.
+
+The laptop serves password-protected, token/role/ID/Main-generation-bound
+immutable images. Main journals at most three concurrent jobs before any send;
+the laptop journals its intent before dispatch. Both journals retain interruption
+as unknown/failed, never replay it at boot. Exact size/full MD5 protect staging.
+Each wave needs fresh reboot/token/version and nonce-bound build proof before
+the next wave. Main goes last and additionally needs exact running MD5/size,
+fresh full monitoring and the unchanged memory reserve. Stop prevents new
+dispatches; already dispatched jobs settle without cutting an active flash.
+
+Gun/target release labels and compatibility floors are separate in `version.h`.
+This OTA-only release keeps both gameplay floors at412, so unchanged412 targets
+remain playable with413 guns. Raise a floor only for an actual incompatible
+radio/IR/control/behaviour change; never infer compatibility from a common label.
+
+Removal gate: record fresh home-OTA capability/build and verified reboot proof
+for the complete physical inventory, including boards currently offline. Then
+remove the Main cache/relay transport and its UI option, parent `FleetUpdater`,
+legacy `RelayReceiver::begin/service` branch and migration-only checks/tests in
+a separate cleanup. Preserve checked USB recovery, configuration journals and
+direct-job authentication/proofs. Do not delete migration based on one successful
+kit, a version label or a partial fleet. Away-from-home updates will then need
+checked USB or a deliberately configured maintenance router/hotspot.
+
 Current4.12 images also require `otaLifecycleV1` on an explicitly selected Main.
 This hotfix keeps socket expiry enabled for ordinary/deferred replies, retains
 partial writes and releases completed image files promptly. The12422-byte dispatch

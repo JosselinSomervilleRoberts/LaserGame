@@ -51,7 +51,7 @@ lasergame::TestHitDelivery411 testHit411;
 bool testHadHit411=false;
 bool targetTestMode411(){return test411.enabled()&&test411.state.main==mainRole.id&&test411.state.generation==mainRole.generation;}
 bool powerLedsOff410=false;
-const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 mainLease410 lowPowerControl410 deviceTools411 testMode411";
+const char imageIdentity[] PROGMEM = "LaserGame target " LASERGAME_FIRMWARE_VERSION " protocol5 scopedTelemetryV2 arena15V1 irTiming49 kitControls49 mainLease410 lowPowerControl410 deviceTools411 testMode411 homeOtaV1";
 uint8_t selfId = 0;
 uint8_t resetIdleHue49=0;
 lasergame::TargetColourState411 idleColour411;
@@ -541,6 +541,16 @@ void loop() {
         reply.inSession(uint16_t(packet.value));radio.send(event.from,reply);
       }
       continue;
+    }
+    if(event.packet.idMessage==lasergame::kHomeOta){
+      lasergame::RadioReport47 image;image.packet=event.packet;memcpy(image.extra,event.extra,sizeof(image.extra));
+      if(!mainRole.controls(event.from,event.packet)||!lasergame::validReport47(image)||!lasergame::passwordConfigured()||
+         test411.state.on()||connection.pending||relayReceiver.active||event.packet.value==lasergame::lastFlashResult()||event.packet.value==relayReceiver.token)continue;
+      // Main already fenced the stopped round; retain owner/sibling/full token.
+      connection.state&=~uint32_t(1<<10);connection.proposedState&=~uint32_t(1<<10);savePairing();
+      lasergame::saveRole(mainRole);if(mainRole.dirty||lasergame::storageGuard().failed)continue;
+      irrecv.disableIRIn();esp_now_deinit();radio.ready=false;fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();
+      relayReceiver.beginHome(mainRole.id,image,"target",selfId,kLinkLed);return;
     }
     if(event.packet.idMessage==lasergame::RelayUpdate&&mainRole.controls(event.from,event.packet)&&
        event.packet.session()==lasergame::kRelayStoppedAssertion&&event.packet.value&&event.packet.value<=0xffffff&&

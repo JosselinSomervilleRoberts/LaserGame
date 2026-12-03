@@ -1016,7 +1016,7 @@ async function startFleetUpdate(){
   try {
     if(dataMode==='demo'){otaJob={state:'complete',devices:plan.map(d=>({...d,state:'simulated'}))};renderOtaJob();}
     else {
-      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value,...retryUpdateScope}),signal:AbortSignal.timeout(15000)});
+      const response=await fetch('/api/ota/fleet',{method:'POST',headers:{'Content-Type':'application/json','X-LaserGame-Control':'1'},body:JSON.stringify({keys:plan.map(d=>d.kind+':'+d.id),confirmed:true,password:byId('otaPassword').value,transport:byId('updateTransport').value,expectedHostPlayer:meta.mainPlayer,expectedMainTerm:meta.mainTerm,...retryUpdateScope}),signal:AbortSignal.timeout(15000)});
       if(!response.ok)throw await responseError(response,'Update failed');otaJob=await response.json();otaLastReportAt=Date.now();updateReports=devices.filter(d=>plan.some(p=>p.kind===d.kind&&p.id===d.id));pendingUpdate={fleet:true};clearTimeout(otaTimer);pollOtaJob();
     }
     byId('updatesDialog').close();

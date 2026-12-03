@@ -3,18 +3,19 @@
 namespace lasergame {
 constexpr uint8_t kStatsReport47=145,kCreditReport47=146,kCreditAck47=147,
                   kColorReport47=148,kColorAck47=149,kHealthReport47=151,
-                  kMetadataAck47=152,kTargetMetadata47=153,kMetadataRequest47=154,kKitScope47=155,kSetupReport48=156;
+                  kMetadataAck47=152,kTargetMetadata47=153,kMetadataRequest47=154,kKitScope47=155,kSetupReport48=156,
+                  kHomeOta=170;
 constexpr size_t kRadioExtraBytes47=12,kRadioMaxBytes47=24;
 inline int8_t metadataSlot47(uint8_t id);
 inline bool ownMetadata47(uint8_t id){const int8_t slot=metadataSlot47(id);return slot>=0&&slot<12;}
 struct RadioReport47 {
   Packet packet;uint8_t extra[kRadioExtraBytes47]={};
   size_t size()const{if(ownMetadata47(packet.idMessage)&&extra[0]+uint32_t(extra[1])+extra[2]+extra[3])return packet.idMessage==RulesStatus?20:16;
-    return packet.idMessage==kStatsReport47||packet.idMessage==kKitReport47||packet.idMessage==kHealthReport47||packet.idMessage==kTargetMetadata47?24:
+    return packet.idMessage==kStatsReport47||packet.idMessage==kKitReport47||packet.idMessage==kHealthReport47||packet.idMessage==kTargetMetadata47||packet.idMessage==kHomeOta?24:
     packet.idMessage==kCreditReport47||packet.idMessage==kColorReport47||packet.idMessage==kColorAck47||packet.idMessage==kMetadataAck47||packet.idMessage==kKitScope47||packet.idMessage==kSetupReport48?16:12;}
   void bytes(uint8_t (&out)[24])const{memcpy(out,&packet,12);memcpy(out+12,extra,12);}
 };
-inline bool extendedReport47(uint8_t id){return ownMetadata47(id)||id==kStatsReport47||id==kCreditReport47||id==kColorReport47||id==kColorAck47||id==kKitReport47||id==kHealthReport47||id==kTargetMetadata47||id==kMetadataAck47||id==kKitScope47||id==kSetupReport48;}
+inline bool extendedReport47(uint8_t id){return ownMetadata47(id)||id==kStatsReport47||id==kCreditReport47||id==kColorReport47||id==kColorAck47||id==kKitReport47||id==kHealthReport47||id==kTargetMetadata47||id==kMetadataAck47||id==kKitScope47||id==kSetupReport48||id==kHomeOta;}
 // 160 payload bits: status24, details17, action13, hue4, reply ages6,
 // sequence32, token32 and boot32. Only monitor countdown/ages are rounded up;
 // gameplay timers, signed scores and clocks retain their independent formats.
@@ -57,6 +58,10 @@ inline int8_t targetMetadataSlot47(uint8_t id){
 }
 inline bool validReport47(const RadioReport47& report){
   const auto& p=report.packet;if(p.reserved[0]!=kProtocolVersion)return false;
+  if(p.idMessage==kHomeOta){const uint8_t a=report.extra[0],b=report.extra[1];const uint32_t size=profileRead32(report.extra+4);
+    return p.value&&p.value<=0xffffff&&p.term&&p.session()&&
+      (a==10||(a==172&&b>=16&&b<=31)||(a==192&&b==168&&report.extra[2]!=4))&&
+      size>=4096&&size<=900000&&profileRead16(report.extra+8)>=413&&profileRead16(report.extra+10)==kRelayStoppedAssertion;}
   if(ownMetadata47(p.idMessage)){
     if(p.idMessage==RulesStatus&&(p.term&~0xff07u))return false;
     return !profileRead32(report.extra)||p.idMessage!=RulesStatus||profileRead32(report.extra+4);

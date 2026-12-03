@@ -61,6 +61,7 @@ int opens=0,writes=0;
 struct File{explicit operator bool()const{return true;}size_t write(const uint8_t*,size_t size){++writes;return size;}void close(){}};
 struct {File open(const char*,const char*){++opens;return {};}}LittleFS;
 struct Context {
+  struct{bool busy()const{return false;}}homeJobs;
   TestModeController411 test411;struct TestResult{uint16_t status;AckCode41 code;uint32_t revision;};
   TestResult beginTestTransition411(uint8_t,uint32_t){assert(false);return {409,AckBusy41,0};}
   bool teamSetup=false;int setupChecks=0;bool setupBusy43(){++setupChecks;return teamSetup;}

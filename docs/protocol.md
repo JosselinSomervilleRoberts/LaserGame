@@ -1,4 +1,23 @@
-# Radio contract v5 update envelope / firmware 4.12
+# Radio contract v5 update envelope / gun and target 4.13
+
+## Direct home OTA
+
+170 is one exact24-byte, current-Main-only maintenance command. Bytes0..11 retain
+the v5 envelope: session is laptop server port, value is nonzero24-bit job token,
+term is captured Main generation. Extra bytes12..15 are private IPv4 octets,
+16..19 exact image size4096..900000,20..21 role release u16,22..23 stopped-round
+assertion0x4f54. Other lengths, public/arena endpoints and malformed ranges reject
+in the receive callback; only the loop persists/stops IR and ESP-NOW/joins home.
+The sender MAC and generation must match current Main. Targets retain owner,
+sibling/full pairing token; an authenticated explicit stop assertion clears only
+the old round reservation. A consumed token cannot re-enter after a failed pull.
+Main paces bounded command copies, not image transfers; at most three jobs exist.
+Images/manifest use the private password and bind role/ID/token/Main/generation.
+Only exact full-MD5/size staging plus persisted87 token after reboot confirms
+receipt. New jobs still need a fresh build probe; link delivery is not success.
+No radio record grows past24 bytes or RX slot past32; no steady traffic changes.
+Gun/target releases are independently413; gameplay compatibility floors stay412.
+
 
 ## Current4.12 additions
 
