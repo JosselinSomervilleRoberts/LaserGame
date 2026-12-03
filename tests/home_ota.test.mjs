@@ -19,6 +19,13 @@ using namespace lasergame;
 int main(){
  static_assert(sizeof(RadioReport47)==24,"radio grew");static_assert(sizeof(HomeOtaJobs)<160,"job RAM grew");
  assert(kFirmwareCode==kGunFirmwareCode&&kMinimumGunFirmware==412&&kMinimumTargetFirmware==412);
+ FormFields fields;
+ assert(parseForm("kind=gun&id=9&token=100&job=192,168,1,8,8767,600000,413&scope=9,7",fields)&&homeOtaFields(fields));
+ assert(!fields.add("extra","1"));
+ assert(parseForm("action=cancel&token=100",fields)&&homeOtaFields(fields));
+ assert(fields.add("kind","gun")&&!homeOtaFields(fields));
+ assert(parseForm("action=restart&token=100",fields)&&!homeOtaFields(fields));
+ assert(parseForm("kind=gun&id=9&token=100&job=192,168,1,8,8767,600000,413&extra=9,7",fields)&&!homeOtaFields(fields));
  RadioReport47 r;r.packet=Packet(kHomeOta,100);r.packet.term=7;
  assert(parseHomeOtaSpec("192,168,1,8,8767,600000,413",r));assert(r.size()==24);
  uint8_t bytes[24];r.bytes(bytes);RadioReport47 decoded;assert(decodeReport47(bytes,24,decoded));assert(!decodeReport47(bytes,12,decoded));
@@ -40,12 +47,12 @@ int main(){
  r.packet.value=106;assert(jobs.add(gunMac(5),r,200));jobs.interrupted();assert(!jobs.busy()&&!jobs.next(500));
  HomeOtaJobs quick;
  for(uint32_t token=200;token<203;++token){
-   r.packet.value=token;assert(quick.add(gunMac(uint8_t(token-199)),r,at+token-200));
+   r.packet.value=token;assert(quick.add(gunMac(uint8_t(token-199)),r,at));
    quick.recovered(*quick.find(token),413,token,true);
  }
  for(uint32_t token=200;token<203;++token)assert(quick.find(token)&&quick.find(token)->state==5);
  for(uint32_t token=203;token<206;++token){
-   r.packet.value=token;assert(quick.add(gunMac(uint8_t(token-199)),r,100+token-203));
+   r.packet.value=token;assert(quick.add(gunMac(uint8_t(token-199)),r,100));
    quick.recovered(*quick.find(token),413,token,true);
  }
  for(uint32_t token=203;token<206;++token)assert(quick.find(token)&&quick.find(token)->state==5);
@@ -112,7 +119,7 @@ function updaterFixture({lostReply=false,failedId=0,testMode=false,migrated=true
   const homeServer={jobs:new Map(),closed:false,async start(){return {address:'192.168.1.8',port:8767};},add(job,selected){const t={job,image:selected,state:'waiting',sent:0};this.jobs.set(job.token,t);return t;},async close(){this.closed=true;}};
   const u=new HomeFleetUpdater({homeServer,image,read:()=>bytes,request:async(_config,path,options={})=>{
     if(path==='/api/devices')return {status:200,text:JSON.stringify(snapshot())};
-    if(path==='/api/relay')return {status:200,text:JSON.stringify({mainPlayer:9,mainTerm:7,homeOtaV1:true,lastFlashToken:snapshot().lastFlashToken,
+    if(path==='/api/ota')return {status:200,text:JSON.stringify({mainPlayer:9,mainTerm:7,homeOtaV1:true,lastFlashToken:snapshot().lastFlashToken,
       relay:{token:0,state:0,sent:0,bytes:0,error:''},device:{kind:'gun',id:9,online:true,firmwareCode:413,lastFlashToken:snapshot().lastFlashToken},
       runningImage:{size:bytes.length,md5},memory:{heap:16000,maxBlock:15000,monitorBytes:4000}})};
     if(path==='/api/home'){
@@ -134,9 +141,21 @@ test('home waves bound concurrency to three, verify each build and keep Main las
   await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['gun:9','target:1','target:2','target:3','target:4']});await finish(u);
   assert.equal(u.job.state,'complete',u.job.error);assert.equal(maximum,3);assert.deepEqual(calls.map(c=>c.id),[1,2,3,4,9]);assert.equal(homeServer.closed,true);
 });
+test('retry requires a fresh running-build identity and never resends an unavailable proof',async()=>{
+  const {u,calls}=updaterFixture();
+  u.job={jobId:10,state:'failed',transport:'home',hostPlayer:9,term:7,devices:[{kind:'target',id:1,state:'failed'}]};
+  u.probeBuilds=async()=>({builds:[{kind:'target',id:1,firmwareCode:413,fingerprint:null}]});
+  await assert.rejects(u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1'],retryJobId:10}),{code:'BUILD_RECOVERY_UNVERIFIED'});
+  assert.equal(calls.length,0);assert.equal(u.job.state,'failed');
+});
+test('a retry from an obsolete job cannot replace the current captured outcome',async()=>{
+  const {u,calls}=updaterFixture();u.job={jobId:11,state:'failed',transport:'home',hostPlayer:9,term:7,devices:[{kind:'target',id:1,state:'failed'}]};
+  await assert.rejects(u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1'],retryJobId:10}),{code:'SOURCE_CHANGED'});
+  assert.equal(calls.length,0);assert.equal(u.job.jobId,11);
+});
 test('a busy initial status read is bounded and retried without repeating any dispatch',async()=>{
   const {u,calls}=updaterFixture();const request=u.request;let busy=2;u.wait=async()=>{};
-  u.request=(config,path,options)=>path==='/api/relay'&&busy-->0?Promise.resolve({status:503,text:''}):request(config,path,options);
+  u.request=(config,path,options)=>path==='/api/ota'&&busy-->0?Promise.resolve({status:503,text:''}):request(config,path,options);
   await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
   assert.equal(u.job.state,'complete',u.job.error);assert.equal(calls.length,1);
 });
@@ -148,7 +167,7 @@ test('an explicit untouched RAM rejection may wait and repeat only after verifyi
   const {u,calls}=updaterFixture();const request=u.request;let posts=0,scopes=0;u.wait=async()=>{};
   u.request=async(config,path,options)=>{
     if(path==='/api/home'&&++posts===1)return {status:503,text:JSON.stringify({error:{message:'Home dispatch memory busy; receiver untouched'},memory:{heap:12000,required:12422,largeSnapshot:false}})};
-    if(path==='/api/relay?scope=1')++scopes;
+    if(path==='/api/ota'&&posts)++scopes;
     return request(config,path,options);
   };
   await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
@@ -193,6 +212,6 @@ test('direct preflight rejects stale Main scope and active testing before openin
   assert.equal(calls.length,0);assert.equal(homeServer.jobs.size,0);
   const testing=updaterFixture({testMode:true});await assert.rejects(testing.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/Stop independent testing/);
   assert.equal(testing.calls.length,0);
-  const old=updaterFixture({migrated:false});await assert.rejects(old.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/relay migration first/);
+  const old=updaterFixture({migrated:false});await assert.rejects(old.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/checked USB installation first/);
   assert.equal(old.calls.length,0);assert.equal(old.homeServer.jobs.size,0);
 });

@@ -3,6 +3,10 @@
 #include "local_api.h"
 
 namespace lasergame {
+inline bool homeOtaFields(const FormFields& fields){
+  if(fields.get("action"))return fields.count==2&&fields.get("token")&&!strcmp(fields.get("action"),"cancel");
+  return fields.count==5&&fields.get("kind")&&fields.get("id")&&fields.get("token")&&fields.get("job")&&fields.get("scope");
+}
 // OTA-only: no larger radio record, steady polling, credentials or gameplay fields.
 struct HomeOtaJob {
   RadioReport47 image;
@@ -15,20 +19,20 @@ struct HomeOtaJob {
 struct HomeOtaJobs {
   static constexpr uint8_t kCapacity=3;
   HomeOtaJob jobs[kCapacity];
-  bool dirty=false;uint32_t sentAt=0;
+  bool dirty=false;uint8_t nextSlot=0;uint32_t sentAt=0;
   bool busy()const{for(const auto& job:jobs)if(job.busy())return true;return false;}
   HomeOtaJob* find(uint32_t token){for(auto& job:jobs)if(job.state&&job.image.packet.value==token)return &job;return nullptr;}
   bool add(const Mac& device,const RadioReport47& image,uint32_t now){
     if((!isGun(device)&&!isTarget(device))||!validReport47(image)||image.packet.idMessage!=kHomeOta||find(image.packet.value))return false;
     for(const auto& job:jobs)if(job.busy()&&job.device==device)return false;
     HomeOtaJob* slot=nullptr;
-    for(auto& job:jobs)if(!job.busy()){
-      if(!job.state){slot=&job;break;}
-      if(!slot||uint32_t(now-job.at)>uint32_t(now-slot->at))slot=&job;
+    for(uint8_t offset=0;offset<kCapacity;++offset){
+      const uint8_t index=(nextSlot+offset)%kCapacity;
+      if(!jobs[index].busy()){slot=&jobs[index];nextSlot=(index+1)%kCapacity;break;}
     }
     if(!slot)return false;
     // A quick reboot during admission must not replace this wave's proof when
-    // an unused/older terminal slot remains. No additional per-device storage.
+    // another terminal slot remains, including equal timestamps and clock wrap.
     *slot=HomeOtaJob();slot->device=device;slot->image=image;slot->at=now;
     slot->lastSend=now-250;slot->state=1;dirty=true;return true;
   }

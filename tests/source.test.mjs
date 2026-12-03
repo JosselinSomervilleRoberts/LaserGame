@@ -13,7 +13,7 @@ test('private dispatch uses one minimal non-pooled request and never repeats a l
   const calls=[],server=httpServer((request,response)=>{
     const chunks=[];request.on('data',chunk=>chunks.push(chunk));request.on('end',()=>{
       calls.push({path:request.url,headers:request.headers,body:Buffer.concat(chunks).toString()});
-      if(request.url==='/api/dispatch'){request.socket.destroy();return;}
+      if(calls.length===2){request.socket.destroy();return;}
       response.writeHead(202,{'Content-Type':'application/json'});response.end('{"token":123}');
     });
   });
@@ -21,8 +21,8 @@ test('private dispatch uses one minimal non-pooled request and never repeats a l
   t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
   const config={origin:'http://127.0.0.1:'+server.address().port,password:'private-test'};
   assert.equal((await requestHost(config,'/api/home',{method:'POST',body:'token=123'})).status,202);
-  await assert.rejects(requestHost(config,'/api/dispatch',{method:'POST',body:'id=4'}),{code:'NETWORK_UNREACHABLE'});
-  assert.deepEqual(calls.map(c=>c.path),['/api/home','/api/dispatch']);
+  await assert.rejects(requestHost(config,'/api/home',{method:'POST',body:'id=4'}),{code:'NETWORK_UNREACHABLE'});
+  assert.deepEqual(calls.map(c=>c.path),['/api/home','/api/home']);
   for(const call of calls){
     assert.equal(call.headers.connection,'close');assert.equal(call.headers['x-lasergame-control'],'1');
     assert.equal(call.headers.authorization,'Basic '+Buffer.from('admin:private-test').toString('base64'));

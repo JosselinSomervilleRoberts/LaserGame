@@ -235,11 +235,11 @@ int main(){
    const uint8_t factory[]={0xf4,0xcf,gun?uint8_t(0x32):uint8_t(0x50),1,2,id};d.metadata.value.factory=Mac(factory);d.metadata.value.known=true;
    if(!gun){d.metadata.value.sibling=id%2?id+1:id-1;d.metadata.value.position=id%2?1:2;}assert(d.metadata.value.valid(d.mac));
   }
-  c.fleet.dropped=UINT32_MAX;const std::string relay(127,'r'),cache(127,'c');c.relayError=relay.c_str();c.cache.error=cache.c_str();
+  c.fleet.dropped=UINT32_MAX;
   for(auto& e:c.events){e.from=targetMac(254);e.at=e.value=e.term=UINT32_MAX;e.id=255;e.match=UINT16_MAX;}
   String::reset();
   {
-   CollectPrint expected;assert(c.writeMonitor(expected));const size_t capacity=monitorSize48(count,20,127,127,32,32);assert(expected.text.size()==capacity);
+   CollectPrint expected;assert(c.writeMonitor(expected));const size_t capacity=monitorSize48(count,20,0,0,32,32);assert(expected.text.size()==capacity);
    AsyncWebServerRequest request;c.httpMonitor(&request);assert(request.status==200&&request.response&&String::lastReserve==capacity);
    const auto bytes=readBody(*request.response,{1,536,7,1072,1024,13});assert(bytes==expected.text);
    // Even after reading, TCP owns the immutable body until disconnect. A
@@ -289,7 +289,7 @@ int main(){
   {Context staleSetup=c;staleSetup.selfId=8;staleSetup.host=gunMac(8);staleSetup.setup43.at=clockNow-4000;emitExtra(1002+scenario*5,staleSetup);}
   {Context oldMain=c;oldMain.setupMain43=8;emitExtra(1003+scenario*5,oldMain);}
   {Context missing=c;missing.fleet.devices[15].hasStatus=false;missing.fleet.devices[15].status=0;emitExtra(1004+scenario*5,missing);}
-  for(int failure=0;failure<7;++failure){
+  for(int failure:{0,1,2,3,6}){
    String::reset();Context bad=c;AsyncWebServerRequest request;const std::string oversized(128,'x'),utf8(1,char(0xc0));
    if(failure==0)String::failReserve=true;if(failure==1)String::failAppend=1;if(failure==2)ESP.heap=bad.monitorCapacity()+5999;
    if(failure==3)bad.role.id=0;if(failure==4)bad.cache.error=oversized.c_str();if(failure==5)bad.relayError=utf8.c_str();if(failure==6)bad.fleet.devices[31].mac=Mac();
@@ -304,11 +304,11 @@ int main(){
   assert.equal(frames.size,144);
   for(let scenario=0;scenario<24;scenario++){
     const count=[32,36,48][Math.floor(scenario/8)],stale=Math.floor(scenario/4)%2===1,ended=Math.floor(scenario/2)%2===1,lives=scenario%2===1,frame=frames.get(scenario);
-    assert.equal(frame.length,168+count*96+20*21+254+64+392+4);assert.deepEqual([...frame.subarray(0,4)],[76,71,77,5]);assert.equal(frame.readUInt16LE(4),frame.length);assert.equal(frame.readUInt16LE(126),392);assert.equal(frame[143],ended?3:1);assert.equal(frame[148],4);
+    assert.equal(frame.length,168+count*96+20*21+64+392+4);assert.deepEqual([...frame.subarray(0,4)],[76,71,77,5]);assert.equal(frame.readUInt16LE(4),frame.length);assert.equal(frame.readUInt16LE(126),392);assert.equal(frame[143],ended?3:1);assert.equal(frame[148],4);
     assert.equal(frame[151],stale?183:ended?7:15);assert.equal(frame.readUInt16LE(162),stale?0x4000:ended?0:0x7fdf);assert.equal(frame.readUInt32LE(164),0xffffffff);
     assert.equal(frame.readUInt32LE(136),0xffffff);assert.equal(frame.readUInt16LE(140),3);assert.equal(frame.readUInt16LE(160),0x7fff);
     const json=pages.get(scenario);assert.equal(json.length,Math.ceil(count/8));assert.equal(json.reduce((n,p)=>n+p.devices.length,0),count);
-    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.15');assert.equal(data.devices.length,Math.min(8,count-page*8));}
+    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.16');assert.equal(data.devices.length,Math.min(8,count-page*8));}
     const decoded=decodeMonitor(frame),readable={...json[0],devices:json.flatMap(page=>page.devices),page:0,pages:1};
     // Byte/JSON sampling differ only in age precision and the reply counter increment after each body.
     readable.httpReplies=decoded.httpReplies;for(let i=0;i<count;i++)readable.devices[i].age=decoded.devices[i].age;
@@ -400,7 +400,7 @@ int main(){
   String::reset();
   {Context context;AsyncWebServerRequest request;ESP.heap=context.json.size()+64+6512;context.httpSnapshot(&request,0);assert(request.status==200);ESP.heap=30000;}
   assert(String::held==0);
-  for(int paused=0;paused<7;++paused){
+  for(int paused:{0,3,4,6}){
     String::reset();Context context;AsyncWebServerRequest request;
     if(paused==0)context.allowed=false;
     if(paused==1)context.cache.receiving=true;

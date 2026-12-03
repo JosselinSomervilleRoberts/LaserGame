@@ -271,7 +271,7 @@ void observeState42(const lasergame::Received& event, uint32_t now) {
 void serviceDescriptor42(uint32_t now) {
   // During preparation use only the coordinator's direct, paced descriptor
   // frames. Once Start is sent, ordinary descriptor recovery remains available.
-  if (fieldConsole.cache.busy() || (fieldConsole.relayToken && fieldConsole.relayState < 4)) return;
+  if (fieldConsole.updateBusy()) return;
   const auto& descriptor = fieldConsole.descriptor42;
   static bool seeded=false;if(!seeded){seeded=true;descriptorAt42=now-30000;}
   const uint32_t interval=descriptorPart42?60:descriptorPullPeer42?0:descriptor.ended?30000:10000;

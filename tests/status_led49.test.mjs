@@ -23,8 +23,7 @@ int main(){for(uint32_t now=0;now<4000;now++){
   assert.match(normal,/blueUpdate49\(\)\.idle\(led,fieldConsole.power410.on\)/);assert.doesNotMatch(normal,/ledState/);
   const setup=target.slice(target.indexOf('void setup()'),target.indexOf('\nvoid loop()'));
   assert.ok(setup.indexOf('digitalWrite(kPowerLed, HIGH)')<setup.indexOf('initializeInstalledImage()'));
-  const transfer=gun.slice(gun.indexOf('bool showTransferStatus()'),gun.indexOf('bool serviceMainFlash()'));
-  assert.match(transfer,/if\(fieldConsole.cache.receiving\)lasergame::blueUpdate49\(\)\.start\(led,100\);else lasergame::blueUpdate49\(\)\.stop\(\)/);
+  assert.match(gun,/view\.transfer=fieldConsole\.homeJobs\.busy\(\)/);
 });
 
 test('OTA-only blue timer cannot alias steady-on with slow chunk callbacks and releases on every stop',()=>{
@@ -51,10 +50,10 @@ int main(){UpdateBlueTicker49 blue;blue.start(-1,100);assert(!starts);blue.start
  blue.idle(13,false);assert(!pinValue);
 }
 `});execFileSync('.build/test_blue_timer49');
-  const receiver=readFileSync('lib/LaserGame/relay_receiver.h','utf8');
-  assert.match(receiver,/if \(failed\) \{blueUpdate49\(\)\.stop\(\)/);
+  const receiver=readFileSync('lib/LaserGame/home_receiver.h','utf8');
+  assert.match(receiver,/if\(failed\)return/);
   assert.match(receiver,/blueUpdate49\(\)\.start\(activityPin,800\)/);
-  assert.ok((receiver.match(/blueUpdate49\(\)\.stop\(\)/g)??[]).length>=4);
+  assert.ok((receiver.match(/blueUpdate49\(\)\.stop\(\)/g)??[]).length>=2);
   assert.match(readFileSync('lib/LaserGame/maintenance.h','utf8'),/ArduinoOTA\.onError.*blueUpdate49\(\)\.stop\(\)/);
 });
 

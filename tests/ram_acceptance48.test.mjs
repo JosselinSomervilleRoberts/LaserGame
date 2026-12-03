@@ -48,46 +48,37 @@ struct AsyncWebServerRequest{
 struct{uint32_t heap=30000;uint32_t getFreeHeap()const{return heap;}}ESP;
 struct Context{
   DeferredApiResponse* pendingHttpWrite=nullptr;std::unique_ptr<FormFields> pendingHttpFields;
-  uint8_t pendingHttpRoute=0;bool httpWriteRunning=false;AsyncWebServerRequest* pendingBlobRequest=nullptr;
+  bool httpWriteRunning=false;
   unsigned writes=0;uint16_t outcome=202;String captured;std::function<void()> duringWrite;
   bool privateAuthorize(AsyncWebServerRequest* request){if(request->auth)return true;request->send(401,"","Denied");return false;}
   ApiResult apiError(uint16_t status,const char* text){return {status,text};}
-  ApiResult apply(const FormFields& fields){++writes;assert(httpWriteRunning);assert(pendingHttpRoute==6?!pendingHttpFields:pendingHttpFields.get()==&fields);const char* id=fields.get("id");
-    const char* digest=fields.get("md5");if(duringWrite)duringWrite();assert(pendingHttpRoute==6?!pendingHttpFields:pendingHttpFields.get()==&fields);captured=id?id:"";if(digest)assert(strlen(digest)==32);return {outcome,"committed"};}
+  ApiResult apply(const FormFields& fields){++writes;assert(httpWriteRunning&&!pendingHttpFields);const char* id=fields.get("id");
+    if(duringWrite)duringWrite();assert(!pendingHttpFields);captured=id?id:"";assert(!strcmp(fields.get("scope"),"9,57"));return {outcome,"committed"};}
   ApiResult homeAction(const FormFields& fields){return apply(fields);}
-  ApiResult imageAction(const FormFields& fields){return apply(fields);}ApiResult chunkAction(const FormFields& fields){return apply(fields);}
-  ApiResult reconcileAction(const FormFields& fields){return apply(fields);}ApiResult cancelRelayAction(const char*){++writes;return {outcome,"committed"};}
-  ApiResult dispatchAction(const char* kind,const char* id,bool,const char* digest,const char* size){
-    assert(kind&&!strcmp(kind,"gun")&&id&&!strcmp(id,"15")&&digest&&strlen(digest)==32&&size&&!strcmp(size,"4096"));
-    ++writes;assert(!pendingHttpFields&&httpWriteRunning&&FormFields::live==1);if(duringWrite)duringWrite();
-    assert(!pendingHttpFields&&!strcmp(id,"15")&&strlen(digest)==32);captured=id;return {outcome,"committed"};}
-  ApiResult blobAction(){++writes;assert(!pendingHttpFields);return {outcome,"blob"};}
   ${method('void serviceHttpWrites()')}
-  ${method('void httpImage(')}
+  ${method('void httpHomeWrite(')}
 };
 static_assert(sizeof(FormFields)==sizeof(lasergame::FormFields),"Instrumentation changed field storage");
 static_assert(sizeof(std::unique_ptr<FormFields>)==sizeof(void*),"Idle field owner contains inline payload");
-void fill(AsyncWebServerRequest& r){r.fields={{"kind","gun"},{"id","15"},{"md5","0123456789abcdef0123456789abcdef"},{"size","4096"},{"recovery","1"}};}
+void fill(AsyncWebServerRequest& r){r.fields={{"kind","gun"},{"id","15"},{"token","123"},{"job","192,168,1,8,8767,4096,416"},{"scope","9,57"}};}
 int main(){
   {Context c;assert(!c.pendingHttpFields&&!c.pendingHttpWrite);}
-  {Context c;AsyncWebServerRequest r;fill(r);r.auth=false;c.httpImage(&r,2);assert(r.status==401&&!c.pendingHttpFields&&!c.writes);}
-  {Context c;AsyncWebServerRequest r;fill(r);r.length=257;c.httpImage(&r,2);assert(r.status==400&&!c.pendingHttpFields&&!c.writes);}
-  {Context c;AsyncWebServerRequest r;fill(r);r.fields.push_back({"sixth","x"});c.httpImage(&r,2);assert(r.status==400&&!c.pendingHttpFields);}
-  {Context c;AsyncWebServerRequest r;fill(r);ESP.heap=6512+sizeof(FormFields)+sizeof(DeferredApiResponse)-1;c.httpImage(&r,2);assert(r.status==503&&!c.pendingHttpFields&&!c.pendingHttpWrite&&!c.writes);ESP.heap=30000;}
-  for(unsigned which=0;which<2;++which){Context c;AsyncWebServerRequest r;fill(r);failFields=which==0;failResponse=which==1;c.httpImage(&r,2);
+  {Context c;AsyncWebServerRequest r;fill(r);r.auth=false;c.httpHomeWrite(&r);assert(r.status==401&&!c.pendingHttpFields&&!c.writes);}
+  {Context c;AsyncWebServerRequest r;fill(r);r.length=257;c.httpHomeWrite(&r);assert(r.status==400&&!c.pendingHttpFields&&!c.writes);}
+  {Context c;AsyncWebServerRequest r;fill(r);r.fields.push_back({"sixth","x"});c.httpHomeWrite(&r);assert(r.status==400&&!c.pendingHttpFields);}
+  {Context c;AsyncWebServerRequest r;fill(r);ESP.heap=6512+sizeof(FormFields)+sizeof(DeferredApiResponse)-1;c.httpHomeWrite(&r);assert(r.status==503&&!c.pendingHttpFields&&!c.pendingHttpWrite&&!c.writes);ESP.heap=30000;}
+  for(unsigned which=0;which<2;++which){Context c;AsyncWebServerRequest r;fill(r);failFields=which==0;failResponse=which==1;c.httpHomeWrite(&r);
     assert(r.status==503&&!c.pendingHttpFields&&!c.pendingHttpWrite&&!c.writes&&FormFields::live==0&&DeferredApiResponse::live==0);failFields=failResponse=false;}
-  {Context c;AsyncWebServerRequest a,b;fill(a);fill(b);c.httpImage(&a,2);assert(a.response&&!a.response->ready&&c.pendingHttpFields&&FormFields::live==1);
-    c.httpImage(&b,2);assert(b.status==503&&FormFields::live==1);a.fields[1].val="1";c.serviceHttpWrites();
+  {Context c;AsyncWebServerRequest a,b;fill(a);fill(b);c.httpHomeWrite(&a);assert(a.response&&!a.response->ready&&c.pendingHttpFields&&FormFields::live==1);
+    c.httpHomeWrite(&b);assert(b.status==503&&FormFields::live==1);a.fields[1].val="1";c.serviceHttpWrites();
     assert(c.writes==1&&c.captured=="15"&&a.response->ready&&a.response->status==202&&!c.pendingHttpFields&&!c.pendingHttpWrite&&!c.httpWriteRunning&&FormFields::live==0);c.serviceHttpWrites();assert(c.writes==1);}
-  {Context c;AsyncWebServerRequest a;fill(a);c.httpImage(&a,2);a.disconnect();assert(!c.pendingHttpWrite&&!c.pendingHttpFields&&FormFields::live==0);c.serviceHttpWrites();assert(!c.writes);}
-  {Context c;AsyncWebServerRequest a,b;fill(a);fill(b);c.httpImage(&a,2);
-    c.duringWrite=[&](){a.disconnect();assert(!c.pendingHttpWrite&&c.httpWriteRunning&&!c.pendingHttpFields&&FormFields::live==1);c.httpImage(&b,2);assert(b.status==503&&!c.pendingHttpFields);};
+  {Context c;AsyncWebServerRequest a;fill(a);c.httpHomeWrite(&a);a.disconnect();assert(!c.pendingHttpWrite&&!c.pendingHttpFields&&FormFields::live==0);c.serviceHttpWrites();assert(!c.writes);}
+  {Context c;AsyncWebServerRequest a,b;fill(a);fill(b);c.httpHomeWrite(&a);
+    c.duringWrite=[&](){a.disconnect();assert(!c.pendingHttpWrite&&c.httpWriteRunning&&!c.pendingHttpFields&&FormFields::live==1);c.httpHomeWrite(&b);assert(b.status==503&&!c.pendingHttpFields);};
     c.serviceHttpWrites();assert(c.writes==1&&c.captured=="15"&&!c.pendingHttpFields&&!c.httpWriteRunning&&FormFields::live==0&&DeferredApiResponse::live==0);}
-  for(uint16_t status:{uint16_t(200),uint16_t(409),uint16_t(503)}){Context c;AsyncWebServerRequest a;fill(a);c.outcome=status;c.httpImage(&a,0);c.serviceHttpWrites();
+  for(uint16_t status:{uint16_t(200),uint16_t(409),uint16_t(503)}){Context c;AsyncWebServerRequest a;fill(a);c.outcome=status;c.httpHomeWrite(&a);c.serviceHttpWrites();
     assert(a.response->status==status&&!c.pendingHttpFields&&!c.pendingHttpWrite&&c.writes==1);}
-  {Context c;AsyncWebServerRequest a;c.pendingHttpRoute=3;c.pendingBlobRequest=&a;c.pendingHttpWrite=new(std::nothrow) DeferredApiResponse();a.response=c.pendingHttpWrite;
-    c.serviceHttpWrites();assert(c.writes==1&&a.response->ready&&!c.pendingHttpFields&&!c.pendingHttpWrite&&!c.pendingBlobRequest);}
-  {Context c;AsyncWebServerRequest a;c.pendingHttpRoute=0;c.pendingHttpWrite=new(std::nothrow) DeferredApiResponse();a.response=c.pendingHttpWrite;
+  {Context c;AsyncWebServerRequest a;c.pendingHttpWrite=new(std::nothrow) DeferredApiResponse();a.response=c.pendingHttpWrite;
     c.serviceHttpWrites();assert(!c.writes&&a.response->status==503&&!c.pendingHttpFields&&!c.pendingHttpWrite);}
   assert(FormFields::live==0&&DeferredApiResponse::live==0);
 }

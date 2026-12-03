@@ -67,7 +67,7 @@ uint32_t clockNow=0;uint32_t millis(){return clockNow;}
 ${block('struct CommandResult41')};
 struct Context {
   struct {uint8_t id=9;uint32_t generation=57;}role;
-  struct {bool active=false;bool busy()const{return active;}}cache;
+  struct {bool active=false;bool busy()const{return active;}}updates;
   uint8_t selfId=9;bool localEnabled=true,enabled=true,relay=false,httpWriteRunning=false,mainOwnershipReady410=true;
   void* pendingHttpWrite=nullptr;void* pendingBlobRequest=nullptr;Fleet fleet;
   GameDescriptor42 descriptor42;
@@ -83,7 +83,7 @@ struct Context {
   struct{bool active()const{return false;}}startJob44;struct{uint8_t kitTargets47[kPlayers][2]={};}reporting47;
   bool setupBusy43()const{return false;}bool (*reserveTicket43)(uint32_t,uint32_t&)=nullptr;
   CommandResult41 (*commandHandler41)(const ControlView41&)=nullptr;void (*commandError41)(AckCode41)=nullptr;
-  bool relayBusy()const{return relay;}
+  bool updateBusy()const{return updates.active||relay;}
   bool authorize(AsyncWebServerRequest* request){if(commandAccess41(request))return true;request->send(403,"text/plain","Denied");return false;}
 ${publicMethods}
 ${privateMethods.replaceAll('private:','public:')}
@@ -130,7 +130,7 @@ int main(){
   }
   {
     Context context;Radio radio;context.commandRadio41(radio);context.commandHandler41=apply;AsyncWebServerRequest request;
-    admit(context,request,bytes,size);context.cache.active=true;context.serviceCommand41(1);assert(request.status==409&&calls[9]==1);
+    admit(context,request,bytes,size);context.updates.active=true;context.serviceCommand41(1);assert(request.status==409&&calls[9]==1);
   }
   {
     Context context;context.commandHandler41=apply;AsyncWebServerRequest request;admit(context,request,bytes,size);context.serviceCommand41(1);assert(request.status==503&&calls[9]==1);

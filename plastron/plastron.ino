@@ -20,7 +20,7 @@
 #include <network_routes.h>
 #include <main_lease410.h>
 #include <radio.h>
-#include <relay_receiver.h>
+#include <home_receiver.h>
 #include <report_delivery.h>
 #include <update_mode.h>
 
@@ -44,7 +44,7 @@ lasergame::UpdateMode updateMode;
 lasergame::MainRole mainRole;
 lasergame::MainLease410 mainLease410;
 lasergame::NetworkRoutes networkRoutes;
-lasergame::RelayReceiver relayReceiver;
+lasergame::HomeReceiver homeReceiver;
 lasergame::LowPowerState410 power410;
 lasergame::TestModeRuntime411 test411;
 lasergame::TestHitDelivery411 testHit411;
@@ -370,7 +370,7 @@ void loop() {
                   static_cast<unsigned long>(storageEvent.size),
                   static_cast<unsigned long>(storageEvent.caller), storageEvent.phase,
                   storageEvent.result);
-    if (radio.ready && !relayReceiver.active && !maintenanceMode) {
+    if (radio.ready && !homeReceiver.active && !maintenanceMode) {
       lasergame::Packet audit(lasergame::StorageAudit, storageEvent.caller);
       audit.inSession(uint16_t(min(storageEvent.size, uint32_t(65535))));
       audit.term = (storageEvent.address & 0xffffff) | (uint32_t(storageEvent.operation) << 24) |
@@ -378,12 +378,12 @@ void loop() {
       radio.broadcast(audit);
     }
   }
-  if (relayReceiver.active) {
-    relayReceiver.service();
-    if (relayReceiver.failed && relayReceiver.recoverable) {
-      relayReceiver.recoverable = false;
+  if (homeReceiver.active) {
+    homeReceiver.service();
+    if (homeReceiver.failed && homeReceiver.recoverable) {
+      homeReceiver.recoverable = false;
       if (radio.begin(lasergame::Mac(EEPROM.getConstDataPtr()), OnDataRecv)) {
-        relayReceiver.active = false;
+        homeReceiver.active = false;
         connection.online = false;
         irrecv.enableIRIn();
         Serial.println("Update failed; previous firmware radio resumed without retry");
@@ -411,7 +411,7 @@ void loop() {
   }
   const uint32_t now = millis();
   lasergame::Packet failureReport;
-  if (relayReceiver.nextFailureReport(now, failureReport))
+  if (homeReceiver.nextFailureReport(now, failureReport))
     radio.send(lasergame::gunMac(mainRole.id), failureReport);
   networkRoutes.service(
       radio, mainRole,
@@ -461,7 +461,7 @@ void loop() {
         event.packet.reserved[0] == lasergame::kProtocolVersion && event.packet.value >= 1 &&
         event.packet.value <= lasergame::kPlayers)
       {mainLease410.claim(event.from,event.packet,0,mainRole,now,
-         connection.reservedForRound()||updateMode.pending||relayReceiver.active);
+         connection.reservedForRound()||updateMode.pending||homeReceiver.active);
         if(event.packet.value==mainRole.id&&event.packet.term==mainRole.generation){reportingMainKnown47=true;reportDiscovery47.clear();}}
     networkRoutes.observeMain(event.from, event.packet, mainRole, now);
     if(event.packet.idMessage==lasergame::kKitReset49){
@@ -545,45 +545,16 @@ void loop() {
     if(event.packet.idMessage==lasergame::kHomeOta){
       lasergame::RadioReport47 image;image.packet=event.packet;memcpy(image.extra,event.extra,sizeof(image.extra));
       if(!mainRole.controls(event.from,event.packet)||!lasergame::validReport47(image)||!lasergame::passwordConfigured()||
-         test411.state.on()||connection.pending||relayReceiver.active||event.packet.value==lasergame::lastFlashResult()||event.packet.value==relayReceiver.token)continue;
+         test411.state.on()||connection.pending||homeReceiver.active||event.packet.value==lasergame::lastFlashResult()||event.packet.value==homeReceiver.token)continue;
       // Main already fenced the stopped round; retain owner/sibling/full token.
       connection.state&=~uint32_t(1<<10);connection.proposedState&=~uint32_t(1<<10);savePairing();
       lasergame::saveRole(mainRole);if(mainRole.dirty||lasergame::storageGuard().failed)continue;
       irrecv.disableIRIn();esp_now_deinit();radio.ready=false;fill_solid(leds,kLedCount,CRGB::Black);FastLED.show();
-      relayReceiver.beginHome(mainRole.id,image,"target",selfId,kLinkLed);return;
+      homeReceiver.begin(mainRole.id,image,"target",selfId,kLinkLed);return;
     }
-    if(event.packet.idMessage==lasergame::RelayUpdate&&mainRole.controls(event.from,event.packet)&&
-       event.packet.session()==lasergame::kRelayStoppedAssertion&&event.packet.value&&event.packet.value<=0xffffff&&
-       uint8_t(event.packet.value)>=20&&uint8_t(event.packet.value)<=51&&lasergame::passwordConfigured()){
-      // An explicit operator/Main stop fence, not a heartbeat or timeout.
-      // Retain owner, sibling and token; clear only the stale round reservation.
-      connection.state&=~uint32_t(1<<10);connection.proposedState&=~uint32_t(1<<10);
-      savePairing();if(lasergame::storageGuard().failed)continue;
-    }
-    if(event.packet.idMessage==lasergame::RelayUpdate&&mainRole.controls(event.from,event.packet)&&
-       connection.reservedForRound()&&event.packet.value&&event.packet.value<=0xffffff){
-      lasergame::Packet refusal(lasergame::FlashFailure,event.packet.value);refusal.term=uint32_t(-210);
-      radio.send(lasergame::gunMac(mainRole.id),refusal);continue;
-    }
-    if (event.packet.idMessage == lasergame::RelayUpdate &&
-        mainRole.controls(event.from, event.packet) && !connection.reservedForRound() &&
-        event.packet.value && event.packet.value <= 0xffffff && uint8_t(event.packet.value) >= 20 &&
-        uint8_t(event.packet.value) <= 51 && lasergame::passwordConfigured()) {
-      lasergame::saveRole(mainRole);
-      if (mainRole.dirty) {
-        Serial.println("Main role storage failed");
-        return;
-      }
-      irrecv.disableIRIn();
-      esp_now_deinit();
-      radio.ready = false;
-      fill_solid(leds, kLedCount, CRGB::Black);
-      FastLED.show();
-      digitalWrite(kAliveLed, LOW);
-      relayReceiver.begin(mainRole.id, radio.channel, event.packet.value, "target", selfId,
-                          kLinkLed);
-      return;
-    }
+
+
+
     updateMode.owner = lasergame::gunMac(mainRole.id);
     const uint8_t reply =
         mainRole.controls(event.from, event.packet)

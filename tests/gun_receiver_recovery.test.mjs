@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
 const consoleSource=readFileSync(new URL('../lib/LaserGame/console.h',import.meta.url),'utf8');
-const receiver=readFileSync(new URL('../lib/LaserGame/relay_receiver.h',import.meta.url),'utf8');
+const receiver=readFileSync(new URL('../lib/LaserGame/home_receiver.h',import.meta.url),'utf8');
 function block(source,marker){
   const start=source.indexOf(marker);assert.ok(start>=0,marker);
   const brace=source.indexOf('{',start);let depth=0;
@@ -42,7 +42,7 @@ struct Console{
   bool success=true,enabled=false;int attempts=0,ends=0;Mac identity;
   bool resume(const Mac& self){++attempts;identity=self;enabled=success;return success;}void end(){++ends;enabled=false;}
 }fieldConsole;
-struct Receiver{bool active=false,failed=true,recoverable=true,committed=false;uint32_t token=0x112233;int calls=0;void service(){++calls;}}relayReceiver;
+struct Receiver{bool active=false,failed=true,recoverable=true,committed=false;uint32_t token=0x112233;int calls=0;void service(){++calls;}}homeReceiver;
 struct{void println(const char*){}}Serial;
 std::string errorCode,errorText;bool unsafeError=false;int errorCalls=0,displayCalls=0;
 void error41(const char* code,const char* text,bool unsafe=false){errorCode=code;errorText=text;unsafeError=unsafe;++errorCalls;}
@@ -57,30 +57,30 @@ int main(){
   const Mac front=target(17),back=target(18);const uint32_t savedToken=0x123456;
   const uint8_t originalIdentity[]={0x32,0x32,0x32,0x32,0x32,7};
   for(int scenario=0;scenario<6;++scenario){
-    relayReceiver.active=false;assert(!serviceReceiverUpdate());
-    relayReceiver=Receiver();relayReceiver.active=true;radio=Radio();fieldConsole=Console();storageGuard().failed=false;EEPROM.reads=0;errorCalls=displayCalls=0;unsafeError=false;
+    homeReceiver.active=false;assert(!serviceReceiverUpdate());
+    homeReceiver=Receiver();homeReceiver.active=true;radio=Radio();fieldConsole=Console();storageGuard().failed=false;EEPROM.reads=0;errorCalls=displayCalls=0;unsafeError=false;
     connection=GunConnection();connection.restore(0,front);connection.restore(1,back);connection.restoreCommitToken(savedToken);connection.expectedBack=back;connection.state=0x5555;
     connection.pairHue=64;connection.pairRevision=9;
     for(auto& peer:connection.peers){peer.online=peer.validated=peer.prepared=peer.commitReady=peer.committed=true;peer.challenge=123;peer.challengeStarted=9000;}
     assert(connection.ready());connectedCibleAvant=connectedCibleArriere=true;needRefreshAll=false;
     if(scenario==1)radio.success=false;
     if(scenario==2)fieldConsole.success=false;
-    if(scenario==3)relayReceiver.committed=true;
+    if(scenario==3)homeReceiver.committed=true;
     if(scenario==4)storageGuard().failed=true;
-    if(scenario==5)relayReceiver.recoverable=false;
+    if(scenario==5)homeReceiver.recoverable=false;
     for(int loop=0;loop<4;++loop)serviceReceiverUpdate();
-    assert(!memcmp(addressSelf,originalIdentity,6));assert(relayReceiver.token==0x112233);
+    assert(!memcmp(addressSelf,originalIdentity,6));assert(homeReceiver.token==0x112233);
     assert(connection.commitToken==savedToken&&connection.cacheCommitted&&connection.expectedBack==back&&connection.state==0x5555&&connection.pairHue==64&&connection.pairRevision==9);
     assert(connection.peers[0].mac==front&&connection.peers[1].mac==back);
     for(const auto& peer:connection.peers)assert(peer.paired&&peer.validated);
     if(scenario<3){
-      assert(radio.attempts==1&&fieldConsole.attempts==(scenario==1?0:1)&&!relayReceiver.recoverable&&EEPROM.reads==1);
+      assert(radio.attempts==1&&fieldConsole.attempts==(scenario==1?0:1)&&!homeReceiver.recoverable&&EEPROM.reads==1);
       assert(!connection.ready()&&!connectedCibleAvant&&!connectedCibleArriere);
       for(const auto& peer:connection.peers)assert(!peer.online&&!peer.prepared&&!peer.commitReady&&!peer.committed&&!peer.challenge&&!peer.challengeStarted);
-      if(scenario==0){assert(!relayReceiver.active&&radio.ready&&fieldConsole.enabled&&needRefreshAll&&errorCode=="Update failed"&&errorText=="Old code restored"&&!unsafeError&&errorCalls==1&&displayCalls==1);}
-      else{assert(relayReceiver.active&&!radio.ready&&!fieldConsole.enabled&&fieldConsole.ends==1&&errorCode=="Update failed"&&unsafeError&&errorCalls==1&&displayCalls==4);}
+      if(scenario==0){assert(!homeReceiver.active&&radio.ready&&fieldConsole.enabled&&needRefreshAll&&errorCode=="Update failed"&&errorText=="Old code restored"&&!unsafeError&&errorCalls==1&&displayCalls==1);}
+      else{assert(homeReceiver.active&&!radio.ready&&!fieldConsole.enabled&&fieldConsole.ends==1&&errorCode=="Update failed"&&unsafeError&&errorCalls==1&&displayCalls==4);}
     }else{
-      assert(relayReceiver.active&&radio.attempts==0&&fieldConsole.attempts==0&&fieldConsole.ends==0&&EEPROM.reads==0);
+      assert(homeReceiver.active&&radio.attempts==0&&fieldConsole.attempts==0&&fieldConsole.ends==0&&EEPROM.reads==0);
       assert(connection.ready()); // Unsafe firmware stays latched, never returns to gameplay.
       assert(unsafeError&&errorCalls==1&&displayCalls==4);
     }

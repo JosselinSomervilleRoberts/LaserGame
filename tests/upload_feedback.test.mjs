@@ -4,7 +4,7 @@ import {readFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 test('actual upload indicator and LCD progress are bounded and suppress duplicate redraws',()=>{
-  const receiver=readFileSync(new URL('../lib/LaserGame/relay_receiver.h',import.meta.url),'utf8');
+  const receiver=readFileSync(new URL('../lib/LaserGame/home_receiver.h',import.meta.url),'utf8');
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const blink=receiver.slice(receiver.indexOf('inline bool uploadBlink'),receiver.indexOf('inline bool recordFlashResult'));
   const start=gun.indexOf('void showUploadProgress(uint32_t done, uint32_t total) {');
@@ -47,11 +47,10 @@ int main(){
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:fixture});
   execFileSync(binary);
-  assert.match(receiver,/ESPhttpUpdate\.setLedPin\(-1\)/);
   assert.match(receiver,/blueUpdate49\(\)\.start\(activityPin,100\)/);
-  assert.match(receiver,/ESPhttpUpdate\.onProgress/);
-  assert.match(gun,/Update\.onProgress\(showUploadProgress\)/);
-  assert.match(gun,/Update\.begin\(meta\.bytes,\s*U_FLASH\)/);
+  assert.match(receiver,/Update\.onProgress/);
+  assert.match(receiver,/Update\.begin\(size,U_FLASH\)/);
+  assert.match(gun,/homeReceiver\.begin\([^;]*showUploadProgress\)/);
   const target=readFileSync(new URL('../plastron/plastron.ino',import.meta.url),'utf8');
-  assert.match(target,/relayReceiver\.begin\([\s\S]*"target",\s*selfId,\s*kLinkLed\)/);
+  assert.match(target,/homeReceiver\.begin\([\s\S]*"target",\s*selfId,\s*kLinkLed\)/);
 });

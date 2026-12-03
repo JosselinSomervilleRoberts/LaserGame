@@ -29,7 +29,7 @@ int main(){
   assert.match(gun,/mainLease410\.tick\(player,fieldConsole\.role,now,lasergame::mainElectionBlocked/);
   assert.match(gun,/mainLease410\.claim\(event\.from,event\.packet,player,fieldConsole\.role,now,mainFrozen410\(now\)\)/);
   const routing=/networkRoutes\.service\(radio, fieldConsole\.role,[\s\S]*?mainLease410\.selfReady\(player,fieldConsole\.role\)\);/.exec(gun)?.[0];
-  assert.ok(routing);assert.doesNotMatch(routing,/power410\.on/);assert.match(routing,/started/);assert.match(routing,/descriptor42\.ended/);assert.match(routing,/homeJobs\.busy/);
+  assert.ok(routing);assert.match(routing,/power410\.on/);assert.match(routing,/started/);assert.match(routing,/descriptor42\.ended/);assert.match(routing,/homeJobs\.busy/);
 });
 test('a former Main releases home access without scanning, changing channel or repeatedly disconnecting',()=>{
   const header=readFileSync('lib/LaserGame/network_routes.h','utf8');

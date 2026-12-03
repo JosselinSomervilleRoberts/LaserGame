@@ -481,7 +481,7 @@ void serviceSettings41(uint32_t now) {
     teamConfirmationPending41 = false;
     if (!equipeChosen) error41("Team timeout", "Try selection");
   }
-  if (fieldConsole.cache.busy() || (fieldConsole.relayToken && fieldConsole.relayState < 4)) return;
+  if (fieldConsole.updateBusy()) return;
   if (settingsSending41) {
     Packet packet;
     if (settingsSender41.next(now, packet)) radio.send(lasergame::gunMac(settingsPeer41), packet);

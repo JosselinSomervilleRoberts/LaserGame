@@ -28,7 +28,7 @@ function page(fetch=async()=>{throw new Error('offline');},android=false,clock=D
   vm.runInContext('meta='+JSON.stringify(snapshot41()),context);
   return {elements,timers,run(code){return vm.runInContext(code,context);}};
 }
-const gun={kind:'gun',protocol:5,firmwareCode:408,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},actionFresh:true,actionKnown:true,hasSavedKit:true,shots:10,shotsKnown:true,adminRevision:1,disabled:false,paused:false,enabled:true,cheats:0,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
+const gun={kind:'gun',protocol:5,firmwareCode:416,id:1,mac:'32:32:32:32:32:01',team:0,teamConfirmed:true,setupRevs:{names:1,teams:1,rules:1,defaults:1},actionFresh:true,actionKnown:true,hasSavedKit:true,shots:10,shotsKnown:true,adminRevision:1,disabled:false,paused:false,enabled:true,cheats:0,ammoMax:40,clockEpoch:1,online:true,front:1,back:1,playing:0,alive:1,lights:1,hue:64,ammo:40,respawns:3,age:0,match:12,score:300,kills:4,deaths:2,scoreFresh:true};
 test('every dashboard hook exists in HTML or is created at startup',()=>{
   const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   const source=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
@@ -533,7 +533,7 @@ test('Android displays the discovered home endpoint instead of the arena address
 });
 test('update selection waits for current Main control readiness',()=>{
   const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,updateReady:true,sharedUpdateReady:true,controlReady:false}])+';requestUpdate()');
-  assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Will re-sync Main/);
+  assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Awaiting Main synchronization/);
   assert.match(p.elements.get('updateDeviceChoices').innerHTML,/disabled/);
   assert.equal(p.elements.get('prepareUpdates').disabled,true);
 });
@@ -627,20 +627,7 @@ test('plain laptop URL defaults to Real and explicit Demo never falls back from 
   const failed=page(undefined,false,Date,'127.0.0.1');await failed.run('poll()');
   assert.equal(failed.run('dataMode'),'real');assert.equal(failed.run('devices.length'),0);assert.match(failed.elements.get('feed').textContent,/unavailable/);
 });
-test('caching Main is receiving images while other equipment status is unknown, not offline',async()=>{
-  let now=1000,good=true;class Clock extends Date{static now(){return now;}}
-  const main={...gun,id:9,firmwareCode:400},target={kind:'target',protocol:5,id:18,gun:9,position:'Back',finalized:true,linked:true,online:true,firmwareCode:400,age:0};
-  const p=page(async()=>good?{ok:true,json:async()=>({demo:false,hostPlayer:9,devices:[main,target]})}:{ok:false,status:503,text:async()=>JSON.stringify({error:{code:'CACHE_RECEIVING',message:'Main is receiving firmware images'}})},false,Clock);
-  await p.run('poll()');p.run('otaJob={state:"caching",hostPlayer:9,devices:[{kind:"gun",id:9,state:"queued"}]};otaLastReportAt=Date.now();selected=9');
-  good=false;now+=100;await p.run('poll()');
-  assert.match(p.elements.get('equipment').innerHTML,/Caching image/);assert.match(p.elements.get('targets').innerHTML,/Monitoring paused/);
-  assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Offline/);assert.doesNotMatch(p.elements.get('targets').innerHTML,/Offline/);
-  assert.match(p.elements.get('playerOverview').innerHTML,/signal off[^]*Back 18[^]*Unknown/);
-  assert.equal(p.elements.get('feed').textContent,'Real · monitoring paused');assert.equal(p.elements.get('hostLabel').textContent,'Gun 09');
-  assert.equal(p.elements.get('gunsCount').textContent,'—');assert.equal(p.elements.get('targetsCount').textContent,'—');assert.equal(p.elements.get('killCount').textContent,'—');assert.equal(p.elements.get('matchButton').disabled,true);
-  assert.doesNotMatch(p.elements.get('playerDetail').innerHTML,/last seen/);assert.match(p.elements.get('equipment').innerHTML,/4\.0 · last known/);
-  now=11100;p.run('render()');assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Caching image|Monitoring paused/);assert.equal(p.elements.get('feed').textContent,'Real · unavailable');
-});
+
 test('Main commit suppresses offline claims but real device-offline reports remain offline',async()=>{
   let error='MAIN_UPDATING';
   const p=page(async()=>({ok:false,status:503,text:async()=>JSON.stringify({error:{code:error,message:'Source not currently available'}})}));
@@ -659,7 +646,7 @@ test('receiver streaming restores only stale kit topology and stops additional m
   const targets=[17,18].map(id=>({kind:'target',protocol:5,id,gun:9,position:id===17?'Front':'Back',finalized:true,linked:true,online:false,statusFresh:false,scoreFresh:false,firmwareCode:400}));
   const p=page(async path=>{if(path==='/api/devices')calls++;return {ok:true,json:async()=>({demo:false,devices:[]})};},false,Clock);
   p.run('otaJob='+JSON.stringify({state:'uploading',hostPlayer:9,index:0,devices:[{kind:'target',id:17,state:'uploading'}],lastKnownDevices:[main,...targets]})+';otaLastReportAt=Date.now();feedErrorCode="RECEIVER_UPDATING";render()');
-  assert.equal(p.elements.get('hostMode').textContent,'Streaming firmware to receiver');
+  assert.equal(p.elements.get('hostMode').textContent,'Direct home-Wi-Fi maintenance');
   assert.match(p.elements.get('playerOverview').innerHTML,/Front 17[^]*Updating[^]*Back 18[^]*Unknown/);
   assert.match(p.elements.get('equipment').innerHTML,/Gun 09[^]*Monitoring paused/);assert.equal(p.elements.get('targetsCount').textContent,'—');assert.equal(p.elements.get('killCount').textContent,'—');
   assert.equal((p.elements.get('targets').innerHTML.match(/<tr>/g)??[]).length,2);
@@ -751,93 +738,11 @@ test('player name draft survives live diagnostics and reconnection',()=>{
 });
 test('blue transfer state is distinct from both online readiness and grey paused units',()=>{
   const offline={...gun,online:false,statusFresh:false,scoreFresh:false,monitoringPaused:true};
-  for(const flag of ['receivingFirmware','updating','verifyingFirmware']){
+  for(const flag of ['updating','verifyingFirmware']){
     const d={...offline,[flag]:true};assert.equal(equipmentLamp(d,true),'transfer');assert.equal(d.online,false);assert.equal(ready(d),false);
   }
   assert.equal(equipmentLamp(offline,true),'off');
   const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
   assert.match(css,/--transfer:#86b9ef/);assert.match(css,/\.signal\.transfer i,\.status-dot\.transfer\{background:var\(--transfer\)\}/);
   assert.doesNotMatch(css.split(':root{--transfer:')[1],/animation|pulse|glow/);
-});
-test('cache copy makes only Main blue and preserves ordinary player backgrounds afterwards',()=>{
-  let now=1000;class Clock extends Date{static now(){return now;}}
-  const main={...gun,id:9,hue:160,online:false,statusFresh:false,scoreFresh:false};
-  const target={kind:'target',protocol:5,id:18,gun:9,position:'Back',finalized:true,online:false};
-  const p=page(undefined,false,Clock);p.run('devices='+JSON.stringify([main,target])+';otaJob={state:"caching",hostPlayer:9,cache:{progress:42},devices:[{kind:"gun",id:9,state:"queued"}]};otaLastReportAt=Date.now();render()');
-  assert.match(p.elements.get('playerOverview').innerHTML,/equipment-card [^"]*transferring[^]*signal transfer[^]*Caching image on Main · 42%/);
-  assert.match(p.elements.get('playerOverview').innerHTML,/signal off[^]*Back 18[^]*Unknown/);
-  assert.equal(p.elements.get('gunsCount').textContent,'—');assert.equal(p.elements.get('targetsCount').textContent,'—');assert.equal(p.run('devices[0].online'),false);
-  assert.match(p.elements.get('equipment').innerHTML,/status-dot transfer/);
-  for(const state of ['complete','failed']){
-    p.run('otaJob.state='+JSON.stringify(state)+';render()');assert.doesNotMatch(p.elements.get('playerOverview').innerHTML,/transferring|signal transfer/);assert.doesNotMatch(p.elements.get('playerOverview').innerHTML,/--kit-surface/);
-  }
-  p.run('otaJob.state="caching"');now=11000;p.run('render()');assert.doesNotMatch(p.elements.get('playerOverview').innerHTML,/transferring|signal transfer/);
-});
-test('receiver verification remains blue with a spinner and never claims upload completion',()=>{
-  const p=page();p.run('otaJob={state:"verifying",hostPlayer:9,index:0,upload:{state:"uploading",progress:100},devices:[{kind:"target",id:18,state:"verifying"}]};otaLastReportAt=Date.now();feedErrorCode="RECEIVER_UPDATING";render();renderOtaJob()');
-  assert.match(p.elements.get('uploadList').innerHTML,/update-spinner[^]*Verifying/);assert.doesNotMatch(p.elements.get('uploadList').innerHTML,/Uploading|Updated/);
-  assert.equal(p.elements.get('otaStatus').textContent,'Verifying firmware receipt');
-  assert.match(p.elements.get('unpairedTargetOverview').innerHTML,/target-card transferring[^]*target-presence transfer[^]*Verifying/);
-  assert.match(p.elements.get('targets').innerHTML,/status-dot transfer[^]*Verifying/);assert.equal(p.elements.get('targetsCount').textContent,'—');
-  p.run('otaJob.state="failed";render()');assert.doesNotMatch(p.elements.get('targets').innerHTML,/status-dot transfer|Verifying/);
-});
-test('actual start opens Game, an acknowledgement alone does not',async()=>{
-  let running=false;const targets=['Front','Back'].map((position,i)=>({kind:'target',id:17+i,gun:1,position,online:true,statusFresh:true,finalized:true,linked:1,firmwareCode:408}));
-  const p=page(async(url,options)=>url==='/api/command'?{ok:true,json:async()=>({queued:true,status:202,code:0,requestId:decodeCommand(options.body).requestId,revision:13})}:{ok:true,json:async()=>snapshot41([{...gun,playing:running?1:0,match:running?13:12},...targets],{match:running?13:12})});
-  p.run('devices='+JSON.stringify([gun,...targets])+';feedHealthy=true;render()');await p.run('control("start")');assert.equal(p.run('currentView'),'scores');
-  await p.run('poll()');assert.equal(p.run('currentView'),'scores');running=true;await p.run('poll()');assert.equal(p.run('currentView'),'game');
-  p.run('selectView("scores")');await p.run('poll()');assert.equal(p.run('currentView'),'scores');
-});
-test('hot name updates are confirmed by actual revision and never optimistically replace Real state',async()=>{
-  const data=snapshot41([{...gun,playing:1}]);let sent;
-  const p=page(async(url,options)=>{if(url==='/api/command'){sent=decodeCommand(options.body);return {ok:true,json:async()=>({queued:true,status:202,code:0,requestId:sent.requestId,revision:2})};}return {ok:true,json:async()=>data};});
-  p.run('devices='+JSON.stringify(data.devices)+';feedHealthy=true;openSettings(1);byId("playerName").value="SALLY"');await p.run('savePlayerName()');assert.equal(sent.operation,1);assert.equal(p.run('meta.arena.names[0]'),'MICHAEL');
-  await p.run('poll()');assert.notEqual(p.run('pendingSetting'),null);data.arena.names[0]='SALLY';data.arena.revisions.names=2;data.devices[0].setupRevs={names:2,teams:1,rules:1};await p.run('poll()');assert.equal(p.run('pendingSetting'),null);assert.equal(p.elements.get('settingsStatus').textContent,'Confirmed by reported revision');
-});
-test('open player heading follows reported rename without changing input drafts',()=>{
-  const p=page();p.run('devices='+JSON.stringify([gun])+';feedHealthy=true;openSettings(1);byId("playerName").value="DRAFT";byId("teamChoice").value=3');
-  assert.equal(p.elements.get('settingsTitle').textContent,'MICHAEL · G01');
-  p.run('meta.arena.names[0]="OSCAR";meta.arena.revisions.names=2;devices[0].name="OSCAR";devices[0].setupRevs.names=2;render()');
-  assert.equal(p.elements.get('settingsTitle').textContent,'OSCAR · G01');assert.equal(p.elements.get('playerName').value,'DRAFT');assert.equal(p.elements.get('teamChoice').value,3);
-});
-test('clock adjustments wait for epoch reports and disable at exhaustion or unknown time',async()=>{
-  const data=snapshot41([{...gun,playing:1,remainingMs:60000,clockEpoch:1}]);let count=0;
-  const p=page(async(url,options)=>{if(url==='/api/command'){const c=decodeCommand(options.body);count++;assert.equal(c.operation,5);assert.equal(new DataView(c.payload.buffer).getInt16(0,true),5);return {ok:true,json:async()=>({queued:true,status:202,code:0,requestId:c.requestId,revision:2})};}return {ok:true,json:async()=>data};});
-  p.run('devices='+JSON.stringify(data.devices)+';feedHealthy=true;render()');await p.run('adjustTime(5)');assert.equal(p.run('devices[0].remainingMs'),60000);assert.notEqual(p.run('pendingClock'),null);
-  data.devices[0].clockEpoch=2;data.devices[0].remainingMs=360000;await p.run('poll()');assert.equal(p.run('pendingClock'),null);assert.equal(p.elements.get('gameTimer').textContent,'06:00');
-  p.run('devices[0].clockEpoch=255;render()');assert.equal(p.elements.get('addTime').disabled,true);await p.run('adjustTime(5)');assert.equal(count,1);
-  p.run('devices[0].remainingMs=null;render()');assert.equal(p.elements.get('subtractTime').disabled,true);
-});
-test('explicit disconnect requires saved-kit state, not merely missing links',async()=>{
-  const data=snapshot41([gun]);const p=page(async(url,options)=>url==='/api/command'?{ok:true,json:async()=>({queued:true,status:202,code:0,requestId:decodeCommand(options.body).requestId,revision:0})}:{ok:true,json:async()=>data});
-  p.run('devices='+JSON.stringify(data.devices)+';feedHealthy=true');await p.run('control("disconnect",1)');data.devices[0]={...gun,front:0,back:0,hasSavedKit:true};await p.run('poll()');assert.notEqual(p.run('pending'),null);
-  data.devices[0].hasSavedKit=false;await p.run('poll()');assert.equal(p.run('pending'),null);assert.equal(p.elements.get('notice').textContent,'Confirmed by device reports');
-});
-test('Android removes firmware actions entirely but keeps setup and game controls',()=>{
-  const p=page(undefined,true);p.run('devices='+JSON.stringify([gun])+';feedHealthy=true;render()');
-  assert.equal(p.elements.get('fleetUpdates').hidden,true);assert.equal(p.elements.get('firmwareColumn').hidden,true);assert.doesNotMatch(p.elements.get('equipment').innerHTML,/Wi-Fi update|data-update-id/);
-  p.run('requestUpdate()');assert.notEqual(p.elements.get('updatesDialog').open,true);
-});
-function startFixture44(){
-  const devices=[{...gun,id:9,firmwareCode:408,front:0,back:0},{...gun,id:2,firmwareCode:408},{...gun,id:5,firmwareCode:408}];
-  for(const id of [2,5])for(const [index,position]of ['Front','Back'].entries())devices.push({kind:'target',id:id*10+index+1,gun:id,position,online:true,statusFresh:true,linked:1,finalized:true,protocol:5,firmwareCode:408});
-  return snapshot41(devices,{hostPlayer:9,mainPlayer:9,mainTerm:8,firmware:'4.8',meta:{descriptorKnown:false,gameEnded:true}});
-}
-test('4.4 Start sends the exact UI mask and remains cancellable before descriptor telemetry arrives',async()=>{
-  const data=startFixture44(),sent=[];const p=page(async(url,options)=>{if(url==='/api/command'){const c=decodeCommand(options.body);sent.push(c);return {ok:true,json:async()=>({status:202,code:0,requestId:c.requestId,revision:42})};}return {ok:true,json:async()=>data};});
-  p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');
-  await p.run('control("start")');assert.deepEqual([...sent[0].payload],[1,0,0,18,1]);assert.equal(p.elements.get('matchButton').textContent,'Cancel start');assert.equal(p.elements.get('matchButton').disabled,false);
-  await p.run('control("stop")');assert.deepEqual([...sent[1].payload],[2,42,0]);assert.equal(p.run('pending.cancelledStart'),true);assert.notEqual(p.elements.get('stopConfirm').open,true);
-  assert.equal(p.run('actionConfirmed(pending)'),false);data.match=42;data.meta={descriptorKnown:true,gameEnded:true,participantMask:274};await p.run('poll()');assert.equal(p.run('pending'),null);assert.equal(p.elements.get('notice').textContent,'Start cancelled');
-});
-test('Main readiness rejection identifies the selected missing gun without retry or optimistic start',async()=>{
-  const data=startFixture44();let writes=0;const p=page(async(url,options)=>{if(url==='/api/command'){writes++;return {ok:false,status:409,text:async()=>JSON.stringify({version:4,code:7,revision:16,error:{code:'ACK_7',message:'Equipment unavailable'}})};}return {ok:true,json:async()=>data};});
-  p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');await p.run('control("start")');assert.equal(writes,1);assert.equal(p.run('pending'),null);assert.match(p.elements.get('notice').textContent,/G05 not ready/);assert.equal(p.run('devices.some(d=>d.playing)'),false);
-});
-test('Start timeout lists only unconfirmed selected guns and never replays the command',async()=>{
-  let now=0,writes=0;class Clock extends Date{static now(){return now;}}
-  const data=startFixture44();const p=page(async(url,options)=>{if(url==='/api/command'){writes++;return {ok:true,json:async()=>({status:202,code:0,requestId:decodeCommand(options.body).requestId,revision:42})};}return {ok:true,json:async()=>data};},false,Clock);
-  p.run('dataMode="real";devices='+JSON.stringify(data.devices)+';meta='+JSON.stringify(data)+';feedHealthy=true;render()');await p.run('control("start")');
-  data.match=42;data.meta={descriptorKnown:true,gameEnded:false,participantMask:18};data.devices.find(d=>d.kind==='gun'&&d.id===2).playing=1;data.devices.find(d=>d.kind==='gun'&&d.id===2).match=42;now=13000;
-  await p.run('poll()');assert.equal(writes,1);assert.equal(p.run('pending'),null);assert.match(p.elements.get('notice').textContent,/G05/);assert.doesNotMatch(p.elements.get('notice').textContent,/G02/);
 });

@@ -36,7 +36,7 @@ struct Context{Fleet fleet;ReportState47 reporting47;MainRole role;ArenaSettings
  uint16_t startRejected44=0,currentMatch=0;uint32_t globalRevision42=1;bool globalKnown42=false,globalPaused42=false;
  bool(*descriptorAction42)(bool,uint16_t,uint16_t)=saveDescriptor;bool(*reserveTicket43)(uint32_t,uint32_t&)=ticket;
  struct{bool busy()const{return false;}}cache;
- bool relayBusy()const{return false;}bool updateTransition()const{return false;}bool setupBusy43()const{return false;}
+ bool updateBusy()const{return false;}bool updateTransition()const{return false;}bool setupBusy43()const{return false;}
  bool testStartReady411(uint8_t,uint32_t)const{return true;}bool testExitNeeded411(uint32_t)const{return false;}
  struct TestResult{uint16_t status;AckCode41 code;uint32_t revision;};TestResult beginTestTransition411(uint8_t,uint32_t){assert(false);return {409,AckBusy41,0};}
  uint16_t matchForStart(uint32_t){return 42;}void captureResult42(uint32_t){++captures;}

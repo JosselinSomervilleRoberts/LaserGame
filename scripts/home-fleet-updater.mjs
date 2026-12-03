@@ -1,17 +1,22 @@
 import {createHash,randomInt} from 'node:crypto';
 import {mkdir,writeFile,rename} from 'node:fs/promises';
-import {FleetUpdater} from './fleet-updater.mjs';
+import {UpdateCoordinator,validUpdateKeys} from './update-coordinator.mjs';
 import {HomeOtaServer} from './home-ota-server.mjs';
 import {ConnectionError} from './real-source.mjs';
 import {configuredPassword} from './ota-source.mjs';
 
-// The inherited Main relay is temporary migration/recovery, not direct transport.
-export class HomeFleetUpdater extends FleetUpdater {
+export class HomeFleetUpdater extends UpdateCoordinator {
   constructor(options={}){super(options);this.homeServer=options.homeServer??new HomeOtaServer();this.homeJournal=options.homeJournal??new URL('../.local/home-ota.json',import.meta.url);}
   async start(input){
-    if(input.transport!==undefined&&!['home','relay'].includes(input.transport))throw new ConnectionError('INVALID_REQUEST','Choose home OTA or relay migration');
-    if(input.transport!=='home')return super.start(input);
     if(this.active())throw new ConnectionError('OTA_BUSY','A batch is already running');
+    this.password='';
+    if(input.transport!==undefined&&input.transport!=='home')throw new ConnectionError('INVALID_REQUEST','Main relay was removed; use home OTA or checked USB');
+    if(!validUpdateKeys(input.keys))throw new ConnectionError('INVALID_SELECTION','Select valid, unique gun/target IDs');
+    const retry=input.retryJobId!==undefined;
+    if(retry&&(!Number.isInteger(input.retryJobId)||this.job?.jobId!==input.retryJobId||!['failed','cancelled'].includes(this.job.state)||
+       this.job.hostPlayer!==input.expectedHostPlayer||this.job.term!==input.expectedMainTerm||input.keys.length!==1||
+       !this.job.devices.some(d=>d.state==='failed'&&input.keys[0]===d.kind+':'+d.id)))
+      throw new ConnectionError('SOURCE_CHANGED','The captured failed job changed; no retry dispatched');
     if(input.confirmed!==true)throw new ConnectionError('UPDATE_CONFIRMATION','Confirm stable power and stopped games');
     this.starting=true;this.stopRequested=false;
     try{
@@ -21,19 +26,25 @@ export class HomeFleetUpdater extends FleetUpdater {
       for(let attempt=0;attempt<20;++attempt){
         this.checkOpen();this.checkStop();
         if(this.now()>=readyBudget.deadline)throw new ConnectionError('HOME_OTA_STATUS','Home update readiness expired; no device dispatched');
-        try{report=await this.readRelay();break;}
+        try{report=await this.readUpdateInfo();break;}
         catch(error){if(!['HOST_BUSY','TIMEOUT'].includes(error.code)||attempt===19)throw error;await this.wait(300);}
       }
       if(report.mainPlayer!==input.expectedHostPlayer||report.mainTerm!==input.expectedMainTerm)
         throw new ConnectionError('SOURCE_CHANGED','Main changed during home update preflight; no device dispatched');
-      if(report.homeOtaV1!==true)throw new ConnectionError('HOME_OTA_MIGRATION','Select Main in a relay migration batch first; Main was not added');
-      const {data,plan}=await this.readyPlan(await this.snapshot(),input.keys,{allowLocalMain:true},readyBudget);
+      const initial=await this.readinessSnapshot(readyBudget,input.keys);
+      if(initial.hostPlayer!==report.mainPlayer||initial.mainPlayer!==report.mainPlayer||initial.mainTerm!==report.mainTerm)
+        throw new ConnectionError('SOURCE_CHANGED','Main changed during home update readiness');
+      if(initial.meta?.gameEnded===false||initial.devices.some(d=>d.kind==='gun'&&d.online&&d.playing))
+        throw new ConnectionError('UPDATE_GAME_ACTIVE','Stop the match before home OTA');
+      if(initial.devices.some(d=>input.keys.includes(d.kind+':'+d.id)&&d.online&&d.statusFresh!==false&&Number.isInteger(d.firmwareCode)&&d.firmwareCode>=100&&d.firmwareCode<413))
+        throw new ConnectionError('HOME_OTA_USB_REQUIRED','Selected old boards need checked USB installation first; no device was dispatched');
+      const {data,plan}=await this.readyPlan(initial,input.keys,{allowLocalMain:true},readyBudget);
       if(data.hostPlayer!==data.mainPlayer||data.hostPlayer!==input.expectedHostPlayer||data.mainTerm!==input.expectedMainTerm)
         throw new ConnectionError('SOURCE_CHANGED','Select the exact current Main for home OTA');
       if(data.testMode!==false)throw new ConnectionError('HOME_OTA_TESTING','Stop independent testing before home OTA');
       if(!data.home?.connected)throw new ConnectionError('HOME_OTA_NETWORK','Main must be connected to home Wi-Fi');
       if(plan.some(p=>data.devices.find(d=>d.kind===p.kind&&d.id===p.id)?.firmwareCode<413))
-        throw new ConnectionError('HOME_OTA_MIGRATION','Selected old boards need one relay migration first; no device was dispatched');
+        throw new ConnectionError('HOME_OTA_USB_REQUIRED','Selected old boards need checked USB installation first; no device was dispatched');
       const images=[];
       for(const kind of new Set(plan.map(d=>d.kind))){const manifest=this.image(kind),bytes=this.read(manifest.path);
         if(manifest.homeOtaV1!==true||bytes.length!==manifest.bytes||createHash('sha256').update(bytes).digest('hex')!==manifest.sha256)
@@ -42,7 +53,14 @@ export class HomeFleetUpdater extends FleetUpdater {
       this.password=password;
       this.job={jobId:randomInt(1,0x7fffffff),state:'preparing',transport:'home',hostPlayer:data.mainPlayer,term:data.mainTerm,index:0,
         devices:plan.map(d=>({...d,state:'queued'})),error:null,parallel:3};
-      const builds=await this.selectedBuilds(this.job,password,plan,images,data.devices);
+      let builds;
+      if(retry){
+        const selected=plan[0],observed=data.devices.find(d=>d.kind===selected.kind&&d.id===selected.id);
+        builds=await this.probeBuilds(this.job,password,[selected.id],selected.kind==='target'?selected.id:0,readyBudget.deadline);
+        const build=builds.builds.find(d=>d.kind===selected.kind&&d.id===selected.id);
+        if(!build?.fingerprint||build.firmwareCode!==observed.firmwareCode)
+          throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Retry requires a fresh running-build report; no firmware was dispatched');
+      }else builds=await this.selectedBuilds(this.job,password,plan,images,data.devices,readyBudget.deadline);
       for(const d of this.job.devices){const image=images.find(i=>i.kind===d.kind),build=builds.builds.find(b=>b.kind===d.kind&&b.id===d.id);
         if(input.force!==true&&build?.firmwareCode===image.firmwareCode&&build.fingerprint?.toLowerCase()===image.md5.slice(0,16))d.state='skipped';}
       const endpoint=await this.homeServer.start(data.home.ip,password);
@@ -80,14 +98,14 @@ export class HomeFleetUpdater extends FleetUpdater {
   }
   async dispatchHome(device,image,endpoint){
     this.checkStop();this.checkOpen();
-    const data=await this.snapshot();
+    const data=await this.readinessSnapshot({deadline:this.now()+30000,samples:0},[device.kind+':'+device.id]);
     if(data.hostPlayer!==this.job.hostPlayer||data.mainPlayer!==this.job.hostPlayer||data.mainTerm!==this.job.term||data.testMode!==false||
        data.meta?.gameEnded===false||data.devices.some(d=>d.kind==='gun'&&d.online&&d.playing))throw new ConnectionError('SOURCE_CHANGED','Main/game changed before home dispatch');
     const observed=data.devices.find(d=>d.kind===device.kind&&d.id===device.id);
     device.mainMemoryBefore={heap:Number.isInteger(data.heap)?data.heap:null,maxBlock:null,monitorBytes:null};
     if(!observed?.online||observed.statusFresh===false||observed.firmwareCode<413||observed.controlReady===false&&!(device.kind==='gun'&&device.id===this.job.hostPlayer))
       throw new ConnectionError('HOME_OTA_OFFLINE','Selected home receiver is no longer ready');
-    do{device.token=randomInt(1,0x1000000);}while(device.token===observed.lastFlashToken||this.homeServer.jobs.has(device.token));
+    do{device.token=randomInt(1,0x1000000);}while(device.token===observed.lastFlashToken||device.kind==='gun'&&device.id===this.job.hostPlayer&&device.token===data.lastFlashToken||this.homeServer.jobs.has(device.token));
     device.state='preparing';device.expectedFirmware=image.firmwareCode;
     const transfer=this.homeServer.add({kind:device.kind,id:device.id,token:device.token,main:this.job.hostPlayer,term:this.job.term},image);
     await this.persistHome(); // Durable intent before any radio dispatch; never resume automatically.
@@ -107,8 +125,8 @@ export class HomeFleetUpdater extends FleetUpdater {
       device.mainMemoryRejection=rejected.memory;
       if(attempt===59||this.now()>=dispatchDeadline)break;
       await this.wait(Math.min(500,dispatchDeadline-this.now()));this.checkStop();this.checkOpen();
-      const scopeReply=await this.request({},'/api/relay?scope=1');let scope;try{scope=JSON.parse(scopeReply.text);}catch{}
-      if(scopeReply.status!==200||scope?.mainPlayer!==this.job.hostPlayer||scope.mainTerm!==this.job.term){
+      const scope=await this.readScope();
+      if(scope.mainPlayer!==this.job.hostPlayer||scope.mainTerm!==this.job.term){
         transfer.state='cancelled';throw new ConnectionError('SOURCE_CHANGED','Main scope could not be verified after a RAM rejection; no dispatch repeated');
       }
     }
@@ -181,12 +199,7 @@ export class HomeFleetUpdater extends FleetUpdater {
       if(main){
         this.checkStop();const image=images.find(i=>i.kind==='gun'),transfer=await this.dispatchHome(main,image,endpoint);
         this.job.index=this.job.devices.indexOf(main);this.job.state='uploading';await this.waitHome(main,image,transfer);
-        const data=await this.snapshot(),self=data.devices.find(d=>d.kind==='gun'&&d.id===main.id),report=await this.readRelay();
-        if(data.hostPlayer!==main.id||data.mainPlayer!==main.id||data.mainTerm!==this.job.term||!self?.online||self.statusFresh===false||
-           self.firmwareCode!==image.firmwareCode||data.lastFlashToken!==main.token||report.runningImage?.md5!==image.md5||report.runningImage?.size!==image.bytes.length||
-           report.homeOtaV1!==true||!report.memory||report.memory.heap<12422||report.memory.maxBlock<6166)
-          throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main needs exact image/reboot and fresh full feed with memory reserve');
-        main.mainMemoryAfter={...report.memory};await this.onVerifiedMain(data);main.state='complete';
+        await this.verifyMainRecovery(main,image);main.state='complete';
       }
       this.job.state=this.stopRequested?'cancelled':'complete';
     }catch(error){
@@ -198,8 +211,32 @@ export class HomeFleetUpdater extends FleetUpdater {
       try{await this.persistHome();}finally{await this.homeServer.close();this.password='';}
     }
   }
+  async verifyMainRecovery(main,image){
+    const deadline=this.now()+30000;let lastError;
+    try{
+      for(let attempt=0;attempt<60&&this.now()<deadline;++attempt){
+        try{
+          const proof=await this.homeStatus(main);
+          if(proof.state!==5||!proof.online||proof.firmwareCode!==image.firmwareCode||proof.lastFlashToken!==main.token)
+            throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main reboot/job proof changed');
+          const data=await this.snapshot(deadline,1),report=await this.readUpdateInfo(),self=data.devices.find(d=>d.kind==='gun'&&d.id===main.id);
+          if(data.hostPlayer!==main.id||data.mainPlayer!==main.id||data.mainTerm!==this.job.term||report.mainPlayer!==main.id||report.mainTerm!==this.job.term)
+            throw new ConnectionError('SOURCE_CHANGED','Main changed during recovery');
+          if(!self?.online||self.statusFresh===false||self.firmwareCode!==image.firmwareCode||data.lastFlashToken!==main.token||
+             report.runningImage?.md5!==image.md5||report.runningImage?.size!==image.bytes.length)
+            throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main needs exact image/reboot and fresh full feed');
+          if(report.memory.heap>=12422&&report.memory.maxBlock>=6166){main.mainMemoryAfter={...report.memory};await this.onVerifiedMain(data);return;}
+        }catch(error){
+          if(!['HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE','CONNECTION_REFUSED','UPDATE_REPORTS_TIMEOUT'].includes(error.code))throw error;
+          lastError=error;
+        }
+        this.job.waitReason='Waiting for Main RAM and fresh full monitoring';
+        await this.wait(Math.min(500,Math.max(0,deadline-this.now())));this.checkOpen();
+      }
+      throw new ConnectionError('MAIN_MEMORY_LOW','Main recovery RAM did not settle within30 seconds; no firmware was repeated'+(lastError?': '+lastError.message:''));
+    }finally{delete this.job.waitReason;}
+  }
   async stop(scope={}){
-    if(this.job?.transport!=='home')return super.stop(scope);
     if(!this.active())return this.status();
     if(scope.expectedHostPlayer!==this.job.hostPlayer||scope.expectedMainTerm!==this.job.term||scope.expectedJobId!==this.job.jobId)
       throw new ConnectionError('SOURCE_CHANGED','A different batch is active; nothing cancelled');

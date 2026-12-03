@@ -45,7 +45,7 @@ struct Console {
   ArenaSettings arena;GameDescriptor42 descriptor42;StartJob44 startJob44;uint16_t startRejected44=0;MainRole role;Fleet fleet;ReportState47 reporting47;LowPowerState410 power410;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady41=false;
   SetupState43 setup43;uint8_t setupMain43=0;uint32_t setupGeneration43=0;
   bool(*mainChangeBlocked410)()=nullptr;
-  struct{bool busy()const{return false;}}cache;uint32_t relayToken=0;uint8_t relayState=0;
+  bool updateBusy()const{return false;}
   struct{struct{uint8_t remaining=0;}items[15];}commands;
   int queued=0;Packet lastPacket;
   Console(){role.id=1;role.generation=7;}

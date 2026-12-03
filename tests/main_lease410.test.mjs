@@ -83,7 +83,7 @@ test('new Main ownership is gated at boot and every explicit path refuses active
   assert.match(gun,/fieldConsole\.mainChangeBlocked410=\[\]\(\)\{return mainFrozen410\(millis\(\)\);\}/);
   const runtime=readFileSync('gun/runtime41.h','utf8'),selected=runtime.slice(runtime.indexOf('if(c.operation==SelectMain49&&c.target==player)'),runtime.indexOf('// Sound controls'));
   assert.ok(selected.indexOf('mainChangeBlocked410()')<selected.indexOf('fieldConsole.role.claim(player)'));
-  assert.match(target,/connection\.reservedForRound\(\)\|\|updateMode\.pending\|\|relayReceiver\.active/);
+  assert.match(target,/connection\.reservedForRound\(\)\|\|updateMode\.pending\|\|homeReceiver\.active/);
   assert.match(readFileSync('gun/runtime41.h','utf8'),/case 4:\{if\(fieldConsole\.role\.id!=player\|\|mainLease410\.selfReady/);
   const role=readFileSync('lib/LaserGame/main_role.h','utf8');assert.match(role,/Runtime only; fits existing padding/);
 });
@@ -106,7 +106,7 @@ struct Context{
  struct{bool busy()const{return false;}}cache;
  struct{bool anyPlaying(uint32_t)const{return false;}}fleet;
  struct{bool ended=false;bool valid()const{return false;}}descriptor42;
- bool relayBusy()const{return false;}Result apiError(int status,const char* text){return {status,text};}
+ bool updateBusy()const{return false;}Result apiError(int status,const char* text){return {status,text};}
  Result invoke(){
   struct{const char* path="/api/session";}request;
   struct{const char* get(const char*)const{return "main";}}fields;

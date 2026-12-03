@@ -9,11 +9,11 @@ test('gun ADC reads remain behind the Wi-Fi-safe blue-button sampler',()=>{
   assert.match(source,/state = blueButtonPressed\(\)/);
   assert.match(source,/Serial\.setRxBufferSize\(1024\)/);
 });
-test('flash cache initialization runs in the serviced loop, not a TCP callback',()=>{
-  const cache=readFileSync(new URL('../lib/LaserGame/image_cache.h',import.meta.url),'utf8');
+test('direct OTA keeps serviced journal writes and never formats storage or streams images on Main',()=>{
+  const console=readFileSync(new URL('../lib/LaserGame/console.h',import.meta.url),'utf8');
   const gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
-  assert.match(cache,/void service\(\)/);assert.doesNotMatch(cache,/\byield\(\)/);
-  assert.match(gun,/fieldConsole\.cache\.service\(\)/);
+  assert.match(console,/setAutoFormat\(false\)/);assert.doesNotMatch(console,/LittleFS\.format|ImageCache|RelayImageResponse/);
+  assert.doesNotMatch(console,/server\.on\("\/api\/(image|chunk|blob|dispatch|firmware)"/);
   assert.match(gun,/fieldConsole\.serviceHttpWrites\(\)/);
 });
 test('AP-host guns use station ESP-NOW identity and pairing keeps shot audio',()=>{
