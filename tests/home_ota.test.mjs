@@ -81,11 +81,11 @@ test('home Stop is batch-scoped and never closes an already dispatched image ser
   await updater.stop({expectedHostPlayer:9,expectedMainTerm:7,expectedJobId:10});assert.equal(updater.stopRequested,true);assert.equal(updater.job.state,'uploading');
 });
 
-function updaterFixture({lostReply=false,failedId=0}={}){
+function updaterFixture({lostReply=false,failedId=0,testMode=false}={}){
   const bytes=Buffer.alloc(4096,42);bytes[0]=0xe9;const md5=createHash('md5').update(bytes).digest('hex'),sha256=createHash('sha256').update(bytes).digest('hex');
   const devices=[{kind:'gun',id:9},...[1,2,3,4].map(id=>({kind:'target',id}))].map(d=>({...d,online:true,statusFresh:true,protocol:5,firmwareCode:413,updateReady:true,sharedUpdateReady:true,controlReady:true,lastFlashToken:1,playing:0}));
   const records=new Map(),calls=[],image=kind=>({kind,path:kind,bytes:bytes.length,firmwareCode:413,md5,sha256,homeOtaV1:true,buildIdentity:true});
-  const snapshot=()=>({hostPlayer:9,mainPlayer:9,mainTerm:7,testMode:false,home:{connected:true,ip:'192.168.1.99'},devices:devices.map(d=>({...d,lastFlashToken:[...records.values()].find(r=>r.kind===d.kind&&r.id===d.id)?.token??1})),lastFlashToken:[...records.values()].find(r=>r.kind==='gun')?.token??1});
+  const snapshot=()=>({hostPlayer:9,mainPlayer:9,mainTerm:7,testMode,home:{connected:true,ip:'192.168.1.99'},devices:devices.map(d=>({...d,lastFlashToken:[...records.values()].find(r=>r.kind===d.kind&&r.id===d.id)?.token??1})),lastFlashToken:[...records.values()].find(r=>r.kind==='gun')?.token??1});
   const homeServer={jobs:new Map(),closed:false,async start(){return {address:'192.168.1.8',port:8767};},add(job,selected){const t={job,image:selected,state:'waiting',sent:0};this.jobs.set(job.token,t);return t;},async close(){this.closed=true;}};
   const u=new HomeFleetUpdater({homeServer,image,read:()=>bytes,request:async(_config,path,options={})=>{
     if(path==='/api/devices')return {status:200,text:JSON.stringify(snapshot())};
@@ -121,4 +121,6 @@ test('parallel failure settles its wave and never dispatches another wave or Mai
 test('direct preflight rejects stale Main scope and active testing before opening a server/dispatch',async()=>{
   const {u,calls,homeServer}=updaterFixture();await assert.rejects(u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:8,keys:['target:1']}),/exact current Main/);
   assert.equal(calls.length,0);assert.equal(homeServer.jobs.size,0);
+  const testing=updaterFixture({testMode:true});await assert.rejects(testing.u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']}),/Stop independent testing/);
+  assert.equal(testing.calls.length,0);
 });

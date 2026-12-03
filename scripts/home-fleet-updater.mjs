@@ -139,12 +139,15 @@ export class HomeFleetUpdater extends FleetUpdater {
         const data=await this.snapshot(),self=data.devices.find(d=>d.kind==='gun'&&d.id===main.id),report=await this.readRelay();
         if(data.hostPlayer!==main.id||data.mainPlayer!==main.id||data.mainTerm!==this.job.term||!self?.online||self.statusFresh===false||
            self.firmwareCode!==image.firmwareCode||data.lastFlashToken!==main.token||report.runningImage?.md5!==image.md5||report.runningImage?.size!==image.bytes.length||
-           !report.memory||report.memory.heap<12422||report.memory.maxBlock<6166)
+           report.homeOtaV1!==true||!report.memory||report.memory.heap<12422||report.memory.maxBlock<6166)
           throw new ConnectionError('MAIN_RECOVERY_UNVERIFIED','Main needs exact image/reboot and fresh full feed with memory reserve');
         await this.onVerifiedMain(data);main.state='complete';
       }
       this.job.state=this.stopRequested?'cancelled':'complete';
-    }catch(error){this.job.state=error.code==='OTA_STOPPED'?'cancelled':'failed';this.job.error=error.message;}
+    }catch(error){
+      this.job.state=error.code==='OTA_STOPPED'?'cancelled':'failed';this.job.error=error.message;
+      for(const d of this.job.devices)if(['preparing','waiting','uploading','verifying','restarting'].includes(d.state)){d.state='failed';d.error??=error.message;}
+    }
     finally{
       for(const d of this.job.devices)if(d.state==='queued')d.state='cancelled';
       try{await this.persistHome();}finally{await this.homeServer.close();this.password='';}
