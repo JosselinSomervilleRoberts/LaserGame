@@ -54,6 +54,11 @@ allocation failure occurs before flash and blocks later writes of staged drafts.
 Reentrant journal commits reject. Rule-edit drafts use a separate stack frame.
 Target4.17 also fences scans while sleeping. The preview protocol is optional
 radio-only; existing HTTP team Apply and persistent catalog/history formats remain.
+Selecting the already-current settled Main is a scoped reaffirmation, not a
+handoff: it changes no generation, testing, power or stored data, and re-announces
+the existing owner for two seconds. It rejects active/frozen/unsettled scope.
+Selecting another gun still requires confirmed testing-Off and exact persisted
+profile/terminal-descriptor proof; unknown Off is never bypassed.
 Each uploading device's `progress` is the percentage of image body bytes
 accepted by the laptop's response writes, independent of other parallel pulls.
 It is transfer progress, not flash success; exact reboot/build proof is still

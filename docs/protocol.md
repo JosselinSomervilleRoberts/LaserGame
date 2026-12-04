@@ -40,6 +40,10 @@ that transition. Active-round freezes, bounded180-second OTA holds, stale/immatu
 claims and established-Main competition retain their existing guards. Read-only
 target recovery preserves the mature tag and directly repairs stale authority,
 using the existing three paced claim/154 pairs and five-second cooldown.
+An explicit operator reaffirmation of the already-settled current Main re-arms
+its two-second explicit announcement window without advancing generation or
+writing configuration. This is not a handoff; frozen/unsettled/current-scope
+guards still apply, and a different-Main selection retains the testing-Off barrier.
 
 Optional171 request/172 reply are exact16-byte RAM-only team previews: RGB24 plus
 operation8 in value, nonzero sequence16 in session, full pairing token32 in term,
