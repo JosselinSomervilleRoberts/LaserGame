@@ -59,6 +59,10 @@ handoff: it changes no generation, testing, power or stored data, and re-announc
 the existing owner for two seconds. It rejects active/frozen/unsettled scope.
 Selecting another gun still requires confirmed testing-Off and exact persisted
 profile/terminal-descriptor proof; unknown Off is never bypassed.
+Packed Stop retains its request-owned response while accepted gun-control retries
+drain in the serviced loop, within the original three-second admission deadline.
+It then executes once; changed Main/match scope rejects without cancelling the
+accepted controls. Follower APIs use the same queue and original caller identity.
 Each uploading device's `progress` is the percentage of image body bytes
 accepted by the laptop's response writes, independent of other parallel pulls.
 It is transfer progress, not flash success; exact reboot/build proof is still
