@@ -155,6 +155,7 @@ uint8_t settingsPeer = 0, settingsMain = 0;
 uint32_t settingsTerm = 0, settingsBootAt = 0, settingsRequestAt = 0;
 bool settingsSending = false, settingsReady = false;
 bool teamConfirmationPending = false;
+uint8_t teamConfirmationTeam = 0;
 uint32_t teamConfirmationAt = 0;
 uint32_t settingsPullAt = 0, settingsPullRetry = 0;
 uint8_t settingsPullPeer = 0, settingsPullKind = 0;
@@ -246,6 +247,7 @@ bool confirmTeam41(uint8_t team) {
   if (!length || !fieldConsole.beginLocalCommand(bytes, length, millis())) return false;
   // Keep the selection open until Main's authoritative echo is persisted.
   teamConfirmationPending = true;
+  teamConfirmationTeam = team;
   teamConfirmationAt = millis();
   return true;
 }
@@ -477,9 +479,12 @@ void serviceSettings(uint32_t now) {
   }
   settingsReceiver.tick(now);
   if (teamConfirmationPending &&
-      (equipeChosen || lasergame::elapsed(now, teamConfirmationAt, 3000))) {
+      ((equipeChosen && teamId==teamConfirmationTeam) || lasergame::elapsed(now, teamConfirmationAt, 3000))) {
     teamConfirmationPending = false;
-    if (!equipeChosen) showError("Team timeout", "Try selection");
+    if (!equipeChosen || teamId!=teamConfirmationTeam) {
+      display.teamPending=false;
+      showError("Team timeout", "Try selection");
+    }
   }
   if (fieldConsole.updateBusy()) return;
   if (settingsSending) {
@@ -661,6 +666,49 @@ bool resetGunState(uint8_t color,uint32_t ticket){
   fieldConsole.role.dirty=false;fieldConsole.lowPowerState.decode(power);fieldConsole.powerExpected=fieldConsole.lowPowerState.value();
   fieldConsole.testController.mode.state.decode20(test);fieldConsole.testController.mode.stop();light_on=true;gunPowerHardware();return true;
 }
+// Keep the complete profile draft off Start/Stop and other command call stacks.
+// These operations still journal the same validated candidate before publishing it.
+__attribute__((noinline)) lasergame::CommandResult handleArenaCommand(
+    const lasergame::ControlView& c, uint32_t now) {
+  using namespace lasergame;
+  ArenaSettings next = fieldConsole.arena;
+  if (c.operation == ResetRules) {
+    if (c.expectedRevision != next.rulesRevision())
+      return {409, AckConflict, next.rulesRevision()};
+    if ((fieldConsole.fleet.anyPlaying(now) ||
+         (fieldConsole.gameDescriptor.valid() && !fieldConsole.gameDescriptor.ended)) &&
+        next.defaults().mode != next.rules().mode)
+      return {409, AckBusy, 0};
+    if (!next.restoreDefaults() || !saveArena(next)) return {500, AckStorage, 0};
+    return {200, AckOk, next.rulesRevision()};
+  }
+  const auto kind = c.operation == RenamePlayer   ? NamesDataset
+                    : c.operation == EditTeam     ? TeamsDataset
+                    : c.operation == SaveDefaults ? DefaultsDataset
+                                                    : RulesDataset;
+  if (c.expectedRevision != next.revision(kind)) return {409, AckConflict, next.revision(kind)};
+  bool valid = false;
+  if (c.operation == RenamePlayer)
+    valid = validNameField(c.payload) &&
+            next.setPlayerName(c.target, reinterpret_cast<const char*>(c.payload));
+  else if (c.operation == EditTeam) {
+    TeamRecord team;
+    memcpy(&team, c.payload, 12);
+    valid = next.setTeam(c.target, team);
+  } else {
+    GameRules rules;
+    valid = decodeRules(c.payload, c.size, rules);
+    if (valid && c.operation == EditRules &&
+        (fieldConsole.fleet.anyPlaying(now) ||
+         (fieldConsole.gameDescriptor.valid() && !fieldConsole.gameDescriptor.ended)) &&
+        rules.mode != next.rules().mode)
+      return {409, AckBusy, 0};
+    valid = valid && (c.operation == SaveDefaults ? next.setDefaults(rules) : next.setRules(rules));
+  }
+  if (!valid) return {400, AckInvalid, 0};
+  if (!saveArena(next)) return {500, AckStorage, 0};
+  return {200, AckOk, next.revision(kind)};
+}
 lasergame::CommandResult handleCommand(const lasergame::ControlView& c) {
   using namespace lasergame;
   const uint32_t now = millis();
@@ -720,47 +768,9 @@ lasergame::CommandResult handleCommand(const lasergame::ControlView& c) {
   if (setupJob.state.busy && (c.operation == AssignTeam || c.operation == EditTeam ||
                                 c.operation == PlayerAction || c.operation == MatchAction))
     return {409, AckBusy, 0};
-  ArenaSettings next = fieldConsole.arena;
-  if (c.operation == ResetRules) {
-    if (c.expectedRevision != next.rulesRevision())
-      return {409, AckConflict, next.rulesRevision()};
-    if ((fieldConsole.fleet.anyPlaying(now) ||
-         (fieldConsole.gameDescriptor.valid() && !fieldConsole.gameDescriptor.ended)) &&
-        next.defaults().mode != next.rules().mode)
-      return {409, AckBusy, 0};
-    if (!next.restoreDefaults() || !saveArena(next)) return {500, AckStorage, 0};
-    return {200, AckOk, next.rulesRevision()};
-  }
-  if (c.operation == RenamePlayer || c.operation == EditTeam || c.operation == EditRules ||
-      c.operation == SaveDefaults) {
-    const auto kind = c.operation == RenamePlayer   ? NamesDataset
-                      : c.operation == EditTeam     ? TeamsDataset
-                      : c.operation == SaveDefaults ? DefaultsDataset
-                                                      : RulesDataset;
-    if (c.expectedRevision != next.revision(kind)) return {409, AckConflict, next.revision(kind)};
-    bool valid = false;
-    if (c.operation == RenamePlayer)
-      valid = validNameField(c.payload) &&
-              next.setPlayerName(c.target, reinterpret_cast<const char*>(c.payload));
-    else if (c.operation == EditTeam) {
-      TeamRecord team;
-      memcpy(&team, c.payload, 12);
-      valid = next.setTeam(c.target, team);
-    } else {
-      GameRules rules;
-      valid = decodeRules(c.payload, c.size, rules);
-      if (valid && c.operation == EditRules &&
-          (fieldConsole.fleet.anyPlaying(now) ||
-           (fieldConsole.gameDescriptor.valid() && !fieldConsole.gameDescriptor.ended)) &&
-          rules.mode != next.rules().mode)
-        return {409, AckBusy, 0};
-      valid =
-          valid && (c.operation == SaveDefaults ? next.setDefaults(rules) : next.setRules(rules));
-    }
-    if (!valid) return {400, AckInvalid, 0};
-    if (!saveArena(next)) return {500, AckStorage, 0};
-    return {200, AckOk, next.revision(kind)};
-  }
+  if (c.operation == ResetRules || c.operation == RenamePlayer || c.operation == EditTeam ||
+      c.operation == EditRules || c.operation == SaveDefaults)
+    return handleArenaCommand(c, now);
   if (c.operation == AssignTeam) {
     return assignTeamCommand(c);
   }

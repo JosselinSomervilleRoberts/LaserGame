@@ -9,7 +9,7 @@ test('actual runtime settings/team/extension and packed commands persist before 
   const runtime=readFileSync(new URL('../gun/runtime_services.h',import.meta.url),'utf8'),gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const setupRuntime=readFileSync(new URL('../gun/runtime_teams.h',import.meta.url),'utf8');
   const globals=runtime.slice(runtime.indexOf('lasergame::SettingsReceiver'),runtime.indexOf('const char* playerName41'));
-  const methods=['bool saveArena(','bool setLocalTeam(','bool loadExtension(','void observeSettings(','bool reconcileRuleMode(','void serviceSettings(','bool setVolume(','lasergame::CommandResult handleCommand('].map(m=>block(runtime,m)).join('\n');
+  const methods=['bool saveArena(','bool setLocalTeam(','bool loadExtension(','void observeSettings(','bool reconcileRuleMode(','void serviceSettings(','bool setVolume(','lasergame::CommandResult handleArenaCommand(','lasergame::CommandResult handleCommand('].map(m=>block(runtime,m)).join('\n');
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_runtime41',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:String.raw`
@@ -32,6 +32,7 @@ test('actual runtime settings/team/extension and packed commands persist before 
 #include "game_validation.h"
 #include "start_job.h"
 #include "audio_volume.h"
+#include "display_state.h"
 #define F(value) value
 using namespace lasergame;
 using std::min;
@@ -62,6 +63,7 @@ uint32_t descriptorRequestAt=0;
 uint8_t minimumClockEpoch=0;
 bool setGlobalAdmin(bool,bool){return true;}bool setPlayerAdmin(uint8_t,uint8_t,uint32_t){return true;}void publishAdmin(){}
 SoundTracks soundTracks;SoundEvents soundQueue;
+DisplayState display;
 ReportSchedule<16> reports;
 void publish(const Packet& packet){assert(packet.idMessage>=NamesRevision&&packet.idMessage<=RuleRevision);++publishCalls;}
 uint8_t volume=22;
@@ -80,7 +82,7 @@ ${block(gun,'void persistScores(')}
 ${methods}
 ${setupRuntime.replace('#pragma once','')}
 void promote(bool extensionAbsent){const bool importedOwner=admin;${block(gun,'if (extensionAbsent && importedOwner)')}}
-void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger=ScoreLedger();roundClock=EpochClock();gameState=RuntimeState();setupJournal=SetupJournal();setupJob=TeamSetup();policyMigration=profileMigration=legacyActiveStopped=false;setupFinishedPersist=true;fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady=true;settingsSending=false;settingsPeer=0;settingsReceiver=SettingsReceiver();}
+void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger=ScoreLedger();roundClock=EpochClock();gameState=RuntimeState();setupJournal=SetupJournal();setupJob=TeamSetup();policyMigration=profileMigration=legacyActiveStopped=false;setupFinishedPersist=true;fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady=true;settingsSending=false;settingsPeer=0;settingsReceiver=SettingsReceiver();teamConfirmationPending=false;display=DisplayState();}
 ControlView control(uint8_t operation,uint8_t target,uint32_t revision,const uint8_t* payload,size_t size){static uint8_t bytes[148];const size_t count=encodeControl48(bytes,sizeof(bytes),55,operation,target,revision,payload,size,1,7);ControlView view;assert(count&&decodeControl48(bytes,count,view));return view;}
 void configure(uint8_t id,uint8_t team){fieldConsole.fleet.receive(gunMac(id),Packet(Telemetry,0x300|(uint32_t(team)<<13)),millis());auto* d=fieldConsole.fleet.find(gunMac(id));d->firmware=408;d->gun().hasAction=true;d->gun().actionAt=millis();d->gun().actionFlags=ActionKnown|ActionTeamConfirmed;d->gun().adminRevision=1;d->gun().teamsRevision=fieldConsole.arena.teamsRevision();d->mainPlayer=1;d->mainGeneration=7;d->capabilitiesAt=millis();d->onlineSince=millis()-2000;}
 int main(){
@@ -122,6 +124,12 @@ int main(){
     if(success){const int count=commits;for(uint32_t tick=10500;tick<11000;++tick){Packet packet;if(sender.next(tick,packet))observeSettings({gunMac(1),packet},tick);}assert(commits==count);}
   }
   reset();settingsMain=settingsTerm=0;for(uint32_t tick=10000;tick<14000;tick+=100)serviceSettings(tick);assert(commits==0); // Heartbeats and empty sync never write storage.
+  reset();equipeChosen=true;teamId=2;display.requestTeam(2,10000,true);display.teamDraft=3;display.teamPending=true;
+  teamConfirmationPending=true;teamConfirmationTeam=3;teamConfirmationAt=10000;
+  serviceSettings(10001);assert(teamConfirmationPending&&display.teamPending&&commits==0&&errors==0);
+  teamId=3;serviceSettings(10002);assert(!teamConfirmationPending&&commits==0&&errors==0);
+  reset();equipeChosen=true;teamId=2;display.teamPending=true;teamConfirmationPending=true;teamConfirmationTeam=3;teamConfirmationAt=10000;
+  serviceSettings(13000);assert(!teamConfirmationPending&&!display.teamPending&&errors==1&&commits==0);
   for(bool known:{false,true}){
     reset();GameDescriptor terminal;terminal.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|5;terminal.match=7;terminal.participants=3;terminal.ended=true;
     const uint32_t proof=mainHandoffProof(known?terminal:GameDescriptor(),fieldConsole.arena);
