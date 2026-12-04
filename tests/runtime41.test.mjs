@@ -45,7 +45,7 @@ struct Result{uint16_t status=202;};
 struct Console {
   ArenaSettings arena;GameDescriptor gameDescriptor;StartJob startJob;uint16_t startRejected=0;MainRole role;Fleet fleet;ReportState reporting;LowPowerState lowPowerState;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady=false;
   SetupState setupState;uint8_t setupMain=0;uint32_t setupGeneration=0;
-  bool(*mainChangeBlocked)()=nullptr;
+  bool(*mainChangeBlocked)()=nullptr;bool mainOwnershipReady=true;
   bool updateBusy()const{return false;}
   struct{struct{uint8_t remaining=0;}items[15];}commands;
   int queued=0;Packet lastPacket;
@@ -138,7 +138,17 @@ int main(){
   }
   reset();player=2;fieldConsole.mainChangeBlocked=[](){return true;};const auto pinnedRole=fieldConsole.role;
   auto fenced=handleCommand(control(SelectMain,2,mainHandoffProof(GameDescriptor(),fieldConsole.arena),nullptr,0));assert(fenced.status==409&&fenced.code==AckBusy&&commits==0&&fieldConsole.role.id==pinnedRole.id&&fieldConsole.role.generation==pinnedRole.generation&&radio.sent.empty());
-  reset();const uint32_t emptyProof=mainHandoffProof(GameDescriptor(),fieldConsole.arena);auto noop=handleCommand(control(SelectMain,1,emptyProof,nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);
+  reset();const uint32_t emptyProof=mainHandoffProof(GameDescriptor(),fieldConsole.arena);const auto unmodified=EEPROM;
+  fieldConsole.lowPowerState.on=true;auto noop=handleCommand(control(SelectMain,1,emptyProof,nullptr,0));
+  assert(noop.status==200&&noop.revision==7&&commits==0&&fieldConsole.role.explicitClaim&&!fieldConsole.role.dirty&&fieldConsole.lowPowerState.on);
+  assert(!memcmp(unmodified.data,EEPROM.data,sizeof(EEPROM.data)));
+  for(unsigned blocked=0;blocked<3;++blocked){reset();
+    if(blocked==0)fieldConsole.mainOwnershipReady=false;
+    if(blocked==1)fieldConsole.role.dirty=true;
+    if(blocked==2)fieldConsole.mainChangeBlocked=[](){return true;};
+    const auto rejected=handleCommand(control(SelectMain,1,0,nullptr,0));
+    assert(rejected.status==409&&rejected.code==AckBusy&&!fieldConsole.role.explicitClaim&&commits==0&&fieldConsole.role.generation==7);
+  }
   reset();GameDescriptor historical;historical.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|6;historical.match=8;historical.participants=3;historical.ended=true;
   auto sourceDescriptor=historical;sourceDescriptor.id--;const auto knownProof=mainHandoffProof(sourceDescriptor,fieldConsole.arena),unknownProof=mainHandoffProof(GameDescriptor(),fieldConsole.arena);fieldConsole.gameDescriptor=historical;player=2;admin=false;
   player=1;noop=handleCommand(control(SelectMain,1,mainHandoffProof(historical,fieldConsole.arena),nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);player=2;

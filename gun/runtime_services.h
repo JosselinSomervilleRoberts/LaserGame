@@ -728,7 +728,11 @@ lasergame::CommandResult handleCommand(const lasergame::ControlView& c) {
     if(c.size)return {400,AckInvalid,0};
     if(fieldConsole.mainChangeBlocked&&fieldConsole.mainChangeBlocked())return {409,AckBusy,0};
     if(started||fieldConsole.fleet.anyPlaying(now)||(fieldConsole.gameDescriptor.valid()&&!fieldConsole.gameDescriptor.ended)||setupJob.state.busy||fieldConsole.startJob.active())return {409,AckBusy,0};
-    if(fieldConsole.role.id==player)return {200,AckOk,fieldConsole.role.generation};
+    if(fieldConsole.role.id==player){
+      if(!fieldConsole.mainOwnershipReady||fieldConsole.role.dirty)return {409,AckBusy,0};
+      fieldConsole.role.explicitClaim=true;
+      return {200,AckOk,fieldConsole.role.generation};
+    }
     const auto& descriptor=fieldConsole.gameDescriptor;
     if(!mainHandoffProofMatches(c.expectedRevision,descriptor,fieldConsole.arena))return {409,AckConflict,0};
     const MainRole previous=fieldConsole.role;if(!fieldConsole.role.claim(player))return {409,AckConflict,0};

@@ -55,7 +55,7 @@ class MainLease {
   void committed(uint8_t self,const MainRole& role,uint32_t now,bool forced=false){
     maximum=maximum<role.generation?role.generation:maximum;
     if(role.id==self){
-      if(!(flags&Active)||owner!=self)started=now;
+      if(!(flags&Active)||owner!=self||forced)started=now;
       owner=self;term=role.generation;seen=now;flags=Active|Seen|(forced?Explicit:0);copies=0;
     }else{owner=role.id;term=role.generation;flags&=~uint8_t(Active|Probe|Explicit);}
   }

@@ -232,6 +232,15 @@ class Console {
       commandIssued = true;
       return;
     }
+    if(command.operation==SelectMain&&command.target==selfId&&role.id==selfId){
+      // Reaffirming this settled Main changes no authority, testing or power.
+      // It must not trigger the different-Main handoff's compulsory Off job.
+      if((mainChangeBlocked&&mainChangeBlocked())||fleet.anyPlaying(now)||
+         (gameDescriptor.valid()&&!gameDescriptor.ended)||startJob.active()||setupBusy()){
+        finishCommand({409,AckBusy,0},now);return;
+      }
+      finishCommand(executeCommand(selfId,commandBytes,commandSize,now),now);return;
+    }
     if(command.operation==TestMode){
       if(command.expectedRevision){finishCommand({409,AckConflict,0},now);return;}
       const uint8_t flags=command.payload[0]?uint8_t(testFlags(arena.rules(),true)|kTestWake):0;

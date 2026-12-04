@@ -22,6 +22,19 @@ void seed(MainLease& lease,MainRole& role,bool hold=false){
 }
 int main(){
   {
+    auto role=initial();role.id=3;role.generation=46;MainLease lease;lease.begin(role,0);lease.committed(3,role,0);
+    assert(!(lease.session(3,role,60000,false)&kMainExplicit));
+    role.explicitClaim=true;assert(lease.tick(3,role,60000,true)==MainLease::None&&role.explicitClaim);
+    assert(lease.tick(3,role,60001,false)==MainLease::Activate&&role.id==3&&role.generation==46&&!role.dirty&&!role.explicitClaim);
+    assert((lease.session(3,role,60001,false)&(kMainMature|kMainExplicit))==(kMainMature|kMainExplicit));
+    assert(!(lease.session(3,role,62001,false)&kMainExplicit));
+    // An explicit current-Main reaffirmation is a real +1 claim for a target
+    // still held on old Main9/gen45; it never raises our own generation.
+    auto old=initial();MainLease follower;seed(follower,old,true);
+    assert(follower.claim(gunMac(3),claim(3,46,lease.session(3,role,60001,false)),0,old,60001,false)==MainLease::Follow);
+    assert(old.id==3&&old.generation==46);
+  }
+  {
     auto role=initial();MainLease lease;seed(lease,role);
     assert(lease.claim(gunMac(3),claim(3,46),0,role,60001,false)==MainLease::Follow);
     assert(role.id==3&&role.generation==46&&role.dirty);

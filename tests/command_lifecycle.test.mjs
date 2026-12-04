@@ -96,6 +96,7 @@ ${publicMethods}
 ${privateMethods.replaceAll('private:','public:')}
 };
 uint32_t calls[10]={};uint8_t executingSelf=9;std::function<void()> callbackHook;
+unsigned reaffirmCalls=0;
 CommandResult apply(const ControlView& command){
   if(command.operation==TestSound||command.operation==EditSoundMap)assert(command.target==executingSelf);
   ++calls[executingSelf];if(callbackHook)callbackHook();return {202,AckOk,0x80000001};
@@ -238,6 +239,20 @@ int main(){
     assert(main.handoffDescriptor&&!request.status);for(uint32_t tick:{0u,25u,50u,75u})main.serviceCommand(tick);assert(radio.sent.size()==4&&radio.sent[0].packet.idMessage==DescriptorBegin&&radio.sent[3].packet.idMessage==DescriptorCommit);
     if(profileChanged){assert(main.arena.setPlayerName(1,"CHANGE"));main.serviceCommand(80);assert(request.status==409);}
     else{Packet ack(DescriptorAck,uint32_t(main.gameDescriptor.id));ack.term=57;ack.inSession(7);main.observeCommand({gunMac(5),ack},80);assert(!main.handoffDescriptor&&controlRead32(main.commandBytes+12)==mainHandoffProof(main.gameDescriptor,main.arena));}
+  }
+  for(unsigned blocked=0;blocked<4;++blocked){
+    Context main;Radio radio;main.commandRadio(radio);clockNow=0;
+    main.fleet.target.firmware=416;main.fleet.target.capabilities=16;main.fleet.testKnownMask=0;
+    main.lowPowerState.on=true;main.testController.mode.state.ticket=258;
+    main.commandHandler=[](const ControlView& c){assert(c.operation==SelectMain&&c.target==9);++reaffirmCalls;return CommandResult{200,AckOk,57};};
+    if(blocked==1)main.mainChangeBlocked=[](){return true;};
+    if(blocked==2)main.mainOwnershipReady=false;
+    size=encodeControl48(bytes,sizeof(bytes),9021+blocked,SelectMain,9,0,nullptr,0,blocked==3?8:9,57);
+    AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand(0);
+    assert(request.status==(blocked?409:200));const auto ack=ackBody(request);
+    if(!blocked){assert(controlRead32(ack.data()+12)==57&&controlRead16(ack.data()+10)==AckOk);}
+    assert(reaffirmCalls==1&&!main.testExit&&!main.handoffDescriptor&&!main.commandPending()&&radio.sent.empty());
+    assert(main.role.id==9&&main.role.generation==57&&main.lowPowerState.on&&main.testController.mode.state.ticket==258&&main.fleet.testKnownMask==0);
   }
   for(bool acknowledged:{false,true}){
     Context main;Radio radio;main.commandRadio(radio);clockNow=0;
