@@ -232,6 +232,20 @@ class Console {
       commandIssued = true;
       return;
     }
+    if(command.operation==MatchAction&&command.size==3&&command.payload[0]==2){
+      const uint16_t match=controlRead16(command.payload+1);
+      const uint16_t current=gameDescriptor.valid()?gameDescriptor.match:fleet.runningMatch(now);
+      if(!match||match!=current){finishCommand({409,AckConflict,0},now);return;}
+      // An applied control may still own its bounded retry copies. Retain
+      // this exact Stop request while the normal loop drains them; do not
+      // cancel accepted controls or invoke/repeat the Stop handler early.
+      commandDeadline=3000;
+      if(elapsed(now,commandStarted,commandDeadline)){finishCommand({504,AckTimeout,0},now);return;}
+      for(uint8_t id=1;id<=kPlayers;++id){
+        if(gameDescriptor.valid()&&!(gameDescriptor.participants&(uint16_t(1)<<(id-1))))continue;
+        if(commands.items[id-1].remaining)return;
+      }
+    }
     if(command.operation==SelectMain&&command.target==selfId&&role.id==selfId){
       // Reaffirming this settled Main changes no authority, testing or power.
       // It must not trigger the different-Main handoff's compulsory Off job.
@@ -370,7 +384,7 @@ class Console {
       commandIssued = true;
       return;
     }
-    finishCommand(executeCommand(selfId, commandBytes, commandSize, now), now);
+    finishCommand(executeCommand(commandForwarded?commandRequester:selfId, commandBytes, commandSize, now), now);
   }
   void commandRadio(Radio& radio) { radioForCommands = &radio; }
   bool beginLocalCommand(const uint8_t* bytes, size_t size, uint32_t now) {
@@ -503,7 +517,8 @@ class Console {
       commandReceiver.cancel();
       return;
     }
-    if (remoteSound(command)||command.operation==ResetDevice||command.operation==LowPower||command.operation==TargetSetup||command.operation==TestMode) {
+    if (remoteSound(command)||command.operation==ResetDevice||command.operation==LowPower||command.operation==TargetSetup||command.operation==TestMode||
+        (command.operation==MatchAction&&command.size==3&&command.payload[0]==2)) {
       commandSize = commandUsed = commandReceiver.size();
       memcpy(commandBytes, commandReceiver.data(), commandSize);
       commandRequest = request;

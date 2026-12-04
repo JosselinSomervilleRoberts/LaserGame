@@ -22,6 +22,7 @@ test('actual Console commands own binary ACKs, fence admission/authority and exe
 #include <string>
 #include <vector>
 #include "command_forward.h"
+#include "commands.h"
 #include "power_policy.h"
 #include "kit_control.h"
 #include "test_mode.h"
@@ -64,7 +65,7 @@ struct Received{Mac from;Packet packet;uint8_t extra[12]={};Received()=default;R
 struct Sent {Mac to;Packet packet;};
 struct Radio {bool ready=true;std::vector<Sent> sent;bool send(const Mac& to,const Packet& packet){sent.push_back({to,packet});return true;}};
 struct Device {bool live=false,power=false,known=false;Mac mac;uint16_t firmware=408;uint8_t capabilities=0;uint32_t status=0,powerRevision=0;struct Gun{uint32_t adminRevision=1,actionAt=0,namesRevision=1,teamsRevision=1,rulesRevision=1,defaultsRevision=1;bool hasAction=true;}data;const Gun& gun()const{return data;}bool statusFresh(uint32_t)const{return live;}bool online(uint32_t)const{return live;}bool readyForMain(uint8_t,uint32_t,uint32_t)const{return live;}bool lowPower()const{return power;}bool lowPowerKnown()const{return known;}bool testMode()const{return false;}void setLowPower(bool on,bool valid=true){power=on;known=valid;}uint32_t powerTicket()const{return powerRevision;}void setPowerTicket(uint32_t n){powerRevision=n;}bool observePower(uint32_t n){if((n>>8)<powerRevision)return false;powerRevision=n>>8;setLowPower(n&1);return true;}};
-struct Fleet {static constexpr uint8_t kCapacity=48;Device devices[48];Device& target=devices[0];uint64_t testKnownMask=UINT64_MAX;bool present=true;Fleet(){target.live=true;}const Device* find(const Mac& mac)const{if(!present)return nullptr;for(const auto& device:devices)if(device.live&&device.mac.valid()&&device.mac==mac)return &device;return &target;}Device* find(const Mac& mac){return const_cast<Device*>(static_cast<const Fleet&>(*this).find(mac));}bool anyPlaying(uint32_t)const{return false;}template<class T>bool capabilitiesFresh(const T&,const Device&,uint32_t)const{return true;}};
+struct Fleet {static constexpr uint8_t kCapacity=48;Device devices[48];Device& target=devices[0];uint64_t testKnownMask=UINT64_MAX;bool present=true;Fleet(){target.live=true;}const Device* find(const Mac& mac)const{if(!present)return nullptr;for(const auto& device:devices)if(device.live&&device.mac.valid()&&device.mac==mac)return &device;return &target;}Device* find(const Mac& mac){return const_cast<Device*>(static_cast<const Fleet&>(*this).find(mac));}bool anyPlaying(uint32_t)const{return false;}uint16_t runningMatch(uint32_t)const{return 0;}template<class T>bool capabilitiesFresh(const T&,const Device&,uint32_t)const{return true;}};
 uint32_t clockNow=0;uint32_t millis(){return clockNow;}
 ${block('struct CommandResult')};
 struct Context {
@@ -75,6 +76,7 @@ struct Context {
   GameDescriptor gameDescriptor;
   Mac host=gunMac(9);LowPowerState lowPowerState;uint64_t powerPending=0;uint32_t powerExpected=0;
   TestModeController testController;bool testExit=false;
+  CommandQueue commands;
   uint8_t powerScopeMain=0;uint32_t powerScopeGeneration=0;
   ${block('bool testExitNeeded(')}
   void serviceTestMode(uint32_t){}
@@ -97,6 +99,13 @@ ${privateMethods.replaceAll('private:','public:')}
 };
 uint32_t calls[10]={};uint8_t executingSelf=9;std::function<void()> callbackHook;
 unsigned reaffirmCalls=0;
+unsigned stopCalls=0;Context* stopping=nullptr;
+CommandResult applyStop(const ControlView& command){
+  assert(command.operation==MatchAction&&command.payload[0]==2&&controlRead16(command.payload+1)==7);
+  assert(!stopping->commands.items[0].remaining);++stopCalls;stopping->gameDescriptor.ended=true;
+  Packet stop(Game,(101u<<8)|0x82);stop.inSession(7);stop.term=57;
+  assert(stopping->commands.add(1,stop,millis(),9));return {202,AckOk,7};
+}
 CommandResult apply(const ControlView& command){
   if(command.operation==TestSound||command.operation==EditSoundMap)assert(command.target==executingSelf);
   ++calls[executingSelf];if(callbackHook)callbackHook();return {202,AckOk,0x80000001};
@@ -253,6 +262,40 @@ int main(){
     if(!blocked){assert(controlRead32(ack.data()+12)==57&&controlRead16(ack.data()+10)==AckOk);}
     assert(reaffirmCalls==1&&!main.testExit&&!main.handoffDescriptor&&!main.commandPending()&&radio.sent.empty());
     assert(main.role.id==9&&main.role.generation==57&&main.lowPowerState.on&&main.testController.mode.state.ticket==258&&main.fleet.testKnownMask==0);
+  }
+  for(unsigned change=0;change<4;++change){
+    Context main;Radio radio;main.commandRadio(radio);main.commandHandler=applyStop;stopping=&main;clockNow=0;
+    main.gameDescriptor.id=(uint64_t(9)<<56)|(uint64_t(57)<<24)|1;main.gameDescriptor.match=7;main.gameDescriptor.participants=1;
+    Packet kill(PlayerState,(100u<<8)|0x84);kill.term=57;kill.inSession(7);assert(main.commands.add(1,kill,0,9));
+    Outgoing queued;assert(main.commands.next(0,queued)&&queued.packet.idMessage==PlayerState&&main.commands.items[0].remaining==2);
+    const uint8_t stop[]={2,7,0};size=encodeControl48(bytes,sizeof(bytes),9030+change,MatchAction,0,0,stop,3,9,57);
+    AsyncWebServerRequest request;clockNow=20;admit(main,request,bytes,size);main.serviceCommand(20);
+    assert(!request.status&&!main.commandIssued&&main.commands.items[0].remaining==2&&stopCalls==0);
+    if(change){if(change==1)main.role.generation=58;if(change==2)main.gameDescriptor.match=8;main.serviceCommand(change==3?3020:250);
+      assert(request.status==(change==3?504:409)&&!main.commandPending()&&stopCalls==0&&main.commands.items[0].remaining==2);continue;}
+    assert(main.commands.next(250,queued)&&queued.packet.idMessage==PlayerState);main.serviceCommand(250);assert(!request.status&&!stopCalls);
+    assert(main.commands.next(500,queued)&&queued.packet.idMessage==PlayerState);clockNow=500;main.serviceCommand(500);
+    assert(request.status==202&&main.gameDescriptor.ended&&stopCalls==1&&controlRead32(ackBody(request).data()+12)==7);
+    unsigned copies=0;for(uint32_t now=500;now<=1000;now+=250)if(main.commands.next(now,queued)){assert(queued.packet.idMessage==Game&&(queued.packet.value&255)==0x82);++copies;}
+    assert(copies==3&&!main.commands.items[0].remaining);main.serviceCommand(1250);assert(stopCalls==1);stopCalls=0;
+  }
+  {
+    Context main;Radio radio;main.commandRadio(radio);main.commandHandler=applyStop;stopping=&main;clockNow=0;
+    main.gameDescriptor.id=(uint64_t(9)<<56)|(uint64_t(57)<<24)|1;main.gameDescriptor.match=7;main.gameDescriptor.participants=1;
+    Packet kill(PlayerState,(100u<<8)|0x84);kill.term=57;kill.inSession(7);assert(main.commands.add(1,kill,0,9));
+    Outgoing queued;assert(main.commands.next(0,queued));
+    const uint8_t stop[]={2,7,0};size=encodeControl48(bytes,sizeof(bytes),9040,MatchAction,0,0,stop,3,9,57);
+    // Another caller's same request number must not supply this caller's result.
+    main.commandHistory.remember(9,9040,0xdead,200,AckOk,99,0);
+    CommandSender forwarded;assert(forwarded.begin(bytes,size,9,57,0));Packet fragment;
+    for(uint32_t now=0;now<=180;now+=20)if(forwarded.next(now,fragment))main.observeCommand({gunMac(5),fragment},now);
+    assert(main.commandForwarded&&main.commandRequester==5);main.serviceCommand(200);assert(!stopCalls&&main.commandPending());
+    assert(main.commands.next(250,queued));main.serviceCommand(250);assert(!stopCalls);
+    assert(main.commands.next(500,queued));clockNow=500;main.serviceCommand(500);
+    assert(stopCalls==1&&main.gameDescriptor.ended&&!main.commandPending());
+    const auto* result=main.commandHistory.find(5,9040,500);assert(result&&result->status==202&&result->revision==7);
+    assert(radio.sent.size()==2&&radio.sent[0].to==gunMac(5)&&radio.sent[0].packet.idMessage==kForwardRevision&&radio.sent[0].packet.value==7);
+    assert(radio.sent[1].packet.idMessage==kForwardAck&&radio.sent[1].packet.value==9040);stopCalls=0;
   }
   for(bool acknowledged:{false,true}){
     Context main;Radio radio;main.commandRadio(radio);clockNow=0;
