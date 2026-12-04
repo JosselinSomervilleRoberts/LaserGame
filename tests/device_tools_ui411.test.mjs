@@ -37,7 +37,8 @@ test('communication badges close manually or after15s without clearing outcomes 
 
 test('low-power Start blocking uses tooltip instead of persistent text and team swatches are2x8',()=>{
   const css=readFileSync('web/style.css','utf8');
-  assert.match(source,/byId\('startBlockReason'\)\.textContent='';byId\('startBlockReason'\)\.hidden=true/);
+  assert.match(source,/byId\('startBlockReason'\)\.textContent=activeDescriptor&&!playing\.length/);
+  assert.match(source,/byId\('startBlockReason'\)\.hidden=!byId\('startBlockReason'\)\.textContent/);
   assert.match(source,/byId\('matchButton'\)\.title=startPowerReason/);
   assert.match(css,/\.team-editor-row \.color-swatches\{grid-template-columns:repeat\(8,20px\);grid-template-rows:repeat\(2,20px\)/);
   assert.match(css,/\.communication-badge\[hidden\]\{display:none\}/);

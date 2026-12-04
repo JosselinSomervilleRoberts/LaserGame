@@ -109,3 +109,4 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 /* Status stays inline: the generic upload-row span grid is for device labels. */
 .upload-row>.update-result,.upload-error>.update-result{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 0 auto;text-align:right;font-variant-numeric:tabular-nums}
 .update-result>svg{width:16px;height:16px;flex:0 0 16px}
+.power-unknown-symbol{font-size:18px;line-height:20px;font-weight:500}.equipment-led-state{display:block;font-size:12px;line-height:16px;color:var(--secondary);margin-top:4px}

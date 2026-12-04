@@ -138,13 +138,15 @@ void showLeds(uint32_t now) {
     lastAppliedColor=CRGB(uint8_t(teamColor>>16),uint8_t(teamColor>>8),uint8_t(teamColor));hasAppliedColor=true;
   }
   const CRGB color=hasAppliedColor?lastAppliedColor:CRGB(CHSV(targetIdleHue(),255,120));
-  const bool alive = connection.state & (1 << 9);
+  const bool playing = connection.state & (1 << 10);
+  const bool alive = !playing || (connection.state & (1 << 9));
   const bool lights = connection.state & (1 << 11);
   digitalWrite(kLinkLed, LOW);
   digitalWrite(kAliveLed, lasergame::pairingGreen(now,usable,connection.pending||connection.paired));
   // Keep a nine-pixel frame atomic (~270 us), normally during an IR gap.
   // Under continuous noise, bound deferral to 100 ms rather than freeze LEDs.
-  if (wasAlive && !alive) {
+  if (!playing) deathAnimation = false; // A retained death is not lobby darkness.
+  if (playing && wasAlive && !alive) {
     deathAnimation = true;
     deathAnimationStarted = now;
   }
@@ -424,7 +426,13 @@ void loop() {
     if(event.packet.idMessage==lasergame::kTestHitAck){testHit.acknowledge(event.from,event.packet,mainRole);continue;}
     if(event.packet.idMessage==lasergame::kMetadataRequest){
       if(lasergame::isGun(event.from)&&!event.packet.session()&&!event.packet.value&&(!event.packet.term||event.packet.term==reportBoot))
-        {metadataDelivery.reconnect(event.from.bytes[5],now);targetHealth(now);reports.mark(1,now);}
+        {metadataDelivery.reconnect(event.from.bytes[5],now);targetHealth(now);reports.mark(1,now);
+          if(lowPowerState.valid){lasergame::Packet power(lasergame::kLowPowerReport,lowPowerState.value());
+            power.term=lowPowerState.ticket?lowPowerState.generation:mainRole.generation;
+            power.inSession(lasergame::kLowPowerScope|(lowPowerState.ticket?lowPowerState.main:mainRole.id));
+            radio.send(event.from,power); // Report the saved receipt; never upgrade scope or write.
+          }
+        }
       continue;
     }
     if(event.packet.idMessage==lasergame::kMetadataAck){

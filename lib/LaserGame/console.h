@@ -913,7 +913,24 @@ class Console {
     return currentMatch;
   }
   void serviceMaintenance(uint32_t now) {
-    serviceHomeJobs(now);serviceTestMode(now);serviceBuildProbes(now);serviceResult(now);
+    serviceHomeJobs(now);serviceTestMode(now);serviceMetadataRecovery(now);serviceBuildProbes(now);serviceResult(now);
+  }
+  void serviceMetadataRecovery(uint32_t now){
+    if(selfId!=role.id||!mainOwnershipReady||!mainReady||networkBusy||commandPending()||pendingHttpWrite||httpWriteRunning||
+       updateBusy()||startJob.active()||setupBusy()||
+       fleet.anyPlaying(now)||(gameDescriptor.valid()&&!gameDescriptor.ended))return;
+    for(const auto& device:fleet.devices){
+      if(!isTarget(device.mac)||!device.statusFresh(now)||!fleet.reportBoot(reporting,device.mac))continue;
+      Mac receiver=device.mac;
+      if(!device.firmware||!fleet.capabilitiesFresh(reporting,device,now)){
+        const uint8_t owner=device.status>>16;
+        if(validPlayer(owner)&&owner!=selfId)receiver=gunMac(owner);
+      }else if(device.firmware<411||device.lowPowerKnown())continue;
+      // A late first health report can clear already-ACKed forwarded metadata.
+      // Reuse the bounded three claim/read pairs and five-second cooldown;
+      // never evict a control or change power to recover an observation.
+      if(commands.metadataRepairReady(receiver,now)&&queueDevice(receiver,Packet(MainClaim,role.id),now))return;
+    }
   }
   void metrics(const Radio& radio, uint32_t gap) {
     rx = radio.received;

@@ -131,6 +131,27 @@ test('configured OTA credentials hide the redundant input without disabling auth
   assert.equal(p.elements.get('otaPasswordField').hidden,true);assert.equal(p.elements.get('otaPassword').value,'');
   p.run('sourceInfo={otaPasswordConfigured:false};requestUpdate()');assert.equal(p.elements.get('otaPasswordField').hidden,false);
 });
+test('power unknown is visibly different from Off and a missing target firmware explains unready kits',()=>{
+  const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,lowPower:false},{kind:'target',id:1,gun:1,online:true,statusFresh:true,finalized:true,linked:1,lowPower:null,firmwareCode:0}])+';meta.devices=devices');
+  const html=p.run('equipmentPowerButton(devices[1])');assert.match(html,/power-unknown-symbol[^>]*>\?/);assert.match(html,/Awaiting firmware report/);
+  assert.equal(p.run('setupState(devices[0],devices)'),'Target 1 firmware unknown');
+  p.run('devices[1].firmwareCode=416');assert.equal(p.run('setupState(devices[0],devices)'),'Target 1 power unknown');
+});
+test('LED diagnostics distinguish standby, actual game death and the old lobby darkness without inventing hardware feedback',()=>{
+  const p=page();p.run('devices='+JSON.stringify([{...gun,alive:0,playing:0,lights:1,lowPower:false},{kind:'target',id:19,gun:1,online:true,statusFresh:true,finalized:true,linked:1,lowPower:false,firmwareCode:415}])+';meta.devices=devices');
+  assert.equal(p.run('targetLedState(devices[1],devices)'),'Off · old lobby death flag');
+  p.run('devices[1].firmwareCode=416');assert.equal(p.run('targetLedState(devices[1],devices)'),'Lobby pattern');
+  p.run('devices[0].playing=1');assert.equal(p.run('targetLedState(devices[1],devices)'),'Off · in-game death');
+  p.run('devices[1].lowPower=true');assert.equal(p.run('targetLedState(devices[1],devices)'),'Off · standby');
+  p.run('devices[1].lowPower=null');assert.equal(p.run('targetLedState(devices[1],devices)'),'Unknown · power not reported');
+  p.run('devices[1].online=false');assert.equal(p.run('targetLedState(devices[1],devices)'),'Unknown · no fresh status');
+});
+test('an open descriptor with no playing reports is visible and still blocks power, never silently ended',()=>{
+  const p=page();p.run('devices='+JSON.stringify([{...gun,lowPower:false}])+';meta.devices=devices;feedHealthy=true;meta.meta={descriptorKnown:true,gameEnded:false,gameId:"0100000100000001",participantMask:1};render()');
+  assert.match(p.elements.get('matchLabel').textContent,/Unconfirmed round/);assert.equal(p.elements.get('matchButton').textContent,'Stop game');
+  assert.equal(p.elements.get('lowPowerButton').disabled,true);assert.match(p.elements.get('startBlockReason').textContent,/Use Stop game/);assert.equal(p.elements.get('startBlockReason').hidden,false);
+  assert.equal(p.run('meta.meta.gameEnded'),false);
+});
 test('Stop uploads is a scoped explicit request and a changed job cannot be mistaken for stopped',async()=>{
   let sent;const p=page(async(path,options)=>{assert.equal(path,'/api/ota/stop');sent=JSON.parse(options.body);return {ok:true,json:async()=>({state:'waiting',hostPlayer:1,term:1,jobId:44,devices:[],stopRequested:true})};});p.run('otaJob={state:"waiting",hostPlayer:1,term:1,jobId:44,devices:[]};pendingUpdate={fleet:true}');await p.run('stopUploads()');assert.deepEqual(sent,{expectedHostPlayer:1,expectedMainTerm:1,expectedJobId:44});assert.equal(p.run('otaJob.stopRequested'),true);
 });

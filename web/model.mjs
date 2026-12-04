@@ -53,6 +53,23 @@ export function targetAssociated(target) {
     (target.finalized===true || target.finalized===1 || (target.finalized===undefined && !!target.linked));
 }
 export const targetLinked = target => targetAssociated(target)&&!!target.linked;
+export function targetLedState(target,devices){
+  if(!target.online||target.statusFresh===false)return 'Unknown · no fresh status';
+  if(target.lowPower===true)return 'Off · standby';
+  if(target.lowPower!==false)return 'Unknown · power not reported';
+  if(target.testMode===true)return target.testDark===true?'Off · test hit':'Test pattern';
+  if(!targetLinked(target))return 'Pairing indicator';
+  const owner=devices.find(d=>d.kind==='gun'&&d.id===target.gun);
+  if(!owner?.online||owner.statusFresh===false)return 'Unknown · owner state unavailable';
+  if(owner.lights===false||owner.lights===0)return 'Off · lights disabled';
+  if(owner.lights!==true&&owner.lights!==1)return 'Unknown · lights not reported';
+  if(owner.alive===false||owner.alive===0){
+    if(owner.playing===true||owner.playing===1)return 'Off · in-game death';
+    if(!Number.isInteger(target.firmwareCode)||!target.firmwareCode)return 'Unknown · firmware not reported';
+    if(target.firmwareCode<416)return 'Off · old lobby death flag';
+  }
+  return owner.playing?'Game pattern':'Lobby pattern';
+}
 export function playerKit(gun,devices) {
   return ['Front','Back'].map(position=>devices.filter(d=>targetAssociated(d)&&d.gun===gun.id&&d.position===position)
     .sort((a,b)=>Number(b.online)-Number(a.online)||(a.age??Infinity)-(b.age??Infinity)||a.id-b.id)[0]);

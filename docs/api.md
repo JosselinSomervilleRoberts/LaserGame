@@ -1,4 +1,4 @@
-# Game API · gun 4.17 / target 4.15
+# Game API · gun 4.18 / target 4.16
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -33,6 +33,14 @@ Up to three downloads settle before build verification and the next wave. Main
 goes last and must prove exact image/reboot and fresh full feed with12422 heap /
 6166 block; transient post-boot RAM waits read-only for at most30 seconds.
 Power settings, pairings, identities, scores and history are not reset by OTA.
+Gun4.18 uses the existing three paced Main-claim/read-only-resync pairs to repair
+missing target metadata/power, with a five-second cooldown and no healthy-device
+traffic. It never evicts controls or runs during games, commands or updates.
+Target4.16's resync reply includes the unchanged saved power receipt; old scope
+is not upgraded, and reports never refresh presence or write flash. Unknown still
+blocks readiness. Lobby LED rendering ignores an old death without changing it.
+UI power `?` means unknown; Device debug LED labels describe expected output from
+reports, not electrical feedback. No API/radio/EEPROM layout or gameplay-floor change.
 Standby fixes the arena channel; a cached same-channel home reconnect remains
 possible. Blue OTA blinking temporarily overrides the standby indication.
 Each uploading device's `progress` is the percentage of image body bytes

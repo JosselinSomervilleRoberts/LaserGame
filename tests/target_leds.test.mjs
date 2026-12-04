@@ -67,9 +67,11 @@ int main() {
     showLeds(550);assert(lit()==4&&leds[2].value==0&&leds[3].value==0&&leds[4].value==0&&leds[5].value==0&&leds[6].value==0&&leds[1].value==120);
     connection.state=1u<<9;showLeds(600);assert(lit()==0&&pins[kLinkLed]==0);
     connection.state=0;showLeds(650);assert(lit()==0&&pins[kAliveLed]==1&&pins[kLinkLed]==0);
-    reset(position);connection.online=connection.paired=true;connection.state=1u<<11;
+    reset(position);connection.online=connection.paired=true;connection.state=(1u<<10)|(1u<<11);
     showLeds(500);assert(lit()==9&&pins[kAliveLed]==1);showLeds(750);assert(lit()==0);
     showLeds(800);assert(lit()==0&&pins[kLinkLed]==0);
+    connection.state&=~(1u<<10);showLeds(850);assert(lit()==4&&!deathAnimation);
+    assert(!(connection.state&(1u<<9))); // Display repair never revives the saved game state.
     reset(position,true);connection.online=true;showLeds(150);assert(pins[kLinkLed]==0);
     reset(position);connection.paired=true;connection.online=false;showLeds(450);assert(pins[kLinkLed]==0);
   }
