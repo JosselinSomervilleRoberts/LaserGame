@@ -138,6 +138,19 @@ test('cached snapshots retain real elapsed report age and never invent unknown a
   assert.equal(cached.devices[1].age,null);assert.equal(cached.devices[1].score,null);assert.equal(first.devices[0].age,3.6);
 });
 
+test('cached standby presence uses Main ten-second expiry without extending normal, unknown or score freshness',async t=>{
+  let clock=0;
+  const target=(id,age,lowPower)=>({kind:'target',id,mac:'32:32:32:32:50:'+id.toString(16).padStart(2,'0'),online:true,statusFresh:true,scoreFresh:true,age,lowPower});
+  const peers=[target(1,3.6,true),target(2,9.6,true),target(3,3.6,false),target(4,3.6,null)];
+  const upstream=await listen(t,createServer((req,res)=>res.end(JSON.stringify({demo:false,protocol:5,hostPlayer:5,devices:peers}))));
+  const local=await listen(t,createPreviewServer({allowLoopback:true,now:()=>clock}));await post(local+'/api/connect',{url:upstream});
+  const original=await(await fetch(local+'/api/devices')).json();clock=500;
+  const cached=await(await fetch(local+'/api/devices')).json();
+  assert.equal(cached.devices[0].age,4.1);assert.equal(cached.devices[0].online,true);assert.equal(cached.devices[0].statusFresh,true);
+  assert.equal(cached.devices[1].age,10.1);assert.equal(cached.devices[1].online,false);assert.equal(cached.devices[1].statusFresh,false);
+  for(const device of cached.devices.slice(2)){assert.equal(device.online,false);assert.equal(device.statusFresh,false);}
+  assert.ok(cached.devices.every(d=>d.scoreFresh===false));assert.equal(original.devices[0].age,3.6);
+});
 test('busy reads are briefly coalesced as errors, never as stale online snapshots',async t=>{
   let clock=0,reads=0;
   const upstream=await listen(t,createServer((req,res)=>{

@@ -112,9 +112,24 @@ test('failed OTA exposes Retry, preserves an offline selection and unlocks when 
   p.run('feedHealthy=false;retryFailedUpdate(0)');assert.equal(p.elements.get('updatesDialog').open,true);assert.equal(p.run('updateSelection.has("gun:9")'),true);assert.equal(p.elements.get('prepareUpdates').disabled,true);
   p.run('devices='+JSON.stringify([{...gun,id:9,updateReady:true,sharedUpdateReady:true}])+';feedHealthy=true;byId("updatesConsent").checked=true;renderUpdateSelection()');assert.equal(p.elements.get('prepareUpdates').disabled,false);assert.equal(p.run('retryUpdateScope.expectedHostPlayer'),1);
 });
+test('update labels precede a fixed trailing icon, including parallel percentages and failed rows',()=>{
+  const p=page();p.run('otaJob={state:"uploading",transport:"home",devices:[{kind:"target",id:1,state:"uploading",progress:37},{kind:"target",id:3,state:"uploading",progress:82},{kind:"gun",id:9,state:"complete"},{kind:"target",id:20,state:"failed",error:"No proof"}]};renderOtaJob()');
+  const html=p.elements.get('uploadList').innerHTML;
+  for(const label of ['Uploading · 37%','Uploading · 82%','Updated','Not confirmed'])
+    assert.ok(html.includes('<span>'+label+'</span><svg'),label+' must precede its icon');
+  assert.match(html,/data-update-retry="3"/);
+  const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
+  assert.match(css,/\.upload-row>\.update-result,\.upload-error>\.update-result\{[^}]*display:flex;[^}]*align-items:center;[^}]*justify-content:flex-end/);
+  assert.match(css,/\.update-result>svg\{width:16px;height:16px;flex:0 0 16px\}/);
+});
 test('offline failed targets remain visibly selected in the retry dialog',()=>{
   const p=page();p.run('otaJob={state:"failed",hostPlayer:1,term:1,devices:[{kind:"target",id:19,state:"failed"}]};feedHealthy=false;retryFailedUpdate(0)');
   assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Target 19/);assert.match(p.elements.get('updateDeviceChoices').innerHTML,/data-update-select="target:19" checked disabled/);assert.equal(p.elements.get('updateSelectionCount').textContent,'1 selected · 1 waiting');assert.equal(p.elements.get('prepareUpdates').textContent,'Waiting for connection');
+});
+test('configured OTA credentials hide the redundant input without disabling authentication fallback',()=>{
+  const p=page();p.run('feedHealthy=true;sourceInfo={otaPasswordConfigured:true};byId("otaPassword").value="old-entry";requestUpdate()');
+  assert.equal(p.elements.get('otaPasswordField').hidden,true);assert.equal(p.elements.get('otaPassword').value,'');
+  p.run('sourceInfo={otaPasswordConfigured:false};requestUpdate()');assert.equal(p.elements.get('otaPasswordField').hidden,false);
 });
 test('Stop uploads is a scoped explicit request and a changed job cannot be mistaken for stopped',async()=>{
   let sent;const p=page(async(path,options)=>{assert.equal(path,'/api/ota/stop');sent=JSON.parse(options.body);return {ok:true,json:async()=>({state:'waiting',hostPlayer:1,term:1,jobId:44,devices:[],stopRequested:true})};});p.run('otaJob={state:"waiting",hostPlayer:1,term:1,jobId:44,devices:[]};pendingUpdate={fleet:true}');await p.run('stopUploads()');assert.deepEqual(sent,{expectedHostPlayer:1,expectedMainTerm:1,expectedJobId:44});assert.equal(p.run('otaJob.stopRequested'),true);

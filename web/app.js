@@ -941,7 +941,8 @@ function requestUpdate(kind,id,allowUnavailable=false) {
   if(busy||pending||pendingUpdate||!feedHealthy&&!allowUnavailable)return;
   updateFinishedNotice(true);
   retryUpdateScope=null;updateSelection=new Set(kind?[kind+':'+id]:[]);byId('updatesConsent').checked=false;byId('updateSelectionError').textContent='';
-  byId('phoneUpdateNote').hidden=!isAndroid;byId('otaPasswordField').hidden=isAndroid||dataMode==='demo';
+  byId('phoneUpdateNote').hidden=!isAndroid;byId('otaPasswordField').hidden=isAndroid||dataMode==='demo'||sourceInfo?.otaPasswordConfigured===true;
+  if(sourceInfo?.otaPasswordConfigured===true)byId('otaPassword').value='';
   renderUpdateSelection();byId('updatesDialog').showModal();
 }
 function retryFailedUpdate(index){
@@ -985,7 +986,7 @@ function renderOtaJob(){
   byId('updateJobs').hidden=otaJob.state==='idle';byId('updateBatchState').textContent=dataMode==='demo'?'Demo · no hardware changes':otaJob.state;
   const paths={success:'<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',error:'<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3h.01"/>',queued:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',spinner:'<circle cx="12" cy="12" r="8" opacity=".2"/><path d="M12 4a8 8 0 0 1 8 8"/>'};
   put('uploadList',(otaJob.devices??[]).map((d,index)=>{const status=updateStatus(d,otaJob),name=d.kind==='gun'?gunLabel(d.id):'Target '+d.id;
-    const text='<span><strong>'+name+'</strong><small>Direct home Wi-Fi</small></span><span class="update-result '+status.icon+'"><svg viewBox="0 0 24 24" class="'+(status.icon==='spinner'?'update-spinner':'')+'" aria-hidden="true">'+paths[status.icon]+'</svg><span>'+esc(status.label)+'</span></span>';
+    const text='<span><strong>'+name+'</strong><small>Direct home Wi-Fi</small></span><span class="update-result '+status.icon+'"><span>'+esc(status.label)+'</span><svg viewBox="0 0 24 24" class="'+(status.icon==='spinner'?'update-spinner':'')+'" aria-hidden="true">'+paths[status.icon]+'</svg></span>';
     return d.state==='failed'?'<div class="upload-row failed-upload"><button class="upload-error" data-update-error="'+index+'" title="'+esc(status.error)+'" aria-label="Show '+name+' update error">'+text+'</button><button class="button" data-update-retry="'+index+'"'+(pendingUpdate||busy?' disabled':'')+'>Retry</button></div>':'<div class="upload-row">'+text+'</div>';
   }).join(''));
   byId('otaStatus').textContent=otaJob.error??(otaJob.state==='complete'?(dataMode==='demo'?'Demo update preview · no firmware was uploaded':otaJob.devices?.every(d=>d.state==='skipped')?'Already current — no transfer':'Changed devices updated; current builds skipped'):otaJob.devices?.some(d=>d.state==='verifying')?'Verifying firmware receipt':'');

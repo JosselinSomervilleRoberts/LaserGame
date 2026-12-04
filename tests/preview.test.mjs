@@ -33,6 +33,12 @@ test('cancelled or changed USB discovery never claims Main',async()=>{
 });
 test('website serves all assets independently of firmware',async t=>{const url=await listen(t,createPreviewServer());for(const path of ['/','/style.css','/app.js','/model.mjs','/demo.mjs'])assert.equal((await fetch(url+path)).status,200);});
 test('real endpoint fails explicitly when no gun is configured',async t=>{const url=await listen(t,createPreviewServer());assert.equal((await fetch(url+'/api/devices')).status,503);const meta=await(await fetch(url+'/api/source')).json();assert.equal(meta.connected,false);assert.ok(!('password'in meta));});
+test('source reports only whether an OTA credential is configured, never its contents',async t=>{
+  for(const password of ['','private-ota-test']){
+    const url=await listen(t,createPreviewServer({privatePassword:()=>password})),reply=await fetch(url+'/api/source'),text=await reply.text(),data=JSON.parse(text);
+    assert.equal(data.otaPasswordConfigured,!!password);if(password)assert.equal(text.includes(password),false);assert.equal('password'in data,false);
+  }
+});
 test('source configuration rejects cross-origin simple forms',async t=>{const url=await listen(t,createPreviewServer());assert.equal((await post(url+'/api/connect',{url:'http://192.168.4.1',password:'test-password'},{'X-LaserGame-Control':'0'})).status,403);});
 test('only private HTTP IPv4 hosts are accepted',()=>{for(const url of ['https://192.168.4.1','http://example.com','http://8.8.8.8','http://127.0.0.1','http://192.168.4.1:8080','http://user:pass@192.168.4.1','http://192.168.4.1/api'])assert.throws(()=>validateHost(url));assert.equal(validateHost('http://192.168.4.1'),'http://192.168.4.1');});
 test('proxy verifies real data and forwards controls with authentication',async t=>{

@@ -106,3 +106,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-off
 .team-editor-row .color-swatches{grid-template-columns:repeat(8,20px);grid-template-rows:repeat(2,20px);width:188px}
 @media(max-width:760px){.team-editor-row{grid-template-columns:24px minmax(80px,1fr) 64px}.team-editor-row input[data-team-name]{grid-column:2/4;grid-row:1}.team-editor-row .color-swatches{grid-column:1/-1;grid-row:2}.team-editor-row input[type=color]{grid-column:1;grid-row:3;width:36px}.team-editor-row input[data-team-hex]{grid-column:2;grid-row:3;margin-left:0;width:100%}.team-editor-row>.check-label{grid-column:2;grid-row:4}.team-editor-row>.button{grid-column:3;grid-row:4}}
 .main-selection{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+/* Status stays inline: the generic upload-row span grid is for device labels. */
+.upload-row>.update-result,.upload-error>.update-result{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 0 auto;text-align:right;font-variant-numeric:tabular-nums}
+.update-result>svg{width:16px;height:16px;flex:0 0 16px}

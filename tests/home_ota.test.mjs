@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 import {HomeOtaServer,homeInterface} from '../scripts/home-ota-server.mjs';
 import {HomeFleetUpdater} from '../scripts/home-fleet-updater.mjs';
+import {UpdateCoordinator} from '../scripts/update-coordinator.mjs';
 import {ConnectionError} from '../scripts/real-source.mjs';
 import {GAMEPLAY_MINIMUM} from '../web/arena.mjs';
 
@@ -95,6 +96,32 @@ test('home route uses only an existing same-subnet interface and never arena/loo
   assert.equal(homeInterface('192.168.1.9',interfaces).address,'192.168.1.8');
   assert.throws(()=>homeInterface('192.168.2.9',interfaces));assert.throws(()=>homeInterface('192.168.4.1',interfaces));assert.throws(()=>homeInterface('127.0.0.1',interfaces));
 });
+test('parallel image progress counts response callbacks, not read-ahead, headers or another receiver',async()=>{
+  const {server,image}=fixture();server.add({kind:'target',id:22,token:124,main:9,term:7},image);
+  const response=()=>{const pending=[],pieces=[];const res=new Writable({highWaterMark:1024,write(chunk,_encoding,done){pieces.push(Buffer.from(chunk));pending.push(done);}});res.writeHead=()=>{};return {res,pending,pieces};};
+  const first=response(),second=response(),finished=once(first.res,'finish');
+  const serve=(output,url)=>server.serve({url,method:'GET',headers:{authorization},socket:{remoteAddress:'192.168.1.21',setTimeout(){}}},output.res);
+  const turn=()=>new Promise(resolve=>setImmediate(resolve));
+  serve(first,path);serve(second,path.replace('123/target/21','124/target/22'));await turn();
+  assert.equal(server.jobs.get(123).sent,0);assert.equal(server.jobs.get(124).sent,0);
+  assert.equal(first.pending.length,1);assert.equal(second.pending.length,1);
+  first.pending.shift()();await turn();
+  assert.equal(server.jobs.get(123).sent,1024);assert.equal(server.jobs.get(124).sent,0);
+  assert.equal(server.jobs.get(123).state,'uploading');
+  while(!first.res.writableFinished){assert.equal(first.pending.length,1);first.pending.shift()();await turn();}
+  await finished;assert.equal(server.jobs.get(123).sent,image.bytes.length);assert.equal(server.jobs.get(123).state,'verifying');
+  assert.deepEqual(Buffer.concat(first.pieces),image.bytes);
+  second.pending.shift()();await turn();assert.equal(server.jobs.get(124).sent,1024);
+  const closed=once(second.res,'close');second.res.destroy();await closed;
+  assert.equal(server.jobs.get(124).state,'failed');assert.equal(server.jobs.get(124).sent,1024);
+  assert.equal(server.jobs.get(123).state,'verifying');assert.equal((await request(server,path.replace('123/target/21','124/target/22'))).status,409);
+});
+test('home coordinator exposes partial image percentage without claiming reboot or build success',async()=>{
+  const u=new HomeFleetUpdater(),device={kind:'target',id:1,state:'waiting'},image={bytes:Buffer.alloc(8192),firmwareCode:415},transfer={state:'uploading',sent:2048};
+  const seen=[];u.homeStatus=async()=>{seen.push(device.progress);if(seen.length===3)return {state:5,online:true,firmwareCode:415,lastFlashToken:123};return {state:2,online:true,firmwareCode:413,lastFlashToken:1};};
+  device.token=123;u.wait=async()=>{transfer.sent+=2048;};
+  await u.waitHome(device,image,transfer);assert.deepEqual(seen,[25,50,75]);assert.equal(device.state,'verifying');
+});
 test('image server evaluates its interface provider before selecting the real LAN binding',async()=>{
   let called=false;const server=new HomeOtaServer({interfaces:()=>{called=true;return {};}});
   await assert.rejects(server.start('192.168.1.99','private-test'),{code:'HOME_OTA_NETWORK'});
@@ -131,7 +158,7 @@ function updaterFixture({lostReply=false,failedId=0,testMode=false,migrated=true
     if(path==='/api/relay?scope=1')return {status:200,text:JSON.stringify({mainPlayer:9,mainTerm:7})};
     throw new Error('Unexpected '+path);
   }});
-  u.persistHome=async()=>{};u.selectedBuilds=async()=>({builds:[]});u.probeBuilds=async(_scope,_password,ids,target=0)=>({builds:ids.map(id=>({kind:target?'target':'gun',id,firmwareCode:413,fingerprint:md5.slice(0,16)}))});
+  u.persistHome=async()=>{};u.selectedBuilds=async(_scope,_password,plan)=>({builds:plan.map(d=>({...d,firmwareCode:413,fingerprint:'0000000000000000'}))});u.probeBuilds=async(_scope,_password,ids,target=0)=>({builds:ids.map(id=>({kind:target?'target':'gun',id,firmwareCode:413,fingerprint:md5.slice(0,16)}))});
   return {u,calls,homeServer,snapshot};
 }
 async function finish(u){const end=Date.now()+3000;while(u.active()&&Date.now()<end)await new Promise(r=>setTimeout(r,2));assert.equal(u.active(),false,u.job?.error);}
@@ -203,9 +230,72 @@ test('a missing dispatch record remains unknown for its bound without closing th
   await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
   assert.equal(calls.length,1);assert.equal(u.job.state,'failed');assert.match(u.job.error,/No exact post-reboot proof/);assert.equal(homeServer.closed,true);
 });
-test('parallel failure settles its wave and never dispatches another wave or Main',async()=>{
+test('one receiver failure settles its wave, continues other waves and updates Main last without replay',async()=>{
   const {u,calls}=updaterFixture({failedId:2});await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','target:4','gun:9']});await finish(u);
-  assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(c=>c.id),[1,2,3]);assert.equal(u.job.devices.find(d=>d.id===4).state,'cancelled');assert.equal(u.job.devices.find(d=>d.kind==='gun').state,'cancelled');
+  assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(c=>c.id),[1,2,3,4,9]);
+  assert.equal(u.job.devices.find(d=>d.id===2).state,'failed');
+  for(const id of [1,3,4,9])assert.equal(u.job.devices.find(d=>d.id===id).state,'complete');
+  assert.equal(calls.filter(d=>d.id===2).length,1);assert.match(u.job.error,/1 device update.*not confirmed/);
+});
+test('a missing current-target reply gets one fresh probe, then skips without dispatch when it matches',async()=>{
+  const {u,calls}=updaterFixture(),probe=u.probeBuilds,counts=new Map();u.selectedBuilds=UpdateCoordinator.prototype.selectedBuilds.bind(u);
+  u.probeBuilds=async(...args)=>{const result=await probe(...args),target=args[3];counts.set(target,(counts.get(target)??0)+1);
+    if(target===1&&counts.get(target)===1)result.builds[0].fingerprint=null;return result;};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','gun:9']});await finish(u);
+  assert.equal(u.job.state,'complete');assert.equal(counts.get(1),2);assert.equal(counts.get(2),1);assert.equal(calls.length,0);
+  assert.ok(u.job.devices.every(d=>d.state==='skipped'));
+});
+test('persistently unknown current builds never reflash across repeated launches, while a changed peer still updates',async()=>{
+  const {u,calls}=updaterFixture(),probe=u.probeBuilds;u.selectedBuilds=UpdateCoordinator.prototype.selectedBuilds.bind(u);
+  u.probeBuilds=async(...args)=>{const result=await probe(...args);if(args[3]===1)result.builds[0].fingerprint=null;if(args[3]===3)result.builds[0].fingerprint='0000000000000000';return result;};
+  // The changed build at the same release remains a legitimate explicit update.
+  const verify=u.waitHome.bind(u);u.waitHome=async(...args)=>{await verify(...args);u.probeBuilds=async(...a)=>{const r=await probe(...a);if(a[3]===1)r.builds[0].fingerprint=null;return r;};};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','gun:9']});await finish(u);
+  assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(d=>d.id),[3]);assert.equal(u.job.devices.find(d=>d.id===1).state,'failed');assert.match(u.job.devices.find(d=>d.id===1).error,/not resent/);
+  assert.equal(u.job.devices.find(d=>d.id===3).state,'complete');
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2']});await finish(u);
+  assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(d=>d.id),[3]);assert.equal(u.job.devices.find(d=>d.id===2).state,'skipped');
+});
+test('a missing current-gun fingerprint is replaced by the fresh retry rather than leaving the old null first',async()=>{
+  const {u,calls}=updaterFixture(),probe=u.probeBuilds;u.selectedBuilds=UpdateCoordinator.prototype.selectedBuilds.bind(u);let count=0;
+  u.probeBuilds=async(...args)=>{const r=await probe(...args);if(++count===1)r.builds[0].fingerprint=null;return r;};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['gun:9']});await finish(u);
+  assert.equal(count,2);assert.equal(u.job.state,'complete');assert.equal(u.job.devices[0].state,'skipped');assert.equal(calls.length,0);
+});
+test('an explicitly rejected receiver does not skip the rest of its wave',async()=>{
+  const {u,calls}=updaterFixture();const request=u.request;let rejected=0;
+  u.request=async(c,path,options)=>path==='/api/home'&&new URLSearchParams(options.body).get('id')==='2'?(++rejected,{status:409,text:'Receiver busy'}):request(c,path,options);
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','target:4','gun:9']});await finish(u);
+  assert.equal(rejected,1);assert.deepEqual(calls.map(d=>d.id),[1,3,4,9]);assert.equal(u.job.state,'failed');
+  assert.equal(u.job.devices.find(d=>d.id===2).state,'failed');for(const id of [1,3,4,9])assert.equal(u.job.devices.find(d=>d.id===id).state,'complete');
+});
+test('a build-proof failure is isolated and never resends that device firmware',async()=>{
+  const {u,calls}=updaterFixture(),probe=u.probeBuilds;
+  u.probeBuilds=async(...args)=>{const result=await probe(...args);if(args[3]===1)result.builds[0].fingerprint='0000000000000000';return result;};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','target:4','gun:9']});await finish(u);
+  assert.equal(u.job.state,'failed');assert.deepEqual(calls.map(d=>d.id),[1,2,3,4,9]);assert.equal(u.job.devices.find(d=>d.id===1).state,'failed');
+  for(const id of [2,3,4,9])assert.equal(u.job.devices.find(d=>d.id===id).state,'complete');
+});
+test('a global source change still cancels later dispatches after settling accepted pulls',async()=>{
+  const {u,calls,homeServer}=updaterFixture(),dispatch=u.dispatchHome.bind(u);
+  u.dispatchHome=async(device,...args)=>{if(device.id===2)throw new ConnectionError('SOURCE_CHANGED','Main changed');return dispatch(device,...args);};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','target:4','gun:9']});await finish(u);
+  assert.deepEqual(calls.map(d=>d.id),[1]);assert.equal(u.job.state,'failed');assert.match(u.job.error,/Main changed/);
+  for(const id of [3,4,9])assert.equal(u.job.devices.find(d=>d.id===id).state,'cancelled');assert.equal(homeServer.closed,true);
+});
+test('Stop during a wave verifies accepted devices but cancels untouched ones without replay',async()=>{
+  const {u,calls}=updaterFixture(),dispatch=u.dispatchHome.bind(u);
+  u.dispatchHome=async(...args)=>{const transfer=await dispatch(...args);u.stopRequested=true;return transfer;};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2','target:3','target:4','gun:9']});await finish(u);
+  assert.deepEqual(calls.map(d=>d.id),[1]);assert.equal(u.job.state,'cancelled');assert.equal(u.job.devices.find(d=>d.id===1).state,'complete');
+  for(const id of [2,3,4,9])assert.equal(u.job.devices.find(d=>d.id===id).state,'cancelled');
+});
+test('failed job proofs cannot release an active pull or close its image server early',async()=>{
+  const {u,homeServer}=updaterFixture({failedId:1});let draining=0;
+  u.waitHome=async(device,_image,transfer)=>{transfer.state='uploading';throw new ConnectionError('HOME_OTA_FAILED','Failed job proof');};
+  u.wait=async()=>{assert.equal(homeServer.closed,false);for(const transfer of homeServer.jobs.values())if(transfer.state==='uploading'){transfer.state='failed';++draining;}};
+  await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1','target:2']});await finish(u);
+  assert.equal(u.job.state,'failed');assert.equal(draining,2);assert.equal(homeServer.closed,true);
 });
 test('direct preflight rejects stale Main scope and active testing before opening a server/dispatch',async()=>{
   const {u,calls,homeServer}=updaterFixture();await assert.rejects(u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:8,keys:['target:1']}),{code:'SOURCE_CHANGED'});

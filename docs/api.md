@@ -35,6 +35,25 @@ goes last and must prove exact image/reboot and fresh full feed with12422 heap /
 Power settings, pairings, identities, scores and history are not reset by OTA.
 Standby fixes the arena channel; a cached same-channel home reconnect remains
 possible. Blue OTA blinking temporarily overrides the standby indication.
+Each uploading device's `progress` is the percentage of image body bytes
+accepted by the laptop's response writes, independent of other parallel pulls.
+It is transfer progress, not flash success; exact reboot/build proof is still
+required before `complete`. Waiting and verification stages have no percentage.
+Receiver-local failures remain failed without replay; other selected boards
+continue in bounded waves while the captured Main/game/source stays valid.
+Main is still last. Stop or global scope/storage failures halt new dispatches;
+active pulls settle before the laptop image server closes. A batch with any
+unconfirmed board remains failed, even when the other boards completed.
+Laptop `/api/source` exposes only `otaPasswordConfigured`, never the credential.
+The password input is hidden when that flag is true; OTA authentication remains.
+An unavailable fingerprint on a current-version board gets one fresh nonce-bound
+probe, not an automatic flash. If still unknown, that board remains unconfirmed
+without a dispatch while other boards continue. Only fresh matching build proof
+permits a skip; a known different image may still be updated at the same version.
+Successful cached laptop feeds use Main's existing ten-second presence window
+only for explicitly reported standby; normal/unknown power remains four seconds.
+Score freshness and transport-failure retention are not extended. This adds no
+radio traffic or firmware timing change.
 
 ## Historical notes through 4.12
 

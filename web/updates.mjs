@@ -14,7 +14,8 @@ export function updateMonitoringPaused(job,receivedAt,errorCode,now=Date.now()){
 export function updateStatus(device,job){
   const labels={queued:'Queued',preparing:'Preparing',waiting:'Waiting for receiver',uploading:'Uploading',verifying:'Verifying',restarting:'Reconnecting',complete:'Updated',skipped:'Already current',failed:'Not confirmed',cancelled:'Not started',simulated:'Demo preview'};
   const active=['preparing','waiting','uploading','verifying','restarting'].includes(device.state);
-  const percent=device.state==='uploading'&&job.upload?.state==='uploading'?' · '+Math.max(0,Math.min(100,Math.round(job.upload.progress)))+'%':'';
+  const progress=job.transport==='home'?device.progress:job.upload?.state==='uploading'?job.upload.progress:device.progress;
+  const percent=device.state==='uploading'&&Number.isFinite(progress)?' · '+Math.max(0,Math.min(100,Math.floor(progress)))+'%':'';
   return {label:(labels[device.state]??device.state)+percent,icon:active?'spinner':['complete','skipped'].includes(device.state)?'success':device.state==='failed'?'error':'queued',error:device.error??''};
 }
 export function canUpdate(device){

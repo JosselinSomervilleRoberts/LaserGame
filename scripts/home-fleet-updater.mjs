@@ -62,7 +62,12 @@ export class HomeFleetUpdater extends UpdateCoordinator {
           throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Retry requires a fresh running-build report; no firmware was dispatched');
       }else builds=await this.selectedBuilds(this.job,password,plan,images,data.devices,readyBudget.deadline);
       for(const d of this.job.devices){const image=images.find(i=>i.kind===d.kind),build=builds.builds.find(b=>b.kind===d.kind&&b.id===d.id);
-        if(input.force!==true&&build?.firmwareCode===image.firmwareCode&&build.fingerprint?.toLowerCase()===image.md5.slice(0,16))d.state='skipped';}
+        const observed=data.devices.find(b=>b.kind===d.kind&&b.id===d.id);
+        if(input.force!==true&&build?.firmwareCode===image.firmwareCode&&build.fingerprint?.toLowerCase()===image.md5.slice(0,16))d.state='skipped';
+        else if(input.force!==true&&observed?.firmwareCode===image.firmwareCode&&(!build?.fingerprint||build.firmwareCode!==observed.firmwareCode)){
+          d.state='failed';d.error='Current-version build identity unavailable; firmware was not resent';
+        }
+      }
       const endpoint=await this.homeServer.start(data.home.ip,password);
       await this.persistHome();
       this.runHome(images,endpoint).catch(error=>{this.job.state='failed';this.job.error=error.message;});
@@ -147,7 +152,7 @@ export class HomeFleetUpdater extends UpdateCoordinator {
     while(this.now()<deadline){
       this.checkOpen();
       if(transfer.state==='uploading')device.state='uploading';else if(transfer.state==='verifying')device.state='verifying';
-      device.progress=transfer.sent?100:0;
+      device.progress=Math.floor(100*Math.max(0,Math.min(image.bytes.length,transfer.sent))/image.bytes.length);
       try{const r=await this.homeStatus(device);
         if(r.state===5&&r.online&&r.firmwareCode===image.firmwareCode&&r.lastFlashToken===device.token){device.mainMemoryAfter=r.memory??{heap:null,maxBlock:null,monitorBytes:null};device.state='verifying';return;}
         if(r.state===4)throw new ConnectionError('HOME_OTA_FAILED','Receiver failed/interrupted; firmware outcome needs inspection');
@@ -160,21 +165,38 @@ export class HomeFleetUpdater extends UpdateCoordinator {
     throw new ConnectionError('HOME_OTA_TIMEOUT','No exact post-reboot proof; no automatic upload retry'+(lastError?': '+lastError.message:''));
   }
   async runHome(images,endpoint){
+    let failures=this.job.devices.filter(d=>d.state==='failed').length;
+    const deviceFailure=(device,error)=>{
+      if(error.code==='OTA_STOPPED'&&!device.dispatched){device.state='cancelled';return true;}
+      device.state='failed';device.error=error.message;++failures;
+      // Only receiver-local failures may continue. Authority, storage and
+      // source errors stop dispatch; uncertain programming is never repeated.
+      return this.stopRequested||this.closed||!['HOME_OTA_OFFLINE','HOME_OTA_DISPATCH','HOME_OTA_FAILED','HOME_OTA_TIMEOUT',
+        'BUILD_RECOVERY_UNVERIFIED','BUILD_PROBE_BUSY','MAIN_RECOVERY_UNVERIFIED','MAIN_MEMORY_LOW',
+        'HOST_BUSY','TIMEOUT','NETWORK_UNREACHABLE','CONNECTION_REFUSED','UPDATE_REPORTS_UNAVAILABLE'].includes(error.code);
+    };
     try{
-      const receivers=this.job.devices.filter(d=>d.state!=='skipped'&&!(d.kind==='gun'&&d.id===this.job.hostPlayer));
-      const main=this.job.devices.find(d=>d.kind==='gun'&&d.id===this.job.hostPlayer&&d.state!=='skipped');
+      const receivers=this.job.devices.filter(d=>d.state==='queued'&&!(d.kind==='gun'&&d.id===this.job.hostPlayer));
+      const main=this.job.devices.find(d=>d.kind==='gun'&&d.id===this.job.hostPlayer&&d.state==='queued');
       for(let offset=0;offset<receivers.length;offset+=3){
-        this.checkStop();const wave=receivers.slice(offset,offset+3),running=[];let dispatchError;
+        this.checkStop();const wave=receivers.slice(offset,offset+3),running=[];let fatal;
         for(const device of wave){
           const image=images.find(i=>i.kind===device.kind);
           try{const transfer=await this.dispatchHome(device,image,endpoint);running.push({device,image,transfer});}
-          catch(error){device.state='failed';device.error=error.message;dispatchError=error;break;}
+          catch(error){
+            if(deviceFailure(device,error)){fatal=error;break;}
+            // A failed receiver does not authorize dispatch on an unknown Main.
+            try{const scope=await this.readScope();if(scope.mainPlayer!==this.job.hostPlayer||scope.mainTerm!==this.job.term)
+              throw new ConnectionError('SOURCE_CHANGED','Main changed after a receiver failure');}
+            catch(scopeError){fatal=scopeError;break;}
+          }
         }
         this.job.state='uploading';
         // Admit the whole wave before progress reads consume Main TCP memory.
         const settled=await Promise.allSettled(running.map(r=>this.waitHome(r.device,r.image,r.transfer)));
-        let error=dispatchError;
-        for(let i=0;i<settled.length;++i)if(settled[i].status==='rejected'){running[i].device.state='failed';running[i].device.error=settled[i].reason.message;error??=settled[i].reason;}
+        for(let i=0;i<settled.length;++i)if(settled[i].status==='rejected'&&deviceFailure(running[i].device,settled[i].reason))fatal??=settled[i].reason;
+        await this.settleHomeTransfers();
+        if(fatal&&fatal.code!=='OTA_STOPPED')throw fatal;
         // All pulls settle before build probes; Main never allocates per-board build tables.
         for(let i=0;i<settled.length;++i)if(settled[i].status==='fulfilled'){
           const {device,image}=running[i];
@@ -192,24 +214,35 @@ export class HomeFleetUpdater extends UpdateCoordinator {
             if(!exact)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Installed home OTA build identity is unavailable');
             const proof=await this.homeStatus(device);if(proof.state!==5||!proof.online||proof.lastFlashToken!==device.token)throw new ConnectionError('BUILD_RECOVERY_UNVERIFIED','Receiver reboot proof changed');
             device.state='complete';this.homeServer.jobs.get(device.token).state='complete';
-          }catch(e){device.state='failed';device.error=e.message;error??=e;}
+          }catch(e){if(deviceFailure(device,e)){fatal??=e;break;}}
         }
-        await this.persistHome();if(error)throw error;
+        await this.persistHome();if(fatal)throw fatal;
       }
       if(main){
-        this.checkStop();const image=images.find(i=>i.kind==='gun'),transfer=await this.dispatchHome(main,image,endpoint);
-        this.job.index=this.job.devices.indexOf(main);this.job.state='uploading';await this.waitHome(main,image,transfer);
-        await this.verifyMainRecovery(main,image);main.state='complete';
+        this.checkStop();const image=images.find(i=>i.kind==='gun');
+        try{const transfer=await this.dispatchHome(main,image,endpoint);
+          this.job.index=this.job.devices.indexOf(main);this.job.state='uploading';await this.waitHome(main,image,transfer);
+          await this.verifyMainRecovery(main,image);main.state='complete';
+        }catch(error){if(deviceFailure(main,error))throw error;}
       }
-      this.job.state=this.stopRequested?'cancelled':'complete';
+      this.job.state=this.stopRequested?'cancelled':failures?'failed':'complete';
+      if(failures){const first=this.job.devices.find(d=>d.state==='failed');this.job.error=failures+' device update'+(failures===1?'':'s')+
+        ' not confirmed; other selected devices were attempted. '+first.kind+' '+first.id+': '+first.error;}
     }catch(error){
       this.job.state=error.code==='OTA_STOPPED'?'cancelled':'failed';this.job.error=error.message;
       for(const d of this.job.devices)if(['preparing','waiting','uploading','verifying','restarting'].includes(d.state)){d.state='failed';d.error??=error.message;}
     }
     finally{
       for(const d of this.job.devices)if(d.state==='queued')d.state='cancelled';
-      try{await this.persistHome();}finally{await this.homeServer.close();this.password='';}
+      try{await this.settleHomeTransfers();await this.persistHome();}finally{await this.homeServer.close();this.password='';}
     }
+  }
+  async settleHomeTransfers(){
+    // Keep active pulls inside the three-job bound even when their reboot/job
+    // proof fails. Stop or a global error never cuts an already streaming image.
+    try{while([...this.homeServer.jobs.values()].some(t=>t.state==='uploading')){
+      this.job.waitReason='Waiting for active downloads to settle';await this.wait(500);
+    }}finally{delete this.job.waitReason;}
   }
   async verifyMainRecovery(main,image){
     const deadline=this.now()+30000;let lastError;

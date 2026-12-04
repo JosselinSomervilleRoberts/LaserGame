@@ -126,7 +126,7 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
   const sourceInfo=()=>{const state=auto.snapshot();return {...state,preview:true,connected:state.status==='connected',
     transport:state.route?.transport??null,origin:state.route?.origin??null,port:state.route?.port??null,
     hostPlayer:state.route?.hostPlayer??null,ssid:state.route?.ssid??null,diagnosticOnly:real?.diagnosticOnly===true,
-    monitoringError:real?.monitoringError??null};};
+    monitoringError:real?.monitoringError??null,otaPasswordConfigured:!!privatePassword()};};
   const debug=()=>({version:1,capturedAt:lastCapturedAt,source:sourceInfo().route,
     inventory:(lastValidated?.devices??[]).map(device=>{const allowed=['kind','id','mac','factoryMac','sibling','position','online','statusFresh','firmwareCode','gun','paired','linked','finalized','rx','drops','heap','gap','uptime'];const item=Object.fromEntries(allowed.filter(key=>device[key]!==undefined).map(key=>[key,device[key]]));if(!healthy()||lastCapturedAt&&Date.now()-Date.parse(lastCapturedAt)>=4000){item.online=false;item.statusFresh=false;}return item;}),
     log:debugEvents.map(item=>item.event)});
@@ -145,7 +145,8 @@ export function createPreviewServer({allowLoopback=false,hostPlayer=1,listPorts=
     data.devices=data.devices.map(d=>{
       if(!Number.isFinite(d.age)||d.age<0)return d;
       const age=Math.round((d.age+elapsed)*1000)/1000;
-      return {...d,age,...(age>=4?{online:false,statusFresh:false,scoreFresh:false}:{})};
+      const presenceLimit=d.lowPower===true?10:4; // Match Main's existing standby presence window.
+      return {...d,age,...(age>=presenceLimit?{online:false,statusFresh:false}:{}),...(age>=4?{scoreFresh:false}:{})};
     });
     return {...pollCache.result,text:JSON.stringify(data)};
   };
