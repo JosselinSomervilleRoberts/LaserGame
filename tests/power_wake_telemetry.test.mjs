@@ -9,6 +9,7 @@ test('physical gun-only wake receipts remain scoped and revision-ordered through
   mkdirSync('.build',{recursive:true});
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_power_wake_telemetry','-'],{input:`
 #include <cassert>
+#include <initializer_list>
 #include "fleet.h"
 #include "kit_control.h"
 #include "main_role.h"
