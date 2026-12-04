@@ -327,8 +327,27 @@ int main(){
     assert(radio.sent.size()==2&&radio.sent[0].packet.idMessage==kLowPowerCommand&&radio.sent[0].packet.value==((44u<<8)|1));
     Packet ack(kLowPowerAck,(44u<<8)|1);ack.term=57;ack.inSession(AckOk);
     main.observeCommand({gunMac(1),ack},100);assert(main.powerPending==4&&!request.status);
-    main.observeCommand({kitControlMac(2,1),ack},late?6000:150);
+    auto busy=ack;busy.inSession(AckBusy);const auto startedAt=main.commandStarted;
+    main.observeCommand({kitControlMac(2,1),busy},101);
+    assert(main.powerPending==4&&!request.status&&main.commandStarted==startedAt&&main.commandDeadline==6000);
+    // Only the exact pending sender/ticket/scope may participate; completed
+    // devices cannot be re-armed, and stale busy replies cannot extend time.
+    main.observeCommand({gunMac(1),busy},102);main.observeCommand({kitControlMac(2,2),busy},103);
+    auto wrong=busy;wrong.term++;main.observeCommand({kitControlMac(2,1),wrong},104);
+    wrong=busy;wrong.value+=256;main.observeCommand({kitControlMac(2,1),wrong},105);
+    assert(main.powerPending==4&&!request.status&&main.commandStarted==startedAt);
+    assert(main.fleet.devices[0].lowPowerKnown()&&main.fleet.devices[0].lowPower());
+    assert(!main.fleet.devices[2].lowPowerKnown());
+    if(late){main.observeCommand({kitControlMac(2,1),busy},5900);assert(main.powerPending==4&&!request.status&&main.commandStarted==startedAt);}
+    else{
+      const auto copies=radio.sent.size();for(uint32_t now=125;now<=1350;now+=25)main.serviceCommand(now);
+      assert(radio.sent.size()==copies+1&&radio.sent.back().to==kitControlMac(2,1));
+      assert(radio.sent.back().packet.idMessage==kLowPowerCommand&&radio.sent.back().packet.value==ack.value&&radio.sent.back().packet.term==57);
+      assert(main.commandStarted==startedAt&&!request.status);
+    }
+    main.observeCommand({kitControlMac(2,1),ack},late?6000:1400);
     assert(request.status==(late?504:200));assert(main.powerPending==(late?4:0));
+    assert(main.fleet.devices[2].lowPowerKnown()==!late);
   }
   {
     Context follower,main;follower.selfId=1;Radio routes[2];follower.commandRadio(routes[0]);main.commandRadio(routes[1]);main.fleet.target.firmware=411;main.fleet.target.capabilities=16;

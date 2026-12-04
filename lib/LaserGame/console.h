@@ -455,6 +455,10 @@ class Console {
        event.packet.idMessage==kLowPowerAck&&event.packet.term==commandTerm&&event.packet.value==resetValue&&event.packet.session()<=AckUpgrade){
       const auto* device=fleet.find(event.from);if(!device)return;const uint8_t index=device-fleet.devices;
       if(!(powerPending&(uint64_t(1)<<index)))return;const auto code=AckCode(event.packet.session());
+      // A just-stopped owner's heartbeat can briefly leave its target busy.
+      // This exact rejection is safe to retry with the existing ticket and
+      // paced copies; it never renews the original six-second deadline.
+      if(code==AckBusy)return;
       if(code!=AckOk){finishCommand({uint16_t(code==AckStorage?500:409),code,resetValue>>8},now);return;}
       if(!fleet.devices[index].observePower(resetValue)){finishCommand({409,AckConflict,resetValue>>8},now);return;}
       powerPending&=~(uint64_t(1)<<index);

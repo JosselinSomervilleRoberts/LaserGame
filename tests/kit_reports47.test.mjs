@@ -57,6 +57,42 @@ int main(){
   assert.match(readFileSync('lib/LaserGame/protocol.h','utf8'),/kHeartbeatMs = 500/);
   assert.match(readFileSync('lib/LaserGame/protocol.h','utf8'),/kLobbyHeartbeatMs = 1000/);
 });
+test('unconfirmed standby intent retains truthful paired presence but cannot invent power or health proof',()=>{
+  mkdirSync('.build',{recursive:true});
+  execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_unconfirmed_standby_presence','-'],{input:`
+#include <cassert>
+#include "fleet.h"
+#include "settings_wire.h"
+using namespace lasergame;
+Mac target(uint8_t id){Mac m=gunMac(1);m.bytes[4]=0x50;m.bytes[5]=id;return m;}
+int main(){
+  Fleet f;ReportState state;const auto owner=gunMac(1);
+  assert(f.receiveKitScope(owner,kitScope(123,456,1,11,12),state));
+  const uint32_t details=(40u<<8)|(ActionKnown<<16);
+  assert(f.receiveKit(owner,kitReport(7,0x300,details,0,11,12,64,123,456,2,4,2),10000,state));
+  auto* front=f.find(target(11));auto* back=f.find(target(12));assert(front&&back);
+  assert(front->lastSeen==9500&&back->lastSeen==9000);
+  front->setPowerTicket(292);front->setLowPower(true,false);
+  back->setPowerTicket(292);back->setLowPower(true,true);
+  assert(f.receiveKit(owner,kitReport(7,0x300,details,0,11,12,64,123,456,4,2,3),13000,state));
+  // A still-normal target's valid owner reply remains presence, at its real
+  // carried age. An expected On without a receipt remains unknown, not asleep.
+  assert(front->lastSeen==12000&&front->statusAt==12000&&front->statusFresh(13000));
+  assert(uint8_t(front->status>>16)==1&&(front->status&256)&&(front->status&1024)&&(front->status&2048));
+  assert(front->lowPower()&&!front->lowPowerKnown()&&front->powerTicket()==292);
+  assert(!front->hasDiagnostics&&!front->hasResources&&!front->hasUptime&&state.healthBoot[front-f.devices]==0);
+  // Confirmed sleeping targets still require their independent presence path.
+  assert(back->lastSeen==9000&&back->lowPowerKnown()&&back->lowPower()&&back->powerTicket()==292);
+  f.receive(target(12),Packet(Telemetry,64|256|512|1024|2048|(1u<<16)).inSession(7),13050);
+  assert(back->lastSeen==13050&&back->statusFresh(13050));
+  // Link loss and repeated/old summaries cannot fabricate a newer target reply.
+  auto missing=kitReport(7,512,details,0,11,12,64,123,456,0,0,4);
+  assert(f.receiveKit(owner,missing,14000,state)&&front->lastSeen==12000);
+  assert(!f.receiveKit(owner,missing,15000,state)&&front->lastSeen==12000);
+  assert(!front->lowPowerKnown()&&front->powerTicket()==292);
+}
+`});execFileSync('.build/test_unconfirmed_standby_presence');
+});
 test('new gun scope then ACKed firmware/build survives the first later health sample; legacy boots still invalidate',()=>{
   mkdirSync('.build',{recursive:true});
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/test_health_scope49','-'],{input:`

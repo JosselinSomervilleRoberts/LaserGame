@@ -170,7 +170,7 @@ class Fleet {
       if(!ids[slot]||!(status&(uint32_t(256)<<slot)))continue;
       Mac target=from;target.bytes[4]=0x50;target.bytes[5]=ids[slot];
       const auto* previous=find(target);
-      if(previous&&(previous->testMode()||previous->lowPower()))continue;
+      if(previous&&(previous->testMode()||(previous->lowPowerKnown()&&previous->lowPower())))continue;
       if(previous&&previous->statusFresh(now)&&uint8_t(previous->status>>16)!=player){
         const auto* owner=find(gunMac(uint8_t(previous->status>>16)));
         if(owner&&owner->statusFresh(now)&&(owner->status&(previous->status&512?512:256)))continue;
