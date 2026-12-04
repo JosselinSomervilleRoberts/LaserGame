@@ -33,6 +33,14 @@ inline bool recoverStorage() {
 inline bool commitStorage() {
   auto& guard=storageGuard();
   if(!guard.armed||guard.failed)return false;
+  // The journal snapshots exactly this role's configuration outside the small
+  // application stack. Refuse before flash if that would consume the network reserve.
+  const size_t snapshot=EEPROM.length()+32;
+  if(ESP.getFreeHeap()<snapshot+6000||ESP.getMaxFreeBlockSize()<snapshot){
+    // Callers have already staged RAM edits. As with a flash failure, fence
+    // later commits so an unrelated action cannot persist this rejected draft.
+    guard.failed=true;Serial.println("Storage guard: snapshot memory unavailable; further writes blocked");return false;
+  }
   uint32_t raw[64];
   const uint32_t address=EEPROM_start-0x40200000;
   const bool valid=guard.matches(EEPROM.getConstDataPtr())&&

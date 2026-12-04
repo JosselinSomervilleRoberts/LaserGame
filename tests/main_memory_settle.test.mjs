@@ -7,7 +7,7 @@ function fixture({alwaysLow=false,changedScope=false}={}){
   const image={firmwareCode:416,md5:'a'.repeat(32),bytes:Buffer.alloc(4096)};
   const main={kind:'gun',id:7,token:42};
   const u=new HomeFleetUpdater({now:()=>clock,wait:async ms=>{clock+=ms;},request:async(_config,path,options)=>{
-    assert.equal(options,undefined,'Memory recovery must not send a mutation');calls.push(path);
+    assert.deepEqual(options,{headers:{Connection:'close'}},'Memory recovery must only close its read socket, never send a mutation');calls.push(path);
     if(path==='/api/home?t=42')return {status:200,text:JSON.stringify({mainPlayer:7,mainTerm:31,kind:'gun',id:7,token:42,state:5,online:true,firmwareCode:416,lastFlashToken:42})};
     if(path==='/api/devices'){++snapshots;return {status:200,text:JSON.stringify({hostPlayer:7,mainPlayer:7,mainTerm:31,lastFlashToken:42,devices:[{kind:'gun',id:7,online:true,statusFresh:true,firmwareCode:416}]})};}
     assert.equal(path,'/api/ota');++reads;

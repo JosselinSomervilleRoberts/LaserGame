@@ -5,7 +5,6 @@
 #include "main_role.h"
 #include "fleet.h"
 #include "game_validation.h"
-#include "update_mode.h"
 #include "score_ledger.h"
 using namespace lasergame;
 int main() {
@@ -106,20 +105,7 @@ int main() {
   assert(queue.add(9,Packet(Game,2),UINT32_MAX-10));
   assert(queue.next(UINT32_MAX-10,outgoing));
   assert(queue.next(240,outgoing)); // Retry timer rollover.
-  UpdateMode mode;
-  const auto request=Packet(EnterMaintenance,123);
-  assert(mode.receive(gunMac(2),request,false,true,100)==0);
-  assert(mode.receive(hostMac(),request,true,true,100)==UpdateBusy);
-  assert(mode.receive(hostMac(),request,false,false,100)==UpdateDisabled);
-  assert(!mode.pending);
-  assert(mode.receive(hostMac(),request,false,true,100)==UpdateAccepted);
-  assert(!mode.ready(3099)&&mode.ready(3100));
-  assert(mode.receive(hostMac(),request,false,true,200)==UpdateAccepted&&mode.requestedAt==100);
-  assert(mode.receive(hostMac(),Packet(EnterMaintenance,124),false,true,200)==UpdateBusy);
-  assert(updateReply(123,UpdateAccepted)==(123u<<8|1));
-  UpdateMode wrap;wrap.receive(hostMac(),request,false,true,UINT32_MAX-100);assert(wrap.ready(2900));
-  uint8_t deviceId;
-  assert(parseDeviceId("254",deviceId)&&deviceId==254);assert(!parseDeviceId("255",deviceId));assert(!parseDeviceId("01",deviceId));assert(!parseDeviceId("20x",deviceId));
+  const auto request=Packet(BuildProbe,123);
   const uint8_t targetBytes[]={0x32,0x32,0x32,0x32,0x50,19};
   assert(queue.addDevice(Mac(targetBytes),request,400));assert(queue.next(400,outgoing)&&outgoing.to==Mac(targetBytes));
   puts("Scoring, match isolation, persistence layout, score freshness and command retry tests passed");
@@ -146,7 +132,7 @@ int main() {
   assert(relay.addDevice(Mac(targetBytes),update,UINT32_MAX-50,9));
   relay.cancelStale(5,4);assert(!relay.next(UINT32_MAX-50,outgoing));
   // Retired return/rule/doom frames cannot expose gameplay functionality.
-  const uint8_t retiredFrames[]={40,41,42,43,46,60};
+  const uint8_t retiredFrames[]={40,41,42,43,46,60,80,81};
   for(uint8_t retired:retiredFrames){
     assert(!isControl(retired));
     for(uint32_t value=0;value<=256;++value)assert(!validControl(gunMac(1),gunMac(1),Packet(retired,value)));

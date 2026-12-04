@@ -22,6 +22,19 @@ final class MonitorWire {
     return pages >= 1 && pages <= (MAX_DEVICES + 7) / 8;
   }
 
+  // Only the live response from a ready serving Main can prove finalization.
+  // The packed decoder and stored results remain independent of HTTP headers.
+  static Map<String, Object> withResultPending(Map<String, Object> decoded, String header) {
+    Map<String, Object> result = new LinkedHashMap<>(decoded);
+    result.remove("resultPending");
+    Object host = decoded.get("hostPlayer"), main = decoded.get("mainPlayer");
+    if (("0".equals(header) || "1".equals(header)) && host instanceof Integer
+        && main instanceof Integer && host.equals(main)
+        && Boolean.TRUE.equals(decoded.get("mainReady")))
+      result.put("resultPending", "1".equals(header));
+    return result;
+  }
+
   static Map<String, Object> decode(byte[] bytes) {
     if (bytes == null || bytes.length < HEADER || bytes.length > MAX_BYTES)
       throw invalid("length");

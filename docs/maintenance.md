@@ -102,12 +102,17 @@ preserves self/sibling/kit MACs, rules, score schema and sound tracks.
 It initializes pairing transition records once, using the gun's unused
 secondary-MAC storage at 18..23 and target bytes 32..55. Retain the backup;
 subsequent record corruption is an error, not permission to reinitialize.
-Firmware 4.4 / radio v5 must be installed on Main, the gun and both targets
-before starting a new game. Existing 3.x equipment needs
-this one USB migration. The old ArduinoOTA tools remain available for recovery
-on their original maintenance networks; the new relay does not pretend old
-firmware understands receiver pull.
-Older4.3–4.12 boards need the normal checked USB image before direct home OTA.
+Current gameplay requires Main/guns and both targets to meet their independent
+compatibility floors (currently412). Every board below4.13, including3.x and
+4.3–4.12 equipment, needs the normal checked USB image once before direct home OTA.
+For known boards add `--expected-id ID` to the gun/target command above; this
+checks the existing identity, never assigns a new one. Complete one board with
+exit0 and `stage: complete` before connecting the next, reusing the checked role
+image for the batch. Main can remain off; neither home nor gun Wi-Fi is needed.
+ArduinoOTA, its maintenance AP/server and the temporary relay are removed from
+current firmware. No intermediate4.13 image is needed: flash the current normal
+gun/target image directly. Afterwards use direct home OTA; checked USB remains
+the recovery route even if Wi-Fi is unavailable.
 Discovery identifies them without claiming that they understand the new pull.
 Pairing identities are preserved; complete each kit before playing.
 A first gun migration ends an incompatible legacy round; ordinary updates of
@@ -116,7 +121,7 @@ board requires separate, explicitly authorized identity provisioning.
 
 ## Direct home Wi-Fi OTA
 
-Current releases are gun416 and target414; gameplay floors are independently412.
+Current releases are gun423 and target417; gameplay floors are independently412.
 The temporary Main cache/relay transport and its UI option are removed after the
 complete physical inventory's413 migration. Older boards need checked USB first.
 No initializer, pairing reset, storage format or unselected Main is added.

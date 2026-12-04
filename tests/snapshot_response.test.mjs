@@ -173,7 +173,6 @@ struct {
  Ip localIP()const{return {"192.168.123.123"};}Ip softAPIP()const{return {"192.168.4.1"};}Dhcp softAPDhcpServer()const{return {};}uint8_t softAPgetStationNum()const{return 255;}
 }WiFi;
 struct {uint32_t heap=UINT32_MAX;uint32_t getFreeHeap()const{return heap;}}ESP;
-const uint8_t UpdateAccepted=1,UpdateBusy=2,UpdateDisabled=3;
 ${block(consoleSource,'struct RadioEvent')};
 struct CollectPrint:Print{std::string text;size_t write(const uint8_t* b,size_t n)override{text.append(reinterpret_cast<const char*>(b),n);return n;}size_t write(uint8_t b)override{return write(&b,1);}using Print::write;};
 struct Context {
@@ -184,11 +183,12 @@ struct Context {
  SetupState setupState;uint8_t setupMain=9;uint32_t setupGeneration=UINT32_MAX;
  Mac host=gunMac(9);struct{uint8_t id=9;uint32_t generation=UINT32_MAX;}role;
  struct{bool receiving=false,initializing=false;uint32_t received=UINT32_MAX,expected=UINT32_MAX;const char* error="";bool busy()const{return false;}}cache;
- uint8_t selfId=9;bool enabled=true,mainReady=true,relaySelf=false;
+ uint8_t selfId=9;bool enabled=true,mainReady=true,mainOwnershipReady=true,relaySelf=false;
+ bool resultsSettling()const{return false;}
  uint32_t httpRequests=UINT32_MAX,httpReplies=UINT32_MAX-1,relayToken=0xffffff,relayTransferred=900000,relayBytes=900000;
  uint8_t relayState=5;const char* relayError="";uint16_t lastMatch=UINT16_MAX;
  uint32_t rx=UINT32_MAX,queued=UINT32_MAX,delivered=UINT32_MAX,sendErrors=UINT32_MAX,deliveryErrors=UINT32_MAX,invalid=UINT32_MAX,overflow=UINT32_MAX,serviceGap=UINT32_MAX;
- RadioEvent events[20];uint8_t eventHead=19,eventCount=20;Mac updateDevice=gunMac(9);uint32_t updateToken=0xffffff,updateAt=clockNow;uint8_t updateStatus=UpdateAccepted;
+ RadioEvent events[20];uint8_t eventHead=19,eventCount=20;
  bool authorize(AsyncWebServerRequest*){return true;}
  ${block(consoleSource,'String homeSsid42(')}
  ${block(consoleSource,'String arenaSsid42(')}
@@ -308,7 +308,8 @@ int main(){
     assert.equal(frame[151],stale?183:ended?7:15);assert.equal(frame.readUInt16LE(162),stale?0x4000:ended?0:0x7fdf);assert.equal(frame.readUInt32LE(164),0xffffffff);
     assert.equal(frame.readUInt32LE(136),0xffffff);assert.equal(frame.readUInt16LE(140),3);assert.equal(frame.readUInt16LE(160),0x7fff);
     const json=pages.get(scenario);assert.equal(json.length,Math.ceil(count/8));assert.equal(json.reduce((n,p)=>n+p.devices.length,0),count);
-    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.16');assert.equal(data.devices.length,Math.min(8,count-page*8));}
+    assert.deepEqual([...frame.subarray(117,124)],[0,0,0,0,0,0,0]);
+    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.23');assert.equal(data.update,null);assert.equal(data.devices.length,Math.min(8,count-page*8));}
     const decoded=decodeMonitor(frame),readable={...json[0],devices:json.flatMap(page=>page.devices),page:0,pages:1};
     // Byte/JSON sampling differ only in age precision and the reply counter increment after each body.
     readable.httpReplies=decoded.httpReplies;for(let i=0;i<count;i++)readable.devices[i].age=decoded.devices[i].age;

@@ -18,6 +18,11 @@ struct CommandQueue {
   Command items[kCapacity];
   bool pendingFor(const Mac& mac)const{for(const auto& e:items)if(e.remaining&&e.to==mac)return true;return false;}
   bool canAddDevice(const Mac& mac)const{if(pendingFor(mac))return false;if(isGun(mac))return true;if(!isTarget(mac))return false;for(uint8_t i=kPlayers;i<kCapacity;++i)if(!items[i].remaining)return true;return false;}
+  bool metadataRepairReady(const Mac& mac,uint32_t now)const{
+    if(!canAddDevice(mac))return false;
+    for(const auto& entry:items)if(entry.to==mac&&entry.resyncMetadata()&&!elapsed(now,entry.lastSend,5000))return false;
+    return true;
+  }
   void cancel(const Mac& mac,uint8_t message,uint32_t value,uint32_t term){
     for(auto& e:items)if(e.remaining&&e.to==mac&&e.packet.idMessage==message&&e.packet.value==value&&e.packet.term==term)e.remaining=0;
   }
@@ -52,7 +57,9 @@ struct CommandQueue {
       // Reuse this phase: three paced pairs, one send per loop, no extra slot.
       if(entry.announceMain) {
         outgoing={entry.to,Packet(MainClaim,entry.authority)};
-        outgoing.packet.term=entry.packet.term;entry.announceMain=false;
+        outgoing.packet.term=entry.packet.term;
+        if(entry.resyncMetadata())outgoing.packet.inSession(entry.packet.session());
+        entry.announceMain=false;
       } else {
         outgoing = {entry.to, entry.resyncMetadata()?Packet(kMetadataRequest,0):entry.packet};
         --entry.remaining;entry.announceMain=entry.packet.idMessage==RelayUpdate||entry.resyncMetadata();

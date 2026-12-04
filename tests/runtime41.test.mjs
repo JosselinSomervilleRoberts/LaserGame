@@ -9,7 +9,7 @@ test('actual runtime settings/team/extension and packed commands persist before 
   const runtime=readFileSync(new URL('../gun/runtime_services.h',import.meta.url),'utf8'),gun=readFileSync(new URL('../gun/gun.ino',import.meta.url),'utf8');
   const setupRuntime=readFileSync(new URL('../gun/runtime_teams.h',import.meta.url),'utf8');
   const globals=runtime.slice(runtime.indexOf('lasergame::SettingsReceiver'),runtime.indexOf('const char* playerName41'));
-  const methods=['bool saveArena(','bool setLocalTeam(','bool loadExtension(','void observeSettings(','bool reconcileRuleMode(','void serviceSettings(','bool setVolume(','lasergame::CommandResult handleCommand('].map(m=>block(runtime,m)).join('\n');
+  const methods=['bool saveArena(','bool setLocalTeam(','bool loadExtension(','void observeSettings(','bool reconcileRuleMode(','void serviceSettings(','bool setVolume(','lasergame::CommandResult handleArenaCommand(','lasergame::CommandResult handleCommand('].map(m=>block(runtime,m)).join('\n');
   mkdirSync(new URL('../.build/',import.meta.url),{recursive:true});const binary=fileURLToPath(new URL('../.build/test_runtime41',import.meta.url));
   const headers=fileURLToPath(new URL('../lib/LaserGame/',import.meta.url));
   execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-I'+headers,'-o',binary,'-'],{input:String.raw`
@@ -32,6 +32,7 @@ test('actual runtime settings/team/extension and packed commands persist before 
 #include "game_validation.h"
 #include "start_job.h"
 #include "audio_volume.h"
+#include "display_state.h"
 #define F(value) value
 using namespace lasergame;
 using std::min;
@@ -44,13 +45,14 @@ struct Result{uint16_t status=202;};
 struct Console {
   ArenaSettings arena;GameDescriptor gameDescriptor;StartJob startJob;uint16_t startRejected=0;MainRole role;Fleet fleet;ReportState reporting;LowPowerState lowPowerState;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady=false;
   SetupState setupState;uint8_t setupMain=0;uint32_t setupGeneration=0;
-  bool(*mainChangeBlocked)()=nullptr;
+  bool(*mainChangeBlocked)()=nullptr;bool mainOwnershipReady=true,resultPending=false;unsigned matchRequests=0;
+  bool resultsSettling()const{return resultPending;}
   bool updateBusy()const{return false;}
   struct{struct{uint8_t remaining=0;}items[15];}commands;
   int queued=0;Packet lastPacket;
   Console(){role.id=1;role.generation=7;}
   bool queueCommand(uint8_t,Packet packet,uint32_t){++queued;lastPacket=packet;return true;}
-  Result requestMatch(const char*,uint16_t=0){return {};}Result requestPlayer(uint8_t,const char*){return {};}
+  Result requestMatch(const char*,uint16_t=0){++matchRequests;return {};}Result requestPlayer(uint8_t,const char*){return {};}
 }fieldConsole;
 struct Radio{bool ready=true;std::vector<Packet> sent;bool send(const Mac&,const Packet& packet){sent.push_back(packet);return true;}void broadcast(const Packet& packet){sent.push_back(packet);}void broadcastReport(const RadioReport& report){sent.push_back(report.packet);}}radio;
 uint8_t player=1,teamId=0,hue=0;bool admin=true,started=false,equipeChosen=false,needRefreshAll=false;
@@ -62,6 +64,7 @@ uint32_t descriptorRequestAt=0;
 uint8_t minimumClockEpoch=0;
 bool setGlobalAdmin(bool,bool){return true;}bool setPlayerAdmin(uint8_t,uint8_t,uint32_t){return true;}void publishAdmin(){}
 SoundTracks soundTracks;SoundEvents soundQueue;
+DisplayState display;
 ReportSchedule<16> reports;
 void publish(const Packet& packet){assert(packet.idMessage>=NamesRevision&&packet.idMessage<=RuleRevision);++publishCalls;}
 uint8_t volume=22;
@@ -80,7 +83,7 @@ ${block(gun,'void persistScores(')}
 ${methods}
 ${setupRuntime.replace('#pragma once','')}
 void promote(bool extensionAbsent){const bool importedOwner=admin;${block(gun,'if (extensionAbsent && importedOwner)')}}
-void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger=ScoreLedger();roundClock=EpochClock();gameState=RuntimeState();setupJournal=SetupJournal();setupJob=TeamSetup();policyMigration=profileMigration=legacyActiveStopped=false;setupFinishedPersist=true;fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady=true;settingsSending=false;settingsPeer=0;settingsReceiver=SettingsReceiver();}
+void reset(){memset(EEPROM.data,255,sizeof(EEPROM.data));for(uint8_t i=0;i<28;++i)EEPROM.data[201+i]=i+1;scores=Scores();scoreLedger=ScoreLedger();roundClock=EpochClock();gameState=RuntimeState();setupJournal=SetupJournal();setupJob=TeamSetup();policyMigration=profileMigration=legacyActiveStopped=false;setupFinishedPersist=true;fieldConsole=Console();radio=Radio();commits=errors=applies=publishCalls=0;commitOkay=true;lastUnsafe=false;player=1;admin=true;started=equipeChosen=false;teamId=hue=0;storageGuard().failed=false;settingsReady=true;settingsSending=false;settingsPeer=0;settingsReceiver=SettingsReceiver();teamConfirmationPending=false;display=DisplayState();}
 ControlView control(uint8_t operation,uint8_t target,uint32_t revision,const uint8_t* payload,size_t size){static uint8_t bytes[148];const size_t count=encodeControl48(bytes,sizeof(bytes),55,operation,target,revision,payload,size,1,7);ControlView view;assert(count&&decodeControl48(bytes,count,view));return view;}
 void configure(uint8_t id,uint8_t team){fieldConsole.fleet.receive(gunMac(id),Packet(Telemetry,0x300|(uint32_t(team)<<13)),millis());auto* d=fieldConsole.fleet.find(gunMac(id));d->firmware=408;d->gun().hasAction=true;d->gun().actionAt=millis();d->gun().actionFlags=ActionKnown|ActionTeamConfirmed;d->gun().adminRevision=1;d->gun().teamsRevision=fieldConsole.arena.teamsRevision();d->mainPlayer=1;d->mainGeneration=7;d->capabilitiesAt=millis();d->onlineSince=millis()-2000;}
 int main(){
@@ -110,6 +113,11 @@ int main(){
   promote(true);assert(commits==1&&fieldConsole.arena.namesRevision()==2&&fieldConsole.arena.teamsRevision()==2&&fieldConsole.arena.rulesRevision()==2);
   reset();const uint8_t name[8]={'O','S','C','A','R',0,0,0};commitOkay=false;auto result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.status==500&&result.code==AckStorage&&!strcmp(fieldConsole.arena.playerName(2),"PAM"));
   reset();result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.status==200&&result.revision==2&&!strcmp(fieldConsole.arena.playerName(2),"OSCAR"));int before=commits;result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.status==409&&result.code==AckConflict&&commits==before);
+  reset();fieldConsole.resultPending=true;const uint8_t startAgain[]={1,0,0};const auto unchangedResult=EEPROM;
+  result=handleCommand(control(MatchAction,0,0,startAgain,3));
+  assert(result.status==409&&result.code==AckBusy&&!result.revision&&!commits&&!fieldConsole.matchRequests&&fieldConsole.resultPending);
+  assert(!memcmp(EEPROM.data,unchangedResult.data,sizeof(EEPROM.data)));
+  fieldConsole.resultPending=false;result=handleCommand(control(MatchAction,0,0,startAgain,3));assert(result.status==202&&fieldConsole.matchRequests==1);
   reset();uint8_t bad[8];memset(bad,'A',8);result=handleCommand(control(RenamePlayer,2,1,bad,8));assert(result.status==400&&commits==0);
   reset();player=2;result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.code==AckNotMain&&commits==0);
   reset();GameRules next;next.ammoMax=99;next.lives=9;next.killBack=400;uint8_t rules[32];encodeRules(rules,next);result=handleCommand(control(EditRules,0,1,rules,32));assert(result.status==200&&fieldConsole.arena.rules().lives==9&&fieldConsole.arena.rulesRevision()==2);
@@ -122,6 +130,12 @@ int main(){
     if(success){const int count=commits;for(uint32_t tick=10500;tick<11000;++tick){Packet packet;if(sender.next(tick,packet))observeSettings({gunMac(1),packet},tick);}assert(commits==count);}
   }
   reset();settingsMain=settingsTerm=0;for(uint32_t tick=10000;tick<14000;tick+=100)serviceSettings(tick);assert(commits==0); // Heartbeats and empty sync never write storage.
+  reset();equipeChosen=true;teamId=2;display.requestTeam(2,10000,true);display.teamDraft=3;display.teamPending=true;
+  teamConfirmationPending=true;teamConfirmationTeam=3;teamConfirmationAt=10000;
+  serviceSettings(10001);assert(teamConfirmationPending&&display.teamPending&&commits==0&&errors==0);
+  teamId=3;serviceSettings(10002);assert(!teamConfirmationPending&&commits==0&&errors==0);
+  reset();equipeChosen=true;teamId=2;display.teamPending=true;teamConfirmationPending=true;teamConfirmationTeam=3;teamConfirmationAt=10000;
+  serviceSettings(13000);assert(!teamConfirmationPending&&!display.teamPending&&errors==1&&commits==0);
   for(bool known:{false,true}){
     reset();GameDescriptor terminal;terminal.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|5;terminal.match=7;terminal.participants=3;terminal.ended=true;
     const uint32_t proof=mainHandoffProof(known?terminal:GameDescriptor(),fieldConsole.arena);
@@ -130,7 +144,17 @@ int main(){
   }
   reset();player=2;fieldConsole.mainChangeBlocked=[](){return true;};const auto pinnedRole=fieldConsole.role;
   auto fenced=handleCommand(control(SelectMain,2,mainHandoffProof(GameDescriptor(),fieldConsole.arena),nullptr,0));assert(fenced.status==409&&fenced.code==AckBusy&&commits==0&&fieldConsole.role.id==pinnedRole.id&&fieldConsole.role.generation==pinnedRole.generation&&radio.sent.empty());
-  reset();const uint32_t emptyProof=mainHandoffProof(GameDescriptor(),fieldConsole.arena);auto noop=handleCommand(control(SelectMain,1,emptyProof,nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);
+  reset();const uint32_t emptyProof=mainHandoffProof(GameDescriptor(),fieldConsole.arena);const auto unmodified=EEPROM;
+  fieldConsole.lowPowerState.on=true;auto noop=handleCommand(control(SelectMain,1,emptyProof,nullptr,0));
+  assert(noop.status==200&&noop.revision==7&&commits==0&&fieldConsole.role.explicitClaim&&!fieldConsole.role.dirty&&fieldConsole.lowPowerState.on);
+  assert(!memcmp(unmodified.data,EEPROM.data,sizeof(EEPROM.data)));
+  for(unsigned blocked=0;blocked<3;++blocked){reset();
+    if(blocked==0)fieldConsole.mainOwnershipReady=false;
+    if(blocked==1)fieldConsole.role.dirty=true;
+    if(blocked==2)fieldConsole.mainChangeBlocked=[](){return true;};
+    const auto rejected=handleCommand(control(SelectMain,1,0,nullptr,0));
+    assert(rejected.status==409&&rejected.code==AckBusy&&!fieldConsole.role.explicitClaim&&commits==0&&fieldConsole.role.generation==7);
+  }
   reset();GameDescriptor historical;historical.id=(uint64_t(1)<<56)|(uint64_t(7)<<24)|6;historical.match=8;historical.participants=3;historical.ended=true;
   auto sourceDescriptor=historical;sourceDescriptor.id--;const auto knownProof=mainHandoffProof(sourceDescriptor,fieldConsole.arena),unknownProof=mainHandoffProof(GameDescriptor(),fieldConsole.arena);fieldConsole.gameDescriptor=historical;player=2;admin=false;
   player=1;noop=handleCommand(control(SelectMain,1,mainHandoffProof(historical,fieldConsole.arena),nullptr,0));assert(noop.status==200&&noop.revision==7&&commits==0);player=2;

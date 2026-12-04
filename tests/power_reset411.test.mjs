@@ -34,6 +34,7 @@ test('actual target reset is one atomic wake/unpair checkpoint; old retries cann
 #include "connection.h"
 #include "hits.h"
 #include "report_delivery.h"
+#include "target_color_preview.h"
 using namespace lasergame;
 uint32_t millis(){return 10000;}
 struct Received{Mac from;Packet packet;Received(Mac sender,Packet p):from(sender),packet(p){}};
@@ -42,7 +43,7 @@ std::array<uint8_t,256> persisted;bool okay=true;int commits=0,enabled=0,shown=0
 namespace lasergame{struct Guard{bool failed=false;};Guard& storageGuard(){static Guard g;return g;}bool commitStorage(){++commits;if(!okay)return false;persisted=EEPROM.data;return true;}}
 MainRole mainRole;TargetConnection connection;LowPowerState lowPowerState;TestModeRuntime testController;TestHitDelivery testHit;bool testHadHit=true;
 TargetColourState idleColour;uint8_t resetIdleHue=16;HitDelivery hitDelivery;struct{void reset(){}}unsafeConfirm;bool deathAnimation=true,wasAlive=false,hasAppliedColor=false;
-uint32_t colorToken=42,teamColor=123;Mac colorOwner;ColorReceipt colorReceipt;uint8_t savedPairRecord[24];Mac savedGun;
+uint32_t colorToken=42,teamColor=123;Mac colorOwner;ColorReceipt colorReceipt;TargetColorPreview targetPreview;uint8_t savedPairRecord[24];Mac savedGun;
 struct{void enableIRIn(){++enabled;}}irrecv;void showLeds(uint32_t){++shown;}
 Packet ack;struct{void send(const Mac&,const Packet& p){ack=p;}}radio;
 void receive(const Packet& packet){const Received event(gunMac(7),packet);const uint32_t now=10000;for(int once=0;once<1;++once){

@@ -13,8 +13,10 @@ int main(){for(uint32_t start:{100u,UINT32_MAX-1000u}){
  assert(!h.poll(true,true,true,start)&&h.consumed());assert(!h.poll(true,true,true,start+1999));
  assert(h.poll(true,true,true,start+2000));assert(!h.poll(true,true,true,start+2001));
  assert(!h.poll(false,true,true,start+6000)&&h.consumed());
- assert(!h.poll(false,true,false,start+6001)&&!h.consumed());
- assert(!h.poll(false,true,true,start+6002)&&!h.consumed());
+ assert(!h.poll(false,true,false,start+6001)&&h.consumed());
+ assert(!h.poll(false,false,true,start+6002)&&h.consumed());
+ assert(!h.poll(false,false,false,start+6003)&&!h.consumed());
+ assert(!h.poll(false,true,true,start+6004)&&!h.consumed());
 }}
 `);
 });
@@ -56,6 +58,38 @@ int main(){setup();assert(wakeGunFromButtons()==AckOk&&commits==1&&hardware==1&&
 });
 function compile(name,input){mkdirSync('.build',{recursive:true});execFileSync(process.env.CXX??'c++',['-x','c++','-std=c++11','-Wall','-Wextra','-Werror','-pedantic','-fsanitize=undefined','-Ilib/LaserGame','-o','.build/'+name,'-'],{input});execFileSync('.build/'+name);}
 function block(source,marker){const start=source.indexOf(marker);assert(start>=0);let depth=0;for(let end=source.indexOf('{',start);end<source.length;++end){if(source[end]==='{')++depth;if(source[end]==='}'&&!--depth)return source.slice(start,end+1);}throw new Error(marker);}
+test('applied local wake publishes its exact power receipt immediately and repairs a lost first report without flash writes',()=>{
+ const runtime=readFileSync('gun/runtime_services.h','utf8');
+ compile('test_local_wake_publisher',`
+#include <cassert>
+#include <vector>
+#include "kit_control.h"
+using namespace lasergame;
+uint8_t addressSelf[6]={0x32,0x32,0x32,0x32,0x32,1};
+struct Received{Mac from;Packet packet;};
+struct{LowPowerState lowPowerState;MainRole role;unsigned observed=0;void observe(const Received& event,uint32_t){assert(event.from==gunMac(1));++observed;}}fieldConsole;
+struct{std::vector<Packet> sent;void broadcast(const Packet& packet){sent.push_back(packet);}}radio;
+${block(runtime,'void publishPower(')}
+int main(){
+ fieldConsole.role.id=3;fieldConsole.role.generation=46;
+ auto& state=fieldConsole.lowPowerState;state.valid=true;state.main=3;state.generation=46;state.ticket=100;state.on=true;
+ publishPower(1000);assert(radio.sent.size()==1&&radio.sent.back().value==((100u<<8)|1));
+ state.on=false;state.ticket=101;publishPower(1001);
+ assert(radio.sent.size()==2&&radio.sent.back().value==(101u<<8)&&radio.sent.back().term==46&&radio.sent.back().session()==(kLowPowerScope|3));
+ // Drop that first broadcast at the receiver; unchanged serviced-loop calls
+ // must not emit storms, and the existing three-second repair repeats Off.
+ publishPower(1002);publishPower(4000);assert(radio.sent.size()==2);
+ publishPower(4001);assert(radio.sent.size()==3&&radio.sent.back().value==(101u<<8));
+ fieldConsole.role.id=9;fieldConsole.role.generation=47;
+ publishPower(7001);assert(radio.sent.back().term==46&&radio.sent.back().session()==(kLowPowerScope|3));
+ // Changing the observed Main cannot relabel a persisted old power receipt.
+ state.main=9;state.generation=47;state.ticket=102;const uint32_t wrap=UINT32_MAX-1000;
+ publishPower(wrap);const auto count=radio.sent.size();publishPower(wrap+2999);assert(radio.sent.size()==count);
+ publishPower(wrap+3000);assert(radio.sent.size()==count+1&&radio.sent.back().value==(102u<<8)&&radio.sent.back().term==47);
+ assert(fieldConsole.observed==radio.sent.size());
+}
+`);
+});
 test('sleeping paired targets report independently when a normal-power gun cannot relay their status',()=>{
  const source=readFileSync('plastron/plastron.ino','utf8');
  compile('test_target_standby_reporting410',`
@@ -201,7 +235,7 @@ int main(){
 }
 `);
  assert.match(gun,/homeReceiver\.begin\([^;]*"gun",\s*player,\s*led,/);
- assert.match(gun,/maintenance\.begin\([^;]*radio\.channel,led\)/);
+ assert.doesNotMatch(gun,/maintenance\.begin/);
  const target=readFileSync('plastron/plastron.ino','utf8');
  assert.match(target,/if\(lowPowerState\.on\)/);
 });

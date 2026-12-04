@@ -13,7 +13,10 @@ using namespace lasergame;
 int main(){
  Device d;d.setTestMode(true);d.setPowerTicket(50);d.setLowPower(false,false);
  assert(!d.observePower((49u<<8)|1)&&!d.lowPowerKnown()&&!d.lowPower()&&d.testMode());
- assert(!d.observePower((50u<<8)|1)&&d.observePower(50u<<8)&&d.lowPowerKnown()&&!d.lowPower());
+ assert(d.observePower(50u<<8)&&d.lowPowerKnown()&&!d.lowPower());
+ assert(!d.observePower((50u<<8)|1)&&d.observePower(50u<<8)); // Confirmed Off still fences an opposite duplicate.
+ Device unknown;unknown.setPowerTicket(50);unknown.setLowPower(false,false);
+ assert(unknown.observePower((50u<<8)|1)&&unknown.lowPowerKnown()&&unknown.lowPower()); // An unknown placeholder is not applied Off.
  assert(d.observePower((51u<<8)|1)&&d.lowPower()&&!d.observePower(50u<<8));
  assert(!d.observePower(51u<<8)&&d.observePower(52u<<8)&&!d.lowPower());
  d.setPowerTicket(0);d.setLowPower(true,false);assert(d.observePower(0)&&!d.lowPower()&&d.testMode());

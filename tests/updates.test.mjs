@@ -20,6 +20,15 @@ test('only active device gets a spinner; success and errors are explicit',()=>{
   assert.equal(updateStatus({state:'complete'},{}).icon,'success');
   assert.equal(updateStatus({state:'failed',error:'Lost'},{}).error,'Lost');
 });
+test('parallel home percentages are device-local, bounded and never borrowed from legacy upload state',()=>{
+  const job={transport:'home',upload:{state:'uploading',progress:99}};
+  assert.equal(updateStatus({state:'uploading',progress:12},job).label,'Uploading · 12%');
+  assert.equal(updateStatus({state:'uploading',progress:67.9},job).label,'Uploading · 67%');
+  for(const [progress,expected]of [[-1,0],[0,0],[100,100],[120,100]])
+    assert.equal(updateStatus({state:'uploading',progress},job).label,'Uploading · '+expected+'%');
+  for(const progress of [undefined,null,NaN,Infinity,'43'])assert.equal(updateStatus({state:'uploading',progress},job).label,'Uploading');
+  for(const state of ['queued','waiting','verifying','complete','failed'])assert.doesNotMatch(updateStatus({state,progress:43},job).label,/%/);
+});
 test('only fresh active fleet devices have an updating overlay',()=>{
   const active={kind:'target',id:17,state:'uploading'};
   for(const state of ['preparing','uploading','verifying','restarting'])assert.deepEqual(activeUpdateDevices({state,devices:[{...active,state}]},1000,1001),[{...active,state}]);

@@ -4,7 +4,8 @@ import {DEFAULT_PLAYER_NAMES} from './equipment-config.mjs';
 export const DEFAULT_NAMES=[...DEFAULT_PLAYER_NAMES];
 // Independent gameplay floors, not the current gun/target release labels.
 export const GAMEPLAY_MINIMUM={gun:412,target:412};
-export const DEFAULT_TEAMS=[['PINK','#ef60a6'],['RED','#ff0000'],['BLUE','#0000ff'],['GREEN','#00ff00'],['YELLOW','#ffff00'],['PURPLE','#800080'],['ORANGE','#ff8000'],['CYAN','#00ffff'],['TEAL','#008080'],['LIME','#80ff00'],['NAVY','#000080'],['MAROON','#800000'],['OLIVE','#808000'],['CORAL','#ff8060'],['INDIGO','#6040c0'],['WHITE','#ffffff']].map(([name,color],id)=>({id,name,color,lightsOff:false}));
+// Current Demo/new choices only. Reported catalogues and historical RGB stay exact.
+export const DEFAULT_TEAMS=[['PINK','#ff00aa'],['RED','#ff0000'],['BLUE','#0000ff'],['GREEN','#00ff00'],['YELLOW','#ffff00'],['PURPLE','#ff00ff'],['ORANGE','#ff4000'],['CYAN','#00ffff'],['AQUA','#00ff80'],['LIME','#80ff00'],['AZURE','#0040ff'],['ROSE','#ff0040'],['GOLD','#ffc000'],['CORAL','#ff6040'],['VIOLET','#8000ff'],['WHITE','#ffffff']].map(([name,color],id)=>({id,name,color,lightsOff:false}));
 export const DEFAULT_RULES={mode:'score',respawnMs:8000,reloadMs:2000,fireIntervalMs:120,ammoMax:40,lives:255,minutes:20,lights:true,friendlyFire:true,ammoUnlimited:false,holdToFire:false,disableShootingSound:false,disableKillConfirmationSound:false,irCorrection:true,unsafeIr:false,killFront:100,killBack:100,deathFront:-50,deathBack:-50};
 export const presetRules=mode=>({...DEFAULT_RULES,mode,lives:mode==='lives'?5:255,minutes:mode==='lives'?0:20});
 export const DEFAULT_PRESETS=[{id:'classic-score',name:'Classic score',rules:presetRules('score')},{id:'last-team',name:'Last team standing',rules:presetRules('lives')},{id:'quiet-score',name:'Quiet score',rules:{...presetRules('score'),disableShootingSound:true,disableKillConfirmationSound:true}},{id:'unlimited-ammo',name:'Unlimited ammo',rules:{...presetRules('score'),ammoUnlimited:true}}];
@@ -25,6 +26,46 @@ export function kitReady42(player,devices,meta){
   if(main?.lowPower===true||meta.lowPower===true||player.lowPower===true||minimum>=410&&(main?.lowPower!==false||player.lowPower!==false))return false;
   if(![2,3,4].includes(meta.controlVersion)||(meta.controlVersion>=3&&meta.arena?.teamPolicy!=='all-teams')||!main?.online||main.statusFresh===false||main.protocol!==5||!Number.isInteger(main.firmwareCode)||main.firmwareCode<gunMinimum||!player.online||player.statusFresh===false||player.protocol!==5||!Number.isInteger(player.firmwareCode)||player.firmwareCode<gunMinimum||player.disabled===true||player.teamConfirmed!==true||!setupSynced(player,meta.arena)||!player.front||!player.back||player.usbUploading||player.usbUnavailableTarget)return false;
   return ['Front','Back'].every(position=>devices.some(d=>d.kind==='target'&&d.gun===player.id&&d.position===position&&d.online&&d.statusFresh!==false&&d.finalized===true&&d.linked&&d.firmwareCode>=targetMinimum&&d.lowPower!==true&&(targetMinimum<410||d.lowPower===false)));
+}
+export function startReadinessReason(player,devices,meta){
+  if(!player)return 'Not ready';
+  if(kitReady42(player,devices,meta))return ''; // The canonical predicate alone determines eligibility.
+  if(!player.online||player.statusFresh===false)return 'Offline';
+  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer);
+  if(!main?.online||main.statusFresh===false)return 'Main offline';
+  if(main.lowPower===true||meta.lowPower===true)return 'Main low power';
+  if(player.lowPower===true)return 'Low power';
+  // These label thresholds mirror existing old-frame acceptance, not release numbers.
+  const minimum=meta.controlVersion>=4?(main.firmwareCode>=412?412:main.firmwareCode>=411?411:main.firmwareCode>=410?410:main.firmwareCode>=409?409:408):meta.controlVersion===3?(main.firmwareCode>=407?407:main.firmwareCode>=406?406:main.firmwareCode>=405?405:main.firmwareCode>=404?404:403):402;
+  const gunMinimum=main.firmwareCode>=413?GAMEPLAY_MINIMUM.gun:minimum,targetMinimum=main.firmwareCode>=413?GAMEPLAY_MINIMUM.target:minimum;
+  if(![2,3,4].includes(meta.controlVersion)||main.protocol!==5||player.protocol!==5)return 'Needs update';
+  if(!Number.isInteger(main.firmwareCode)||!Number.isInteger(player.firmwareCode))return 'Firmware unknown';
+  if(main.firmwareCode<gunMinimum||player.firmwareCode<gunMinimum)return 'Needs update';
+  if(minimum>=410&&main.lowPower!==false)return 'Main power unknown';
+  if(minimum>=410&&player.lowPower!==false)return 'Power unknown';
+  if(player.usbUploading||player.usbUnavailableTarget)return 'Updating';
+  if(player.disabled===true)return 'Disabled';
+  if(player.teamConfirmed!==true)return 'Choose team';
+  if(!setupSynced(player,meta.arena))return 'Sync settings';
+  const positions=['Front','Back'],kit=positions.map(position=>devices.filter(d=>d.kind==='target'&&d.gun===player.id&&d.position===position));
+  if(kit.every(members=>!members.length))return 'Targets missing';
+  for(let index=0;index<kit.length;index++){
+    const position=positions[index],members=kit[index];
+    if(!members.length)return position+' missing';
+    const fresh=members.filter(d=>d.online&&d.statusFresh!==false);
+    if(!fresh.length)return position+' offline';
+    if(fresh.some(d=>d.finalized===true&&d.linked&&d.firmwareCode>=targetMinimum&&d.lowPower!==true&&(targetMinimum<410||d.lowPower===false)))continue;
+    const target=fresh.find(d=>d.finalized===true&&d.linked)??fresh[0];
+    if(target.lowPower===true)return position+' low power';
+    if(!Number.isInteger(target.firmwareCode))return 'Firmware unknown';
+    if(target.firmwareCode<targetMinimum)return 'Needs update';
+    if(targetMinimum>=410&&target.lowPower!==false)return position+' power unknown';
+    if(target.finalized!==true||!target.linked)return 'Pairing incomplete';
+  }
+  if(!player.front&&!player.back)return 'Targets missing';
+  if(!player.front)return 'Front missing';
+  if(!player.back)return 'Back missing';
+  return 'Not ready';
 }
 export function lowPowerStartReason(devices,meta,selected=null){
   const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer);

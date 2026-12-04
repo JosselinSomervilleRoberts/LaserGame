@@ -73,7 +73,7 @@ class Radio {
     RadioReport report;
     if (!mac || !decodeReport(data,len,report)||
         (extendedReport(report.packet.idMessage)&&
-         (report.packet.idMessage==kColorAck?!isTarget(Mac(mac)):
+         (report.packet.idMessage==kColorAck||report.packet.idMessage==kColorPreviewReply?!isTarget(Mac(mac)):
           report.packet.idMessage==kHealthReport||ownMetadata(report.packet.idMessage)?
             (!isGun(Mac(mac))&&(!isTarget(Mac(mac))||ownMetadata(report.packet.idMessage)&&targetMetadataSlot(report.packet.idMessage)<0)):!isGun(Mac(mac))))) { ++malformed; return; }
     ++received;

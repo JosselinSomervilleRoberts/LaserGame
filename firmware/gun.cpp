@@ -7,7 +7,8 @@ void sendParametersCibles();
 void verifierConnexion();
 void handleValidatedGameMessage(const lasergame::Received& event);
 void estTouche(uint8_t,uint8_t,uint8_t,uint8_t,uint8_t);
-void stopperPartie();
+namespace lasergame {struct GameDescriptor;}
+bool stopperPartie(uint32_t ticket=0,const lasergame::GameDescriptor* terminal=nullptr);
 long chooseValue(String,int,long,String);
 bool chooseBinary(String,bool);
 bool checkButtonPress(int);

@@ -1,4 +1,4 @@
-# Game API · gun 4.16 / target 4.14
+# Game API · gun 4.23 / target 4.17
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -23,6 +23,9 @@ self identity, journal readiness and heap/maxBlock/monitorBytes, below512 bytes.
 The read-only `/api/relay` compatibility name contains empty legacy slots; it
 cannot cache, dispatch or serve an image. All old image/chunk/blob/dispatch/pull
 routes are removed. Packed LGM5's historical cache/relay slots remain zero.
+ArduinoOTA and its separate maintenance AP/server are removed too. LGM5's old
+entry slots117..123 remain zero and readable `update` is null; lengths are unchanged.
+Checked USB installation remains available for every older assembled board.
 
 Laptop `/api/ota/fleet` uses home transport only. It serves authenticated immutable
 images on a private LAN port, while UI/control endpoints remain loopback-only.
@@ -30,8 +33,87 @@ Up to three downloads settle before build verification and the next wave. Main
 goes last and must prove exact image/reboot and fresh full feed with12422 heap /
 6166 block; transient post-boot RAM waits read-only for at most30 seconds.
 Power settings, pairings, identities, scores and history are not reset by OTA.
+Gun4.18 uses the existing three paced Main-claim/read-only-resync pairs to repair
+missing target metadata/power, with a five-second cooldown and no healthy-device
+traffic. It never evicts controls or runs during games, commands or updates.
+Target4.16's resync reply includes the unchanged saved power receipt; old scope
+is not upgraded, and reports never refresh presence or write flash. Unknown still
+blocks readiness. Lobby LED rendering ignores an old death without changing it.
+UI power `?` means unknown; Device debug LED labels describe expected output from
+reports, not electrical feedback. No API/radio/EEPROM layout or gameplay-floor change.
+Gun4.19 uses retained TCP-owned copies for binary command replies too. Partial
+headers/body writes cannot discard the remaining LGA4 bytes; the request-owned
+20-byte reply and native15-second inactivity limit remain. No command is replayed
+to repair a timeout, and no extra1024-byte body workspace is needed for this reply.
 Standby fixes the arena channel; a cached same-channel home reconnect remains
 possible. Blue OTA blinking temporarily overrides the standby indication.
+Gun4.20 preserves the same command/ACK and journal semantics while moving the
+role-sized immutable configuration snapshot from the4-KiB application stack to
+temporary aligned storage. Admission preserves the6000-byte network reserve;
+allocation failure occurs before flash and blocks later writes of staged drafts.
+Reentrant journal commits reject. Rule-edit drafts use a separate stack frame.
+Target4.17 also fences scans while sleeping. The preview protocol is optional
+radio-only; existing HTTP team Apply and persistent catalog/history formats remain.
+Selecting the already-current settled Main is a scoped reaffirmation, not a
+handoff: it changes no generation, testing, power or stored data, and re-announces
+the existing owner for two seconds. It rejects active/frozen/unsettled scope.
+Selecting another gun still requires confirmed testing-Off and exact persisted
+profile/terminal-descriptor proof; unknown Off is never bypassed.
+Gun4.21 checkpoints the terminal descriptor and stopped local runtime together
+before reporting Stop, sending target state or acknowledging a terminal
+descriptor. It no longer relies on the next background descriptor broadcast.
+Scores, lives, identities and unknown clock data are preserved; a failed commit
+cannot publish a successful Stop. Generic kit disconnect is not a global end.
+Start during final-result capture returns409/AckBusy with revision0, not an
+unavailable-kit mask. The14-second Score /2-second Lives settlement and bounded
+history commit are unchanged. No rejected Start is automatically repeated.
+Only a fresh monitor served by the ready current Main carries
+`X-LaserGame-Result-Pending: 0` or `1`. Laptop and Android adapters expose that
+optional header as `resultPending`; absent, malformed, follower and historical
+responses do not prove readiness. Packed frames/reserved bits remain unchanged,
+so older apps keep monitoring. The UI blocks Start and retains provisional
+results while this authoritative capture is pending; it never finalizes a live
+fallback during that wait. USB has no header and remains unknown.
+Packed Stop retains its request-owned response while accepted gun-control retries
+drain in the serviced loop, within the original three-second admission deadline.
+It then executes once; changed Main/match scope rejects without cancelling the
+accepted controls. Follower APIs use the same queue and original caller identity.
+Home-coordinator status, build and snapshot reads close their completed HTTP
+connections so idle sockets do not pin ESP8266 RAM between waves. Normal console
+pooling, image downloads, native15-second inactivity limits and memory guards are
+unchanged. An unconfirmed power request cannot hide valid target presence;
+awake targets with a sleeping owner report directly at their existing rate.
+Each uploading device's `progress` is the percentage of image body bytes
+accepted by the laptop's response writes, independent of other parallel pulls.
+It is transfer progress, not flash success; exact reboot/build proof is still
+required before `complete`. Waiting and verification stages have no percentage.
+Receiver-local failures remain failed without replay; other selected boards
+continue in bounded waves while the captured Main/game/source stays valid.
+Main is still last. Stop or global scope/storage failures halt new dispatches;
+active pulls settle before the laptop image server closes. A batch with any
+unconfirmed board remains failed, even when the other boards completed.
+Laptop `/api/source` exposes only `otaPasswordConfigured`, never the credential.
+The password input is hidden when that flag is true; OTA authentication remains.
+An unavailable fingerprint on a current-version board gets one fresh nonce-bound
+probe, not an automatic flash. If still unknown, that board remains unconfirmed
+without a dispatch while other boards continue. Only fresh matching build proof
+permits a skip; a known different image may still be updated at the same version.
+Successful cached laptop feeds use Main's existing ten-second presence window
+only for explicitly reported standby; normal/unknown power remains four seconds.
+Score freshness and transport-failure retention are not extended. This adds no
+radio traffic or firmware timing change.
+Gun4.23 keeps the normal startup/lobby LCD frame visible without enabling its
+backlight when booting or remaining in standby; wake-hold feedback overlays it.
+Physical blue+black wake remains gun-only and journals once. Its
+applied power receipt is broadcast immediately, with the existing three-second
+repair cadence for twenty seconds; there are no hold/heartbeat flash writes.
+Main distinguishes an unconfirmed power-command placeholder from a known applied
+receipt: a matching-ticket actual wake can replace only the former. A confirmed
+equal-ticket contradiction and lower tickets still reject. Pending commands do
+not complete unless their exact expected receipt arrives. Sender/Main/generation,
+firmware/freshness and restart invalidation are unchanged; power never proves presence.
+The individual UI power icon also requires fresh device status: cached sleep
+values on offline/stale/paused feeds are unknown, never optimistic normal power.
 
 ## Historical notes through 4.12
 
@@ -146,7 +228,10 @@ Draft/select/save never controls hardware; Apply remains explicit. Main, guns
 and both targets must be409 before Start. `/api/relay` advertises `irTiming49`;
 only an explicitly selected Main may bootstrap it before a receiver batch.
 
-Default Start includes all online guns, even those not ready; a missing kit or
+The console's Start dialog defaults to ready kits and sends an explicit confirmed
+participant mask. Opening/cancelling is local-only; Main/source/game scope and
+every selected kit are rechecked before dispatch, without silently shrinking it.
+Direct API Start with no selection still includes all online guns, even those not ready; a missing kit or
 applied mode/revision proof rejects the whole mask. Partial post-dispatch failure
 is unknown, never confirmed success, and requires explicit Stop before retrying.
 Final credit-pending reports suppress score freshness until settlement; a missing

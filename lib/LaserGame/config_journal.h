@@ -2,6 +2,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <memory>
+#include <new>
 
 #include "identity_guard.h"
 
@@ -52,6 +54,7 @@ class ConfigJournal {
            configCrc(bytes, stored) == currentCrc;
   }
   bool begin(size_t wanted = kConfigBytes) {
+    if (writing) return fail("Configuration commit already running");
     ready = restored = false;
     reason = "";
     identity = IdentityGuard();
@@ -91,10 +94,20 @@ class ConfigJournal {
     return true;
   }
   bool commit(const uint8_t* bytes, size_t size = kConfigBytes) {
+    if (writing) return fail("Configuration commit already running");
     if (!ready || !bytes || size < stored || !kindSize(configKind(bytes), size) ||
         !identity.matches(bytes))
       return fail("Configuration identity or size changed");
-    alignas(4) uint8_t payload[kConfigMaxBytes];
+    // Keep an immutable, aligned snapshot across flash-driver yields without
+    // reserving the gun's 1152-byte payload on its 4-KiB application stack.
+    std::unique_ptr<uint32_t[]> words(new (std::nothrow) uint32_t[size / 4]);
+    if (!words) return fail("Configuration snapshot memory unavailable");
+    uint8_t* const payload = reinterpret_cast<uint8_t*>(words.get());
+    struct Writing {
+      bool& active;
+      explicit Writing(bool& value) : active(value) { active = true; }
+      ~Writing() { active = false; }
+    } transaction(writing);
     memcpy(payload, bytes, size);
     Record a, b;
     int selected = -1;
@@ -130,7 +143,7 @@ class ConfigJournal {
   IdentityGuard identity;
   uint32_t currentCrc = 0;
   uint16_t stored = 0;
-  bool ready = false, restored = false;
+  bool ready = false, restored = false, writing = false;
   const char* reason = "";
   bool fail(const char* text) {
     reason = text;

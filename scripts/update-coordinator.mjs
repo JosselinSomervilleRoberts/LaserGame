@@ -114,11 +114,23 @@ export class UpdateCoordinator {
   async selectedBuilds(scope,password,plan,images,devices,deadline=Infinity){
     const guns=plan.filter(d=>d.kind==='gun'&&images.some(i=>i.kind==='gun'&&i.buildIdentity)).map(d=>d.id);
     const result=guns.length?await this.probeBuilds(scope,password,guns,0,deadline):{builds:[]};
+    const gunImage=images.find(i=>i.kind==='gun'&&i.buildIdentity);
+    const missing=guns.filter(id=>devices.some(d=>d.kind==='gun'&&d.id===id&&d.firmwareCode===gunImage.firmwareCode)&&
+      !result.builds.some(b=>b.kind==='gun'&&b.id===id&&b.firmwareCode===gunImage.firmwareCode&&b.fingerprint));
+    if(missing.length){const retry=await this.probeBuilds(scope,password,missing,0,deadline);
+      for(const id of missing){const replacement=retry.builds.find(b=>b.kind==='gun'&&b.id===id),index=result.builds.findIndex(b=>b.kind==='gun'&&b.id===id);
+        if(replacement){if(index>=0)result.builds[index]=replacement;else result.builds.push(replacement);}}
+    }
     const image=images.find(i=>i.kind==='target'&&i.buildIdentity);
     if(image)for(const d of plan.filter(d=>d.kind==='target')){
       // An older label cannot be current: don't spend a probe timeout on it.
       if(!devices.some(peer=>peer.kind==='target'&&peer.id===d.id&&peer.firmwareCode===image.firmwareCode))continue;
-      const report=await this.probeBuilds(scope,password,[d.id],d.id,deadline);result.builds.push(...report.builds);
+      let report;
+      for(let attempt=0;attempt<2;++attempt){
+        report=await this.probeBuilds(scope,password,[d.id],d.id,deadline);
+        if(report.builds.some(b=>b.id===d.id&&b.firmwareCode===image.firmwareCode&&b.fingerprint))break;
+      }
+      result.builds.push(...report.builds);
     }
     if(this.now()>=deadline)throw this.reportsUnavailable(plan.map(d=>d.kind+':'+d.id));
     return result;

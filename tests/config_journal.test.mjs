@@ -224,6 +224,7 @@ struct Hardware{
   Hardware(){memset(sectors,255,sizeof(sectors));}
   uint8_t* at(uint32_t address){const uint32_t base=address&~uint32_t(4095);const int index=base==kConfigBankA?0:base==kConfigBankB?1:base==kConfigMirror?2:-1;assert(index>=0);return sectors[index]+(address&4095);}
   uint32_t getChipId(){return 0x987654;}uint32_t getFlashChipRealSize(){return realSize;}
+  uint32_t getFreeHeap(){return 24000;}uint32_t getMaxFreeBlockSize(){return 20000;}
   bool flashRead(uint32_t address,uint32_t* data,size_t size){assert(!(address&3)&&!(uintptr_t(data)&3));memcpy(data,at(address),size);return true;}
   bool flashWrite(uint32_t address,const uint32_t* data,size_t size){assert(!(address&3)&&!(uintptr_t(data)&3));++mutations;memcpy(at(address),data,size);return true;}
   bool flashEraseSector(uint32_t sector){const uint32_t address=sector*4096;if(failMirror&&address==kConfigMirror)return false;++mutations;memset(at(address),255,4096);return true;}

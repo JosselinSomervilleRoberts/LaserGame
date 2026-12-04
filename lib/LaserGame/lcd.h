@@ -4,6 +4,7 @@
 #include "display_state.h"
 #include "version.h"
 #include "lcd_icons.h"
+#include "power_policy.h"
 
 namespace lasergame {
 enum class LcdBank : uint8_t { Icons, Progress };
@@ -36,6 +37,15 @@ inline void lcdBar(LcdFrame& frame, const char* title, uint8_t units) {
     const uint8_t fill = units > cell * 5 ? uint8_t(units - cell * 5) : 0;
     frame.rows[1][cell] = fill ? char(fill > 5 ? 5 : fill) : ' ';
   }
+}
+inline LcdFrame formatWakeLcdFrame(const WakeHold& hold,uint32_t now){
+  LcdFrame frame;
+  if(hold.holding&&!hold.fired)lcdBar(frame,"Wake gun",hold.progress(now));
+  else if(hold.fired){
+    lcdLiteral(frame.rows[0],LASERGAME_DISPLAY_LITERAL("Wake failed"),16,true);
+    lcdLiteral(frame.rows[1],LASERGAME_DISPLAY_LITERAL("Release / retry"),16,true);
+  }
+  return frame;
 }
 inline const char* lcdMenuLabel(MenuAction action) {
   switch (action) {
@@ -101,7 +111,7 @@ inline LcdFrame formatLcdFrame(DisplayState& state, const DisplayView& view, uin
     return frame;
   }
   if (mode == DisplayMode::Hold) {
-    lcdBar(frame, "Menu", state.holdProgress(now));
+    lcdBar(frame, state.holdAction == MenuHoldAction::Team ? "Choose team" : "Menu", state.holdProgress(now));
     return frame;
   }
   if (mode == DisplayMode::Reload && !view.paused && !view.disabled) {

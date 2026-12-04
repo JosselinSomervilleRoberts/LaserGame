@@ -112,9 +112,46 @@ test('failed OTA exposes Retry, preserves an offline selection and unlocks when 
   p.run('feedHealthy=false;retryFailedUpdate(0)');assert.equal(p.elements.get('updatesDialog').open,true);assert.equal(p.run('updateSelection.has("gun:9")'),true);assert.equal(p.elements.get('prepareUpdates').disabled,true);
   p.run('devices='+JSON.stringify([{...gun,id:9,updateReady:true,sharedUpdateReady:true}])+';feedHealthy=true;byId("updatesConsent").checked=true;renderUpdateSelection()');assert.equal(p.elements.get('prepareUpdates').disabled,false);assert.equal(p.run('retryUpdateScope.expectedHostPlayer'),1);
 });
+test('update labels precede a fixed trailing icon, including parallel percentages and failed rows',()=>{
+  const p=page();p.run('otaJob={state:"uploading",transport:"home",devices:[{kind:"target",id:1,state:"uploading",progress:37},{kind:"target",id:3,state:"uploading",progress:82},{kind:"gun",id:9,state:"complete"},{kind:"target",id:20,state:"failed",error:"No proof"}]};renderOtaJob()');
+  const html=p.elements.get('uploadList').innerHTML;
+  for(const label of ['Uploading · 37%','Uploading · 82%','Updated','Not confirmed'])
+    assert.ok(html.includes('<span>'+label+'</span><svg'),label+' must precede its icon');
+  assert.match(html,/data-update-retry="3"/);
+  const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
+  assert.match(css,/\.upload-row>\.update-result,\.upload-error>\.update-result\{[^}]*display:flex;[^}]*align-items:center;[^}]*justify-content:flex-end/);
+  assert.match(css,/\.update-result>svg\{width:16px;height:16px;flex:0 0 16px\}/);
+});
 test('offline failed targets remain visibly selected in the retry dialog',()=>{
   const p=page();p.run('otaJob={state:"failed",hostPlayer:1,term:1,devices:[{kind:"target",id:19,state:"failed"}]};feedHealthy=false;retryFailedUpdate(0)');
   assert.match(p.elements.get('updateDeviceChoices').innerHTML,/Target 19/);assert.match(p.elements.get('updateDeviceChoices').innerHTML,/data-update-select="target:19" checked disabled/);assert.equal(p.elements.get('updateSelectionCount').textContent,'1 selected · 1 waiting');assert.equal(p.elements.get('prepareUpdates').textContent,'Waiting for connection');
+});
+test('configured OTA credentials hide the redundant input without disabling authentication fallback',()=>{
+  const p=page();p.run('feedHealthy=true;sourceInfo={otaPasswordConfigured:true};byId("otaPassword").value="old-entry";requestUpdate()');
+  assert.equal(p.elements.get('otaPasswordField').hidden,true);assert.equal(p.elements.get('otaPassword').value,'');
+  p.run('sourceInfo={otaPasswordConfigured:false};requestUpdate()');assert.equal(p.elements.get('otaPasswordField').hidden,false);
+});
+test('power unknown is visibly different from Off and a missing target firmware explains unready kits',()=>{
+  const p=page();p.run('feedHealthy=true;devices='+JSON.stringify([{...gun,lowPower:false},{kind:'target',id:1,gun:1,online:true,statusFresh:true,finalized:true,linked:1,lowPower:null,firmwareCode:0}])+';meta.devices=devices');
+  const html=p.run('equipmentPowerButton(devices[1])');assert.match(html,/power-unknown-symbol[^>]*>\?/);assert.match(html,/Awaiting firmware report/);
+  assert.equal(p.run('setupState(devices[0],devices)'),'Target 1 firmware unknown');
+  p.run('devices[1].firmwareCode=416');assert.equal(p.run('setupState(devices[0],devices)'),'Target 1 power unknown');
+});
+test('LED diagnostics distinguish standby, actual game death and the old lobby darkness without inventing hardware feedback',()=>{
+  const p=page();p.run('devices='+JSON.stringify([{...gun,alive:0,playing:0,lights:1,lowPower:false},{kind:'target',id:19,gun:1,online:true,statusFresh:true,finalized:true,linked:1,lowPower:false,firmwareCode:415}])+';meta.devices=devices');
+  assert.equal(p.run('targetLedState(devices[1],devices)'),'Off · old lobby death flag');
+  p.run('devices[1].firmwareCode=416');assert.equal(p.run('targetLedState(devices[1],devices)'),'Lobby pattern');
+  p.run('devices[0].playing=1');assert.equal(p.run('targetLedState(devices[1],devices)'),'Off · in-game death');
+  p.run('devices[1].lowPower=true');assert.equal(p.run('targetLedState(devices[1],devices)'),'Off · standby');
+  p.run('devices[1].lowPower=null');assert.equal(p.run('targetLedState(devices[1],devices)'),'Unknown · power not reported');
+  p.run('devices[1].online=false');assert.equal(p.run('targetLedState(devices[1],devices)'),'Unknown · no fresh status');
+});
+test('an open descriptor with no playing reports is visible and still blocks power, never silently ended',()=>{
+  const p=page();p.run('devices='+JSON.stringify([{...gun,lowPower:false}])+';meta.devices=devices;feedHealthy=true;meta.meta={descriptorKnown:true,gameEnded:false,gameId:"0100000100000001",participantMask:1};render()');
+  assert.match(p.elements.get('matchLabel').textContent,/Unconfirmed round/);assert.equal(p.elements.get('matchButton').textContent,'Stop game');
+  assert.equal(p.elements.get('lowPowerButton').disabled,true);assert.match(p.elements.get('startBlockReason').textContent,/Use Stop game/);assert.equal(p.elements.get('startBlockReason').hidden,false);
+  assert.match(p.run('equipmentPowerButton(devices[0])'),/disabled/);assert.match(p.run('equipmentPowerButton(devices[0])'),/Stop the unfinished round/);
+  assert.equal(p.run('meta.meta.gameEnded'),false);
 });
 test('Stop uploads is a scoped explicit request and a changed job cannot be mistaken for stopped',async()=>{
   let sent;const p=page(async(path,options)=>{assert.equal(path,'/api/ota/stop');sent=JSON.parse(options.body);return {ok:true,json:async()=>({state:'waiting',hostPlayer:1,term:1,jobId:44,devices:[],stopRequested:true})};});p.run('otaJob={state:"waiting",hostPlayer:1,term:1,jobId:44,devices:[]};pendingUpdate={fleet:true}');await p.run('stopUploads()');assert.deepEqual(sent,{expectedHostPlayer:1,expectedMainTerm:1,expectedJobId:44});assert.equal(p.run('otaJob.stopRequested'),true);
@@ -185,12 +222,107 @@ test('mode switching is a local draft action without a second confirmation or ha
   const p=page(async()=>assert.fail('Draft changes must not send'));p.run('fillRules(presetRules("score"));confirm=()=>{throw new Error("No mode confirmation")};selectRuleMode("lives")');assert.equal(p.elements.get('ruleMode').value,'lives');assert.equal(p.elements.get('ruleLives').value,5);assert.equal(p.elements.get('ruleMinutes').value,0);assert.equal(p.run('meta.arena.rules.mode'),'score');
 });
 test('Demo stop, Apply Lives and Start render remaining lives per player and side, with an explicit untimed clock',async()=>{
-  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');p.run('openRules();selectRuleMode("lives")');await p.run('saveRules({preventDefault(){}})');await p.run('poll()');await p.run('control("start")');await p.run('poll()');
+  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');p.run('openRules();selectRuleMode("lives")');await p.run('saveRules({preventDefault(){}})');await p.run('poll()');await p.run('control("start")');await p.run('confirmStartSelection()');await p.run('poll()');
   assert.equal(p.run('meta.meta.mode'),'lives');assert.equal(p.elements.get('gameValueLabel').textContent,'Lives remaining');assert.equal((p.elements.get('players').innerHTML.match(/class="numeric score">5<\/td>/g)??[]).length,3);assert.match(p.elements.get('teamStandings').innerHTML,/RED[^]*metric-label">Lives<[^]*team-score mono"[^>]*>10</);assert.match(p.elements.get('teamStandings').innerHTML,/BLUE[^]*metric-label">Lives<[^]*team-score mono"[^>]*>5</);assert.doesNotMatch(p.elements.get('players').innerHTML,/ HP/);
   assert.equal(p.elements.get('gameTimer').textContent,'Untimed');assert.equal(p.elements.get('addTime').hidden,true);assert.equal(p.elements.get('subtractTime').disabled,true);
 });
 test('default Demo Stop then Start has ready4.3 targets and an enabled Start button',async()=>{
-  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('matchButton').textContent,'Start game');await p.run('control("start")');await p.run('poll()');assert.ok(p.run('devices.filter(d=>d.kind==="gun"&&d.playing).length')>0);
+  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('matchButton').textContent,'Start game');await p.run('control("start")');assert.equal(p.elements.get('startConfirm').open,true);await p.run('confirmStartSelection()');await p.run('poll()');assert.ok(p.run('devices.filter(d=>d.kind==="gun"&&d.playing).length')>0);
+});
+test('only explicit current-Main result-pending proof blocks Start before any command',async()=>{
+  let calls=0;const p=page(async()=>{calls++;assert.fail('Pending result must not control equipment');});
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false,resultPending:false};devices=meta.devices;feedHealthy=true;render()');
+  assert.equal(p.elements.get('matchButton').disabled,false);
+  p.run('meta.resultPending=true;render()');assert.equal(p.elements.get('matchButton').disabled,true);
+  assert.equal(p.elements.get('matchButton').title,'Final scores are settling');
+  assert.equal(p.elements.get('startBlockReason').textContent,'Final scores are settling');
+  assert.equal(p.elements.get('gameState').textContent,'Final scores are settling');
+  await p.run('control("start")');assert.equal(calls,0);assert.equal(p.run('pending'),null);
+  assert.equal(p.elements.get('notice').textContent,'Final scores are settling');
+  for(const value of [false,null,1,'1',undefined]){
+    p.run(value===undefined?'delete meta.resultPending;render()':'meta.resultPending='+JSON.stringify(value)+';render()');
+    assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('startBlockReason').textContent,'');
+  }
+  p.run('meta.resultPending=true;meta.hostPlayer=2;render()');assert.equal(p.run('authoritativeResultPending()'),false);
+  assert.equal(p.elements.get('matchButton').disabled,false); // A follower cannot assert Main's local result capture.
+  p.run('meta.hostPlayer=meta.mainPlayer;meta.mainReady=false');assert.equal(p.run('authoritativeResultPending()'),false);
+  p.run('meta.mainReady=true;connectionType="usb"');assert.equal(p.run('authoritativeResultPending()'),false);
+  p.run('connectionType="wifi"');
+  p.run('meta.mainReady=true;feedHealthy=false');assert.equal(p.run('authoritativeResultPending()'),false);
+  p.run('feedHealthy=true;delete meta.resultPending;settlingResults.add("real:"+meta.meta.gameId);render()');
+  assert.equal(p.elements.get('matchButton').disabled,false); // Local finalizing UI is not authoritative admission.
+});
+test('Start Busy zero explains possible final-result settling without inferring missing kits or replaying',async()=>{
+  let writes=0;const p=page(async(path,options)=>{
+    assert.equal(path,'/api/command');assert.equal(options.method,'POST');writes++;
+    return {ok:false,status:409,text:async()=>JSON.stringify({error:{message:'Equipment busy'},code:4,revision:0})};
+  });
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');
+  await p.run('control("start")');assert.equal(writes,0);await p.run('confirmStartSelection()');assert.equal(writes,1);assert.equal(p.run('pending'),null);
+  assert.equal(p.elements.get('notice').textContent,'Equipment busy / final results may still be settling');
+  assert.doesNotMatch(p.elements.get('notice').textContent,/not ready/);
+});
+test('Start opens a compact ready-only selection and confirms exactly the checked IDs once',async()=>{
+  const sent=[],p=page(async(path,options)=>{assert.equal(path,'/api/command');const command=decodeCommand(options.body);sent.push(command);return {ok:true,json:async()=>({status:202,code:0,requestId:command.requestId,revision:45})};});
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices.filter(d=>d.kind!=="target"||d.gun!==3);meta.devices=devices;feedHealthy=true');
+  await p.elements.get('matchButton').handlers.click();assert.equal(sent.length,0);assert.equal(p.elements.get('startConfirm').open,true);
+  assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2]);
+  assert.match(p.elements.get('startPlayers').innerHTML,/data-start-player="3" disabled/);assert.match(p.elements.get('startPlayers').innerHTML,/Targets missing/);
+  p.run('selectStartPlayer(3,true);selectStartPlayer(16,true);selectStartPlayer(1,false)');await p.run('control("start")');
+  assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[2]);
+  await p.elements.get('confirmStart').handlers.click();await p.elements.get('confirmStart').handlers.click();
+  assert.equal(sent.length,1);assert.equal(sent[0].operation,8);assert.equal(sent[0].mainPlayer,1);assert.equal(sent[0].mainTerm,1);
+  assert.equal(new DataView(sent[0].payload.buffer).getUint16(3,true),2);assert.deepEqual(Array.from(p.run('pending.players')),[2]);
+});
+test('a selected player becoming unavailable blocks confirmation without silently shrinking the draft',async()=>{
+  let posts=0;const p=page(async()=>{posts++;assert.fail('Unavailable selected player must not send');});
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');await p.run('control("start")');
+  p.run('devices=devices.filter(d=>d.kind!=="target"||d.gun!==1);render()');
+  assert.equal(p.elements.get('confirmStart').disabled,true);assert.match(p.elements.get('startSelectionStatus').textContent,/Gun 01 no longer ready/);
+  assert.equal(p.run('startContext.selected.has(1)'),true);await p.run('confirmStartSelection()');assert.equal(posts,0);
+  p.run('selectStartPlayer(1,false)');assert.equal(p.elements.get('confirmStart').disabled,false);assert.equal(p.run('startContext.selected.has(1)'),false);
+});
+test('newly ready players are shown but never added to an open Start selection automatically',async()=>{
+  const p=page();p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;devices.find(d=>d.kind==="gun"&&d.id===3).lowPower=true;feedHealthy=true');
+  await p.run('control("start")');assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2]);
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===3).lowPower=false;render()');
+  assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2]);p.run('selectStartPlayer(3,true)');assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2,3]);
+});
+test('cancel, Escape, empty selection, lost feed and changed Main never send Start',async()=>{
+  for(const change of ['cancel','escape','empty','feed','main','generation','game']){
+    let posts=0;const p=page(async()=>{posts++;assert.fail('Stale or cancelled selection must not send');});
+    p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');await p.run('control("start")');
+    if(change==='cancel')p.elements.get('cancelStart').handlers.click();
+    else if(change==='escape')p.elements.get('startConfirm').handlers.cancel();
+    else p.run(change==='empty'?'[1,2,3].forEach(id=>selectStartPlayer(id,false))':change==='feed'?'feedHealthy=false;render()':change==='main'?'meta.mainTerm++;render()':change==='generation'?'generation++;render()':'meta.meta.gameId="changed";render()');
+    await p.run('confirmStartSelection()');assert.equal(posts,0);
+    if(!['cancel','escape'].includes(change))assert.equal(p.elements.get('confirmStart').disabled,true);
+  }
+});
+test('all-standby equipment can inspect Start reasons but cannot confirm or wake any device',async()=>{
+  const p=page(async()=>assert.fail('Opening selection never wakes devices'));
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;devices.forEach(d=>d.lowPower=true);meta.lowPower=true;feedHealthy=true;render()');
+  assert.equal(p.elements.get('matchButton').disabled,false);await p.run('control("start")');
+  assert.equal(p.run('startContext.selected.size'),0);assert.equal(p.elements.get('confirmStart').disabled,true);await p.run('confirmStartSelection()');assert.equal(p.run('pending'),null);
+});
+test('a fresh applied gun-only wake updates the gun without waking its sleeping targets or inventing readiness',()=>{
+  const p=page(async()=>assert.fail('Reports must not send controls'));
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;devices.forEach(d=>d.lowPower=true);devices.find(d=>d.kind==="gun"&&d.id===meta.mainPlayer).lowPower=false;meta.lowPower=false;feedHealthy=true;render()');
+  const asleep=p.run('equipmentPowerButton(devices.find(d=>d.kind==="gun"&&d.id===2))');
+  assert.match(asleep,/is-low-power/);assert.match(asleep,/aria-pressed="true"/);
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===2).lowPower=false;render()');
+  const awake=p.run('equipmentPowerButton(devices.find(d=>d.kind==="gun"&&d.id===2))');
+  assert.match(awake,/is-normal-power/);assert.match(awake,/aria-pressed="false"/);assert.doesNotMatch(awake,/is-low-power/);
+  assert.equal(p.run('kitPowerState(2)'),null); // Sleeping targets do not become an awake kit.
+  const rows=p.run('playerSignals(devices.find(d=>d.kind==="gun"&&d.id===2),devices)');
+  assert.notEqual(rows[0].text,'Low power');assert.equal(rows[1].text,'Low power');assert.equal(rows[2].text,'Low power');
+  assert.match(p.elements.get('playerOverview').innerHTML,/Gun 02 · Normal power/);
+  assert.equal(p.run('kitReady42(devices.find(d=>d.kind==="gun"&&d.id===2),devices,meta)'),false);
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===2).online=false;devices.find(d=>d.kind==="gun"&&d.id===2).statusFresh=false;render()');
+  assert.equal(p.run('deviceState(devices.find(d=>d.kind==="gun"&&d.id===2))'),'Offline');
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===2).lowPower=true'); // Last cached sleep value is not current proof.
+  const stale=p.run('equipmentPowerButton(devices.find(d=>d.kind==="gun"&&d.id===2))');
+  assert.match(stale,/is-unknown-power/);assert.match(stale,/aria-pressed="mixed"/);assert.doesNotMatch(stale,/is-low-power/);
 });
 test('authoritative Lives reports do not need known points for life, K/D or exact-shot accuracy',()=>{
   const snapshot=snapshot41([{...gun,playing:1,lives:2,score:null,scoreFresh:false,statsFresh:true,kills:2,deaths:1,shotsKnown:true,shots:4}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:false,participantMask:1,mode:'lives',rulesRevision:1},arena:{...arena41(),rules:{...DEFAULT_RULES,mode:'lives',lives:5,minutes:0}}});
@@ -209,8 +341,8 @@ test('even participating team counts use a clock strip; odd counts preserve the 
   p.run('meta.meta.participantMask=11;render()');assert.equal(p.elements.get('gameOverview').classList.contains('clock-strip'),false);
   p.run('devices=[];meta.meta={descriptorKnown:false};render()');assert.equal(p.elements.get('gameOverview').classList.contains('clock-strip'),true);
 });
-test('team editor keeps eight nongray swatches next to each name in one desktop row',()=>{
-  const p=page();p.run('meta=demo.snapshot();openTeams()');const html=p.elements.get('teamEditor').innerHTML;assert.equal((html.match(/data-swatch-team=/g)??[]).length,256);assert.match(html,/data-team-name="0"[^]*color-swatches[^]*data-team-color="0"/);assert.doesNotMatch(html,/data-swatch="#8d8d94"/);assert.equal(DEFAULT_TEAMS[0].name,'PINK');assert.equal(DEFAULT_TEAMS[0].color,'#ef60a6');
+test('team editor keeps sixteen bright LED swatches next to each name in one desktop row',()=>{
+  const p=page();p.run('meta=demo.snapshot();openTeams()');const html=p.elements.get('teamEditor').innerHTML;assert.equal((html.match(/data-swatch-team=/g)??[]).length,256);assert.match(html,/data-team-name="0"[^]*color-swatches[^]*data-team-color="0"/);assert.doesNotMatch(html,/data-swatch="#8d8d94"/);assert.equal(DEFAULT_TEAMS[0].name,'PINK');assert.equal(DEFAULT_TEAMS[0].color,'#ff00aa');
 });
 test('explicit all-teams policy includes PINK team zero, while a legacy descriptor retains singleton semantics',()=>{
   const p=page();p.run('dataMode="demo";meta=demo.snapshot();devices=meta.devices;devices[0].team=0;devices[2].team=0;feedHealthy=true;render()');assert.match(p.elements.get('teamStandings').innerHTML,/PINK[^]*title="1,600"/);p.run('meta.meta.teamPolicy="zero-is-solo";render()');assert.doesNotMatch(p.elements.get('teamStandings').innerHTML,/PINK/);
@@ -284,6 +416,65 @@ test('Real result waits for final credits, freezing only identity/profile/date u
   const p=page(async(path,options)=>{if(path==='/api/result')return {ok:false,text:async()=> 'Result not mounted'};if(options?.method==='POST')saved=JSON.parse(options.body);return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};});
   p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;lastActiveGameId="'+id+'";observedGames.add("real:'+id+'")');const request=p.run('archiveConfirmedResult()');assert.equal(saved,null);assert.equal(p.run('completedResults.get("real:'+id+'").players[0].score'),null);assert.equal(p.run('completedResults.get("real:'+id+'").winner'),null);
   p.run('meta.devices[0].score=150;meta.devices[0].kills=5;meta.arena.rules.reloadMs=9000;meta.arena.names[0]="SALLY"');p.timers.find(timer=>timer.delay===2200).callback();await request;assert.equal(saved.players[0].score,150);assert.equal(saved.players[0].name,'MICHAEL');assert.equal(saved.rules.reloadMs,2000);assert.deepEqual(saved.winner,{kind:'player',id:1});assert.doesNotMatch(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('authoritative pending result keeps provisional history until a normal settled feed permits final capture',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun,score:100}],{resultPending:true,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,saved=null;const p=page(async(path,options)=>{
+    if(path==='/api/result'){reads++;return {ok:true,json:async()=>({...snapshot,resultPending:false,devices:[{...gun,score:150}]})};}
+    if(options?.method==='POST')saved=JSON.parse(options.body);
+    return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;lastActiveGameId="'+id+'";observedGames.add("real:'+id+'");selectView("game")');
+  await p.run('archiveConfirmedResult()');await p.run('archiveConfirmedResult()');
+  assert.equal(reads,0);assert.equal(saved,null);assert.equal(p.timers.filter(timer=>timer.delay===2200).length,0);
+  assert.equal(p.run('settledGames.has("real:'+id+'")'),false);
+  assert.equal(p.run('settlingResults.has("real:'+id+'")'),true);
+  assert.equal(p.run('completedResults.get("real:'+id+'").players[0].score'),null);
+  assert.match(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+  p.run('meta.resultPending=false');const capture=p.run('archiveConfirmedResult()');
+  p.timers.find(timer=>timer.delay===2200).callback();await capture;
+  assert.equal(reads,1);assert.equal(saved.players[0].score,150);assert.equal(p.run('settledGames.has("real:'+id+'")'),true);
+  assert.equal(p.run('settlingResults.has("real:'+id+'")'),false);assert.doesNotMatch(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('result capture rechecks pending proof after its existing delay without fetching or settling early',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun}],{resultPending:false,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,posts=0;const p=page(async(path,options)=>{
+    if(path==='/api/result')reads++;if(options?.method==='POST')posts++;
+    return {ok:true,json:async()=>({version:1,games:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;observedGames.add("real:'+id+'")');
+  const capture=p.run('archiveConfirmedResult()');p.run('meta.resultPending=true');
+  p.timers.find(timer=>timer.delay===2200).callback();await capture;
+  assert.equal(reads,0);assert.equal(posts,0);assert.equal(p.run('settledGames.has("real:'+id+'")'),false);
+  assert.equal(p.run('archiving.has("real:'+id+'")'),false);assert.equal(p.run('settlingResults.has("real:'+id+'")'),true);
+});
+test('a lost feed preserves a reported pending history fence but never supplies fresh control authority',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun}],{resultPending:false,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,posts=0;const p=page(async(path,options)=>{
+    if(path==='/api/result')reads++;if(options?.method==='POST')posts++;
+    return {ok:true,json:async()=>({version:1,games:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;observedGames.add("real:'+id+'")');
+  const capture=p.run('archiveConfirmedResult()');p.run('meta.resultPending=true;feedHealthy=false');
+  assert.equal(p.run('authoritativeResultPending()'),false);
+  p.timers.find(timer=>timer.delay===2200).callback();await capture;
+  assert.equal(reads,0);assert.equal(posts,0);assert.equal(p.run('settledGames.has("real:'+id+'")'),false);
+  assert.equal(p.run('settlingResults.has("real:'+id+'")'),true);assert.match(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('a late pending header does not permanently consume an unobserved game result request',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun}],{resultPending:false,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,posts=0;const p=page(async(path,options)=>{
+    if(path==='/api/result'){reads++;return {ok:true,json:async()=>snapshot};}
+    if(options?.method==='POST')posts++;
+    return {ok:true,json:async()=>({version:1,games:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true');
+  const waiting=p.run('archiveConfirmedResult()');assert.equal(p.run('resultRequests.has("real:'+id+'")'),true);
+  p.run('meta.resultPending=true');p.timers.find(timer=>timer.delay===2200).callback();await waiting;
+  assert.equal(reads,0);assert.equal(posts,0);assert.equal(p.run('resultRequests.has("real:'+id+'")'),false);
+  p.run('meta.resultPending=false');const captured=p.run('archiveConfirmedResult()');
+  p.timers.filter(timer=>timer.delay===2200).at(-1).callback();await captured;
+  assert.equal(reads,1);assert.equal(posts,1);assert.equal(p.run('settledGames.has("real:'+id+'")'),true);
 });
 test('advanced connection is explicit and Wi-Fi never forwards a leftover USB password',async()=>{
   let body;const p=page(async(path,options)=>{if(path==='/api/connect')body=JSON.parse(options.body);return {ok:true,json:async()=>({mode:'gun',status:'connected',route:{transport:'wifi',kind:'gun',origin:'http://192.168.4.1'},demo:false,devices:[]})};});
@@ -412,6 +603,17 @@ test('configured player slots have three independent signals',()=>{
   assert.deepEqual(playerSignals(roster[7],[]).map(s=>s.state),['off','off','off']);
   const states=playerSignals({...gun,seen:true},[{kind:'target',protocol:5,id:2,finalized:true,gun:1,position:'Front',online:false,age:8},{kind:'target',protocol:5,id:3,finalized:true,gun:1,position:'Back',online:true,linked:false,age:0}]);
   assert.deepEqual(states.map(s=>s.state),['on','off','warn']);
+});
+test('equipment cards do not call missing saved-kit targets unpaired after registry recovery',()=>{
+  const p=page();
+  for(const hasSavedKit of [true,null,false]){
+    p.run('devices='+JSON.stringify([{...gun,id:3,hasSavedKit,front:0,back:0}])+';meta.devices=devices;feedHealthy=true;render()');
+    const text=hasSavedKit===false?'Not paired':'Unknown',html=p.elements.get('playerOverview').innerHTML;
+    const start=html.indexOf('data-select="3"'),end=html.indexOf('</article>',start),card=html.slice(start,end);
+    assert.match(card,new RegExp('Front</strong><small>'+text+'</small>'));
+    assert.match(card,new RegExp('Back</strong><small>'+text+'</small>'));
+    assert.doesNotMatch(card,/data-target-setup=/); // No guessed target IDs or inspection routes.
+  }
 });
 test('inventory has eight configured IDs without renumbering; valid observed Gun 6 stays visible and flagged',()=>{
   const configured=playerRoster([]);assert.deepEqual(configured.map(d=>d.id),[1,2,3,4,5,7,8,9]);assert.deepEqual(DEFAULT_NAMES.slice(0,9),['MICHAEL','PAM','JIM','DWIGHT','TOBY','PLAYER6','RYAN','KEVIN','CREED']);

@@ -32,7 +32,7 @@
 #include "start_job.h"
 #include "snapshot_response.h"
 #include "retained_response.h"
-#include "update_mode.h"
+#include "device_id.h"
 
 namespace lasergame {
 struct RadioEvent {
@@ -232,6 +232,36 @@ class Console {
       commandIssued = true;
       return;
     }
+    if(command.operation==MatchAction&&command.size==3&&command.payload[0]==2){
+      const uint16_t match=controlRead16(command.payload+1);
+      const uint16_t current=gameDescriptor.valid()?gameDescriptor.match:fleet.runningMatch(now);
+      if(!match||match!=current){finishCommand({409,AckConflict,0},now);return;}
+      // An applied control may still own its bounded retry copies. Retain
+      // this exact Stop request while the normal loop drains them; do not
+      // cancel accepted controls or invoke/repeat the Stop handler early.
+      commandDeadline=3000;
+      if(elapsed(now,commandStarted,commandDeadline)){finishCommand({504,AckTimeout,0},now);return;}
+      for(uint8_t id=1;id<=kPlayers;++id){
+        if(gameDescriptor.valid()&&!(gameDescriptor.participants&(uint16_t(1)<<(id-1))))continue;
+        if(commands.items[id-1].remaining)return;
+      }
+    }
+    if(command.operation==LowPower&&command.size==1){
+      // Unknown is not a legacy/unsupported board. A global action must not
+      // silently omit reachable equipment, even before an automatic test exit.
+      for(const auto& device:fleet.devices)if(device.online(now)&&!device.firmware){
+        finishCommand({409,AckBusy,0},now);return;
+      }
+    }
+    if(command.operation==SelectMain&&command.target==selfId&&role.id==selfId){
+      // Reaffirming this settled Main changes no authority, testing or power.
+      // It must not trigger the different-Main handoff's compulsory Off job.
+      if((mainChangeBlocked&&mainChangeBlocked())||fleet.anyPlaying(now)||
+         (gameDescriptor.valid()&&!gameDescriptor.ended)||startJob.active()||setupBusy()){
+        finishCommand({409,AckBusy,0},now);return;
+      }
+      finishCommand(executeCommand(selfId,commandBytes,commandSize,now),now);return;
+    }
     if(command.operation==TestMode){
       if(command.expectedRevision){finishCommand({409,AckConflict,0},now);return;}
       const uint8_t flags=command.payload[0]?uint8_t(testFlags(arena.rules(),true)|kTestWake):0;
@@ -361,7 +391,7 @@ class Console {
       commandIssued = true;
       return;
     }
-    finishCommand(executeCommand(selfId, commandBytes, commandSize, now), now);
+    finishCommand(executeCommand(commandForwarded?commandRequester:selfId, commandBytes, commandSize, now), now);
   }
   void commandRadio(Radio& radio) { radioForCommands = &radio; }
   bool beginLocalCommand(const uint8_t* bytes, size_t size, uint32_t now) {
@@ -432,6 +462,10 @@ class Console {
        event.packet.idMessage==kLowPowerAck&&event.packet.term==commandTerm&&event.packet.value==resetValue&&event.packet.session()<=AckUpgrade){
       const auto* device=fleet.find(event.from);if(!device)return;const uint8_t index=device-fleet.devices;
       if(!(powerPending&(uint64_t(1)<<index)))return;const auto code=AckCode(event.packet.session());
+      // A just-stopped owner's heartbeat can briefly leave its target busy.
+      // This exact rejection is safe to retry with the existing ticket and
+      // paced copies; it never renews the original six-second deadline.
+      if(code==AckBusy)return;
       if(code!=AckOk){finishCommand({uint16_t(code==AckStorage?500:409),code,resetValue>>8},now);return;}
       if(!fleet.devices[index].observePower(resetValue)){finishCommand({409,AckConflict,resetValue>>8},now);return;}
       powerPending&=~(uint64_t(1)<<index);
@@ -494,7 +528,8 @@ class Console {
       commandReceiver.cancel();
       return;
     }
-    if (remoteSound(command)||command.operation==ResetDevice||command.operation==LowPower||command.operation==TargetSetup||command.operation==TestMode) {
+    if (remoteSound(command)||command.operation==ResetDevice||command.operation==LowPower||command.operation==TargetSetup||command.operation==TestMode||
+        (command.operation==MatchAction&&command.size==3&&command.payload[0]==2)) {
       commandSize = commandUsed = commandReceiver.size();
       memcpy(commandBytes, commandReceiver.data(), commandSize);
       commandRequest = request;
@@ -611,7 +646,6 @@ class Console {
     }
     if (!strcmp(request.method, "GET") && !strcmp(request.path, "/api/monitor") && !*request.body) {
       if(largeReadBusy())return apiError(503,F("Host response busy; use /api/ota"));
-
 
       const size_t capacity = monitorCapacity();
       if (!capacity || ESP.getFreeHeap() < capacity * 2 + 32 + 6000)
@@ -825,9 +859,6 @@ class Console {
       auto* device = fleet.find(event.from);
       if (device) device->lastFlashToken = event.packet.value;
     }
-    if (event.packet.idMessage == MaintenanceReply && event.from == updateDevice &&
-        event.packet.reserved[0] == kProtocolVersion && (event.packet.value >> 8) == updateToken)
-      updateStatus = event.packet.value & 255;
     const auto* reported = fleet.find(event.from);
     if ((event.packet.idMessage == Telemetry||event.packet.idMessage==kKitReport) && reported && isGun(event.from) &&
         reported->protocol == kProtocolVersion && reported->match && (reported->status & (1 << 10)))
@@ -917,7 +948,28 @@ class Console {
     return currentMatch;
   }
   void serviceMaintenance(uint32_t now) {
-    serviceHomeJobs(now);serviceTestMode(now);serviceBuildProbes(now);serviceResult(now);
+    serviceHomeJobs(now);serviceTestMode(now);serviceMetadataRecovery(now);serviceBuildProbes(now);serviceResult(now);
+  }
+  void serviceMetadataRecovery(uint32_t now){
+    if(selfId!=role.id||!mainOwnershipReady||!mainReady||networkBusy||commandPending()||pendingHttpWrite||httpWriteRunning||
+       updateBusy()||startJob.active()||setupBusy()||
+       fleet.anyPlaying(now)||(gameDescriptor.valid()&&!gameDescriptor.ended))return;
+    for(const auto& device:fleet.devices){
+      if(!isTarget(device.mac)||!device.statusFresh(now)||!fleet.reportBoot(reporting,device.mac))continue;
+      Mac receiver=device.mac;
+      if(device.mainGeneration&&(device.mainPlayer!=role.id||device.mainGeneration!=role.generation)){
+        // The target needs a direct authoritative claim, not an owner's
+        // unchanged cached metadata after an idle Main handoff.
+      }else if(!device.firmware||!fleet.capabilitiesFresh(reporting,device,now)){
+        const uint8_t owner=device.status>>16;
+        if(validPlayer(owner)&&owner!=selfId)receiver=gunMac(owner);
+      }else if(device.firmware<411||device.lowPowerKnown())continue;
+      // A late first health report can clear already-ACKed forwarded metadata.
+      // Reuse the bounded three claim/read pairs and five-second cooldown;
+      // never evict a control or change power to recover an observation.
+      Packet claim(MainClaim,role.id);claim.inSession(kMainLeaseTag|kMainMature);
+      if(commands.metadataRepairReady(receiver,now)&&queueDevice(receiver,claim,now))return;
+    }
   }
   void metrics(const Radio& radio, uint32_t gap) {
     rx = radio.received;
@@ -980,6 +1032,7 @@ class Console {
     setResultError(F(""));releaseResult();
   }
   ApiResult requestMatch(const char* action,uint16_t selected=0) { return matchAction(action,selected); }
+  bool resultsSettling()const{return resultPending;}
   ApiResult requestPlayer(uint8_t player, const char* action) {
     return controlAction(String(player).c_str(), action);
   }
@@ -1074,7 +1127,7 @@ class Console {
    private:
     Print& output;
   };
-  class CommandAckContent : public AsyncAbstractResponse {
+  class CommandAckContent : public RetainedResponse {
    public:
     // LGA1 contains zero bytes. String-based HTTP responses truncate at NUL;
     // this request-owned buffer is retained unchanged through the final TCP ACK.
@@ -1091,6 +1144,7 @@ class Console {
       sealed = true;
     }
     bool _sourceValid() const override { return sealed; }
+    const char* directData() const override {return reinterpret_cast<const char*>(bytes);}
     size_t _fillBuffer(uint8_t* output, size_t capacity) override {
       if (!sealed || !output) return 0;
       const size_t count = min(capacity, size_t(20 - cursor));
@@ -1353,14 +1407,6 @@ class Console {
   uint8_t eventHead = 0, eventCount = 0;
   uint32_t rx = 0, queued = 0, delivered = 0, sendErrors = 0, deliveryErrors = 0;
   uint32_t invalid = 0, overflow = 0, serviceGap = 0;
-  Mac updateDevice;
-  uint32_t updateToken = 0, updateAt = 0;
-  uint8_t updateStatus = 0;
-  bool updateShared = false;
-  bool updateTransition() const {
-    return updateToken && (updateStatus == 0 || updateStatus == UpdateAccepted) &&
-           !elapsed(millis(), updateAt, 6000);
-  }
   bool authorize(AsyncWebServerRequest* request) {
     boundApiClient(request->client());
     ++httpRequests;
@@ -1417,7 +1463,6 @@ class Console {
     if (!authorize(request)) return;
     if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/ota"));return;}
 
-
     SnapshotCount count(snapshotCapacity(page));
     writeSnapshot(count, page);
     const size_t capacity = count.size() + 64;
@@ -1461,9 +1506,8 @@ class Console {
   }
   size_t monitorCapacity() const {
     if (selfId < 1 || selfId > kPlayers || role.id < 1 || role.id > kPlayers || !role.generation ||
-        wifi_get_channel() < 1 || wifi_get_channel() > 13 || updateToken > 0xffffff)
+        wifi_get_channel() < 1 || wifi_get_channel() > 13)
       return 0;
-    if (updateToken && !isGun(updateDevice) && !isTarget(updateDevice)) return 0;
     uint8_t devices = 0;
     for (const auto& device : fleet.devices)
       if (device.seen) {
@@ -1475,7 +1519,6 @@ class Console {
   void httpMonitor(AsyncWebServerRequest* request) {
     if (!authorize(request)) return;
     if(largeReadBusy()){request->send(503,"text/plain",F("Host response busy; use /api/ota"));return;}
-
 
     const size_t capacity = monitorCapacity();
     if (!capacity) {
@@ -1497,6 +1540,8 @@ class Console {
       request->send(503, "text/plain", F("Monitor write failed"));
       return;
     }
+    if(selfId==role.id&&mainOwnershipReady&&mainReady)
+      response->addHeader("X-LaserGame-Result-Pending",resultsSettling()?"1":"0");
     response->addHeader("Cache-Control", "no-store");
     response->addHeader("Connection", "close");
     ++httpReplies;
@@ -1557,15 +1602,7 @@ class Console {
     wire.u32(0);
     wire.u32(0);
     wire.u8(0); // Retain the historical cache/relay wire slots, always empty.
-    wire.u8(updateToken ? (isGun(updateDevice) ? 1 : 2) : 0);
-    wire.u8(updateToken ? updateDevice.bytes[5] : 0);
-    wire.u8(!updateToken                     ? 0
-            : updateStatus == UpdateAccepted ? 2
-            : updateStatus == UpdateBusy     ? 3
-            : updateStatus == UpdateDisabled ? 4
-            : elapsed(now, updateAt, 6000)   ? 5
-                                             : 1);
-    wire.u32(updateToken);
+    wire.u8(0);wire.u8(0);wire.u8(0);wire.u32(0); // Retired ArduinoOTA entry slots.
     wire.u8(0);
     wire.u8(0);
     wire.u16(kProfileBytes);
@@ -1865,7 +1902,7 @@ class Console {
     }
     json.print(F("],\"events\":["));for(uint8_t i=0;i<(page?0:eventCount);++i){if(i)json.print(',');const auto& event=events[(eventHead+19-i)%20];json.print(F("{\"at\":")+String(event.at)+F(",\"from\":"));writeJsonString(json,macString(event.from));json.print(F(",\"id\":")+String(event.id)+F(",\"match\":")+String(event.match)+F(",\"value\":")+String(event.value)+F(",\"term\":")+String(event.term)+F("}"));}
     json.print(F("],\"arena\":"));writeArena(json);json.print(F(",\"update\":"));
-    if(updateToken){String state=updateStatus==UpdateAccepted?F("accepted"):updateStatus==UpdateBusy?F("busy"):updateStatus==UpdateDisabled?F("disabled"):elapsed(now,updateAt,6000)?F("timeout"):F("queued");json.print(F("{\"token\":")+String(updateToken)+F(",\"state\":"));writeJsonString(json,String(state));json.print(F(",\"kind\":")+String(isGun(updateDevice)?F("\"gun\""):F("\"target\""))+F(",\"id\":")+String(updateDevice.bytes[5])+F(",\"ap\":\"lasergame-")+String(isGun(updateDevice)?F("gun"):F("target"))+F("-")+String(updateDevice.bytes[5])+F("\"}"));}else json.print(F("null"));json.print('}');
+    json.print(F("null"));json.print('}');
   }
   static void writeRules(Print& json,const GameRules& r){
     json.print(F("{\"unsafeIr\":")+String(r.unsafeIr()?F("true"):F("false"))+F(",\"irCorrection\":")+String(r.irCorrection()?F("true"):F("false"))+F(",\"mode\":")+String(r.livesMode()?F("\"lives\""):F("\"score\""))+F(",\"respawnMs\":")+String(r.respawnMs)+F(",\"reloadMs\":")+String(r.reloadMs)+F(",\"fireIntervalMs\":")+String(r.fireIntervalMs)+F(",\"ammoMax\":")+String(r.ammoMax)+F(",\"lives\":")+String(r.lives)+F(",\"minutes\":")+String(r.minutes)+F(",\"lights\":")+String(r.lights()?F("true"):F("false"))+F(",\"friendlyFire\":")+String(r.friendlyFire()?F("true"):F("false"))+F(",\"ammoUnlimited\":")+String(r.unlimitedAmmo()?F("true"):F("false"))+F(",\"holdToFire\":")+String(r.holdToFire()?F("true"):F("false"))+F(",\"disableShootingSound\":")+String(r.disableShootingSound()?F("true"):F("false"))+F(",\"disableKillConfirmationSound\":")+String(r.disableKillConfirmationSound()?F("true"):F("false"))+F(",\"killFront\":")+String(r.killFront)+F(",\"killBack\":")+String(r.killBack)+F(",\"deathFront\":")+String(r.deathFront)+F(",\"deathBack\":")+String(r.deathBack));
@@ -2052,7 +2089,7 @@ class Console {
     const bool start = action == "start";
     if(setupBusy())return apiError(409,F("Team setup in progress"));
     if(start&&resultPending)return apiError(409,F("Final result is being captured"));
-    if (start && (updateTransition() || updateBusy() ))
+    if (start && updateBusy())
       return apiError(409, F("Firmware update in progress"));
     if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     Packet packet;
@@ -2105,7 +2142,7 @@ class Console {
     if(start&&lowPowerState.on)return apiError(409,F("Turn low power off before starting a game"));
     if(setupBusy())return apiError(409,F("Team setup in progress"));
     if(start&&resultPending)return apiError(409,F("Final result is being captured"));
-    if (start && (updateTransition() || updateBusy() ))
+    if (start && updateBusy())
       return apiError(409, F("Firmware update in progress"));
     if (start && (networkBusy || !mainReady)) return apiError(409, F("Channel discovery in progress"));
     if (!start && action != "stop") return apiError(400, F("Unknown action"));

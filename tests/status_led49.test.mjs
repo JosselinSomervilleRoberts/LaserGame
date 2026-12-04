@@ -54,7 +54,6 @@ int main(){UpdateBlueTicker blue;blue.start(-1,100);assert(!starts);blue.start(1
   assert.match(receiver,/if\(failed\)return/);
   assert.match(receiver,/blueUpdate\(\)\.start\(activityPin,800\)/);
   assert.ok((receiver.match(/blueUpdate\(\)\.stop\(\)/g)??[]).length>=2);
-  assert.match(readFileSync('lib/LaserGame/maintenance.h','utf8'),/ArduinoOTA\.onError.*blueUpdate\(\)\.stop\(\)/);
 });
 
 test('original target red LED is driven by D5 GPIO14 through its resistor, not a direct power LED',()=>{

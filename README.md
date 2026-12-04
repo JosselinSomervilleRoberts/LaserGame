@@ -3,9 +3,9 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current releases are gun 4.16 and target 4.14; gameplay compatibility remains 4.12.
+Current releases are gun 4.23 and target 4.17; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
-Android console is 1.27 and macOS shell 1.13. Deployment and
+Android console is 1.32 and macOS shell 1.18. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -122,12 +122,32 @@ Reset all kits atomically exits testing, wakes devices and restores distinct idl
 colors; it does not reboot boards or erase identity, siblings or history.
 Communication notices stack over the UI at bottom right and expire after15 seconds
 without clearing recorded outcomes or moving the layout. Team swatches use2x8.
-Target colors change only after confirmed team/color choices; menu drafts and
-ordinary disconnect/re-pairing keep the last applied RGB in RAM. Explicit reset
+Gun team selection previews target colors while browsing, without saving drafts.
+It starts from the current target color; black-only hold for three seconds reopens
+it in the paired lobby. Red cancels and restores the applied color. Preview expiry,
+game entry and standby also discard drafts. Ordinary disconnect/re-pairing keeps
+the last applied RGB in RAM. Explicit reset
 or idle-color Apply restores the selected idle color; factory pairing hue stays
 unchanged. After a power loss, saved idle color precedes fresh owner RGB.
 The gun's ready screen counts fresh ready players. Red exits ordinary menus and
 discards drafts; it remains an input in the existing Main passcode.
+
+Gun4.18 repairs missing target firmware/power observations with bounded read-only
+resync, without changing pairing or power. Target4.16 replies with its saved power
+receipt and no longer lets a previous round's death flag darken lobby LEDs.
+Normal lights-Off, standby and test-hit darkness remain. A `?` power icon means
+unknown, not switched off; unready cards name the missing target report.
+Device debug shows expected LED output from fresh reports, not a voltage measurement.
+Gun4.19 retains binary command replies through short/zero TCP writes, so a
+committed action does not lose its acknowledgement under network pressure.
+
+Gun4.20 moves the immutable configuration snapshot off the small application
+stack and isolates rule-edit drafts from Start/Stop. A mature newer Main claim
+can replace a stale follower lease in the lobby; active-game and OTA holds remain.
+Target4.17 keeps all nine LEDs steady while alive in a game, flashes white for
+100ms on death, then stays dark. The lobby wheel is unchanged. Owner loss cannot
+relight dead/Lights-Off targets. New console palettes use bright LED colors;
+existing custom catalogs and historical colors are preserved.
 
 Low power is a confirmed lobby operation. It turns off
 target RGB strips and IR reception, and quiets gun lighting, display
@@ -142,6 +162,12 @@ unknown state never counts as Off. During OTA, fast blue blinking takes priority
 over the steady low-power indicator. Sleeping targets remain connected, but the
 kit is not play-ready. The gun shows STBY rather than DECO for a sleeping peer.
 Hold blue+black for two seconds while a gun sleeps to wake only that gun.
+The LCD keeps its normal initial/lobby screen visible while its backlight is off,
+including a boot into saved standby. A wake progress bar temporarily overlays it;
+the backlight stays off until wake is committed. Releasing early cancels. Both buttons must be released
+after wake before another hold/menu action. Targets remain in their own power mode.
+The individual gun power icon changes only on fresh applied reports; an expired
+cached sleep value shows unknown, not a claim that the gun is still asleep.
 The wake is journalled locally, works without Main and consumes the buttons until
 release; it does not open a menu or wake targets. Gun standby keeps the arena
 channel and services Wi-Fi/API, with no idle scan/retune while asleep.
@@ -201,8 +227,12 @@ The demodulated receiver cannot measure carrier frequency. See the
 
 Start requires Main, participant guns and both targets to meet their compatibility floors with confirmed
 settings.
-The laptop/app selects all online guns, including unready ones, and sends that
-exact mask. Main rejects the whole start
+Start game opens a compact player list: ready kits are selected by default and
+unavailable players show a short reason. Confirm starts only the checked players,
+using that exact mask. Opening/cancelling the dialog changes no equipment. A
+selected player becoming unready blocks confirmation until explicitly deselected;
+newly ready players are never added to an open selection automatically.
+Main rejects the whole start
 if any selected kit is no longer ready; it never silently substitutes a smaller
 group. Each selected gun must acknowledge its persisted game descriptor before
 any Start is sent. Start then retries idempotently, with a ten-second total
@@ -288,6 +318,11 @@ Gun4.16 and target4.14 remove the temporary relay after the complete24-board
 inventory's migration. Their gameplay floors remain412. A gun-only update does
 not require unchanged targets to share its release number. Older boards below413
 need checked USB installation first; preserved v5 discovery still identifies them.
+
+Gun4.17 and target4.15 also remove ArduinoOTA and its separate maintenance AP.
+For each board below4.13, perform the normal checked USB installation once,
+using `--expected-id ID` for a known board. Identity, siblings, pairing and
+configuration are preserved. Afterwards use direct home OTA; USB recovery remains.
 
 Keep devices in confirmed standby during maintenance. Wi-Fi/API stays awake;
 this is not deep sleep or a measured battery-life guarantee. Sleeping followers

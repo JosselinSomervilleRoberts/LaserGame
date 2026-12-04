@@ -1,4 +1,4 @@
-# Radio contract v5 update envelope / gun 4.16 and target 4.14
+# Radio contract v5 update envelope / gun 4.23 and target 4.17
 
 ## Direct home OTA
 
@@ -18,13 +18,15 @@ Images/manifest use the private password and bind role/ID/token/Main/generation.
 Only exact full-MD5/size staging plus persisted87 token after reboot confirms
 receipt. New jobs still need a fresh build probe; link delivery is not success.
 No radio record grows past24 bytes or RX slot past32; no steady traffic changes.
-Gun/target releases are independently416/414; gameplay compatibility floors stay412.
+Gun/target releases are independently423/417; gameplay compatibility floors stay412.
 Standby followers block only election/probe ticks, not incoming authority.
 Standby permits only a cached same-channel home reconnect; active descriptors/observed rounds retain
 the channel fence. No packet, pin, IR, target or storage layout changes.
 
 
-86 RelayUpdate is retired and ignored. 87 reboot receipts and89 token-bound
+80/81 ArduinoOTA maintenance entry/reply and86 RelayUpdate are retired and ignored;
+their IDs remain reserved. The separate maintenance AP/server is removed.
+87 reboot receipts and89 token-bound
 failures remain for direct OTA. Main's image cache/pull/dispatch transport is
 removed; older boards use checked USB. Historical wire slots stay zero without
 changing radio/IR/EEPROM lengths, IDs, gameplay floors or persistent-data readers.
@@ -32,7 +34,47 @@ changing radio/IR/EEPROM lengths, IDs, gameplay floors or persistent-data reader
 
 ## Current4.12 additions
 
+Gun420 accepts a self-originated mature, strictly newer Main claim over a fresh
+follower lease in the lobby. Former-Main kit reports cannot indefinitely prevent
+that transition. Active-round freezes, bounded180-second OTA holds, stale/immature
+claims and established-Main competition retain their existing guards. Read-only
+target recovery preserves the mature tag and directly repairs stale authority,
+using the existing three paced claim/154 pairs and five-second cooldown.
+An explicit operator reaffirmation of the already-settled current Main re-arms
+its two-second explicit announcement window without advancing generation or
+writing configuration. This is not a handoff; frozen/unsettled/current-scope
+guards still apply, and a different-Main selection retains the testing-Off barrier.
+
+Optional171 request/172 reply are exact16-byte RAM-only team previews: RGB24 plus
+operation8 in value, nonzero sequence16 in session, full pairing token32 in term,
+and current owner gun boot32 in bytes12..15. Operations1 Set,2 Clear,3 Query.
+Only the finalized live owner with its latest observed boot may request; Set is
+lobby-only, not standby/testing. Query does not wake or persist. New sequences
+are wrap-ordered; duplicate Set does not extend its three-second lifetime.
+Normal accepted RGB148 and explicit idle-color Apply clear a preview. Guns renew
+only an open menu's Set once per second, with three bounded copies per target.
+No IR, packet/profile/storage size, steady healthy traffic or compatibility-floor
+change. Target417 renders living game state steady on all nine LEDs, nonblocking
+100-ms white death from its first visible frame, then black; lobby wheel remains.
+Owner loss retains game/lights state rather than showing pairing lights.
+
+Gun418 repairs missing target firmware/power with existing MainClaim/154 pairs,
+three250-ms-paced pairs per burst and a five-second cooldown. Stable devices add
+no traffic; gameplay, pending controls, HTTP writes and OTA fence recovery. No
+busy command is replaced. Target416 replies to154 with its saved162 power receipt
+without upgrading its owner/generation or writing flash. Late target health still
+invalidates previous-boot observations; read-only repair restores fresh evidence.
+Target416 ignores a retained death flag only in the lobby LED renderer. Lights-Off,
+standby, test mode, active-game death and persisted game/pairing state are unchanged.
+
 Control17 kind3 is gun-only (ID1–15); kind1 remains gun+fresh kit, kind2 target.
+The same gun-only boundary applies to the physical two-second blue+black wake.
+Gun423 renders the hold on an unlit LCD and consumes the completed chord until
+both buttons release. Existing162 receipts retain their exact layout and scope.
+An unconfirmed Main expectation is not a physical state: a same-ticket receipt
+may replace that unknown placeholder, never a contradictory known receipt.
+Lower tickets and stale/foreign scope still reject, and only an exact expected
+value can finish a pending command. No presence or target power is inferred.
 Gun/target actual power is separate from heartbeat liveness. Targets retain an
 8-second link limit while a validated owner uses low-power2.5-second pings;
 normal rates remain unchanged. STBY never means play-ready and does not repeat

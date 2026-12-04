@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {networkInterfaces} from 'node:os';
 import {createHash,timingSafeEqual} from 'node:crypto';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 import {ConnectionError,validateHost} from './real-source.mjs';
 
 const ipv4=text=>text.split('.').reduce((n,b)=>(n*256+Number(b))>>>0,0);
@@ -56,10 +56,16 @@ export class HomeOtaServer {
       'X-LaserGame-Firmware':String(image.firmwareCode),'Cache-Control':'no-store','Connection':'close'});
     req.socket.setTimeout(15000,()=>req.socket.destroy());
     let offset=0;
-    const stream=Readable.from((function*(){while(offset<image.bytes.length){const chunk=image.bytes.subarray(offset,offset+1024);offset+=chunk.length;yield chunk;}})());
-    const failed=()=>{if(!res.writableFinished){transfer.state='failed';transfer.error='Image stream disconnected; flash outcome needs verification';stream.destroy();}};
+    const stream=Readable.from((function*(){while(offset<image.bytes.length){const chunk=image.bytes.subarray(offset,offset+1024);offset+=chunk.length;yield chunk;}})(),{objectMode:false,highWaterMark:1024});
+    // Count response-accepted body bytes, not generator read-ahead or headers.
+    // This is laptop transfer progress; reboot/build proof still confirms flash.
+    const output=new Writable({highWaterMark:1024,
+      write(chunk,_encoding,done){res.write(chunk,error=>{if(!error)transfer.sent+=chunk.length;done(error);});},
+      final(done){res.end(done);}
+    });
+    const failed=()=>{if(!res.writableFinished){transfer.state='failed';transfer.error='Image stream disconnected; flash outcome needs verification';stream.destroy();output.destroy();}};
     res.on('finish',()=>{transfer.sent=image.bytes.length;transfer.state='verifying';});
-    res.on('close',failed);res.on('error',failed);stream.on('error',()=>res.destroy());stream.pipe(res);
+    res.on('close',failed);res.on('error',failed);stream.on('error',()=>res.destroy());output.on('error',()=>res.destroy());stream.pipe(output);
   }
   async close(){
     const server=this.server;this.server=null;

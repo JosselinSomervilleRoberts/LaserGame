@@ -76,7 +76,7 @@ uint8_t addressCibleAvant[6]={},addressCibleArriere[6]={};Mac savedTargets[2];ui
 RuntimeState gameState;bool started=false,vivant=false,invincible=true,munitions_illim=true,rapidFire=true,isReloading=true,equipeChosen=true,connectedCibleAvant=true,connectedCibleArriere=true,needRefreshAll=false,light_on=false;
 int vie=0,munitions=0,respawnsRestants=0;uint8_t hue=96,weapon=0,teamId=0,munitionsMax[2]={40,40};constexpr uint8_t kAliveValue=1,laser=14;
 struct {void clear(){}}soundQueue;TriggerGate triggerGate;struct {void closeMenu(){}}display;
-void digitalWrite(uint8_t pin,uint8_t value){assert(pin==laser&&value==LOW);}void stopperPartie(){assert(false);}void showError(const char*,const char*,bool){assert(storageGuard().failed);}
+unsigned stopperCalls=0;void digitalWrite(uint8_t pin,uint8_t value){assert(pin==laser&&value==LOW);}bool stopperPartie(){++stopperCalls;return false;}void showError(const char*,const char*,bool){assert(storageGuard().failed);}
 int wakes=0;void gunPowerHardware(){assert(commits&&okay);++wakes;connection.lowPower=fieldConsole.lowPowerState.on;}
 ${block(gun,'void deconnecter() {')}
 ${block(runtime,'bool resetGunState(')}
@@ -100,6 +100,9 @@ int main(){
  reset();const auto before=persisted;okay=false;assert(!resetGunState(48,100)&&commits==1&&flushes==0&&fieldConsole.role.dirty&&persisted==before&&storageGuard().failed);
  assert(restoreMain(rebooted,persisted.data()+232)&&rebooted.generation==12&&fence.decode(persisted.data()+kGunResetOffset)&&fence.generation==0);
  reset();EEPROM.data[kGunResetOffset]=19;assert(!resetGunState(48,100)&&commits==0);
+ reset();started=equipeChosen=true;savedCommitToken=100;const auto unchanged=EEPROM.data;const auto kit=connection;
+ deconnecter();assert(stopperCalls==1&&started&&equipeChosen&&savedCommitToken==100&&commits==0&&flushes==0&&EEPROM.data==unchanged);
+ assert(connection.peers[0].mac==kit.peers[0].mac&&connection.peers[1].mac==kit.peers[1].mac&&connection.commitToken==kit.commitToken&&connection.out.count==kit.out.count);
 }
 `});execFileSync('.build/test_gun_reset49');
 });

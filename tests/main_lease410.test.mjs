@@ -75,7 +75,7 @@ test('new Main ownership is gated at boot and every explicit path refuses active
   assert.match(gun,/mainLease410\.begin\(fieldConsole\.role,millis\(\)\)/);
   assert.match(gun,/fieldConsole\.mainOwnershipReady=false/);
   assert.match(gun,/networkRoutes\.service\([\s\S]*mainLease410\.selfReady\(player,fieldConsole\.role\)\)/);
-  const manual=gun.slice(gun.indexOf('void menuCode()'),gun.indexOf('\nvoid stopperPartie()',gun.indexOf('void menuCode()')));
+  const manual=gun.slice(gun.indexOf('void menuCode()'),gun.indexOf('\nbool stopperPartie(',gun.indexOf('void menuCode()')));
   assert.ok(manual.indexOf('mainFrozen(now)')<manual.indexOf('fieldConsole.role.claim(player)'));
   const usb=console.slice(console.indexOf('if (!strcmp(request.path, "/api/session"))'),console.indexOf('if (!strcmp(request.path, "/api/config"))'));
   assert.match(usb,/fleet\.anyPlaying\(millis\(\)\)/);assert.match(usb,/gameDescriptor\.valid\(\)&&!gameDescriptor\.ended/);
@@ -83,7 +83,7 @@ test('new Main ownership is gated at boot and every explicit path refuses active
   assert.match(gun,/fieldConsole\.mainChangeBlocked=\[\]\(\)\{return mainFrozen\(millis\(\)\);\}/);
   const runtime=readFileSync('gun/runtime_services.h','utf8'),selected=runtime.slice(runtime.indexOf('if(c.operation==SelectMain&&c.target==player)'),runtime.indexOf('// Sound controls'));
   assert.ok(selected.indexOf('mainChangeBlocked()')<selected.indexOf('fieldConsole.role.claim(player)'));
-  assert.match(target,/connection\.reservedForRound\(\)\|\|updateMode\.pending\|\|homeReceiver\.active/);
+  assert.match(target,/connection\.reservedForRound\(\)\|\|homeReceiver\.active/);
   assert.match(readFileSync('gun/runtime_services.h','utf8'),/case 4:\{if\(fieldConsole\.role\.id!=player\|\|mainLease410\.selfReady/);
   const role=readFileSync('lib/LaserGame/main_role.h','utf8');assert.match(role,/Runtime only; fits existing padding/);
 });
