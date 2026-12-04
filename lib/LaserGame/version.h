@@ -1,14 +1,14 @@
 #pragma once
 #include <stdint.h>
-#define LASERGAME_GUN_VERSION "4.19"
-#define LASERGAME_TARGET_VERSION "4.16"
+#define LASERGAME_GUN_VERSION "4.20"
+#define LASERGAME_TARGET_VERSION "4.17"
 #if defined(LASERGAME_TARGET)
 #define LASERGAME_FIRMWARE_VERSION LASERGAME_TARGET_VERSION
 #else
 #define LASERGAME_FIRMWARE_VERSION LASERGAME_GUN_VERSION
 #endif
 namespace lasergame {
-constexpr uint16_t kGunFirmwareCode=419,kTargetFirmwareCode=416;
+constexpr uint16_t kGunFirmwareCode=420,kTargetFirmwareCode=417;
 // Raise these only for incompatible gameplay/controls, never for an OTA/UI fix.
 constexpr uint16_t kMinimumGunFirmware=412,kMinimumTargetFirmware=412;
 #if defined(LASERGAME_TARGET)

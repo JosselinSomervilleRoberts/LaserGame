@@ -16,6 +16,8 @@ test:
 	.build/test_lifecycle
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_lcd41.cpp -o .build/test_lcd41
 	.build/test_lcd41
+	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_team_menu.cpp -o .build/test_team_menu
+	.build/test_team_menu
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_sound_events.cpp -o .build/test_sound_events
 	.build/test_sound_events
 	$(CXX) -std=c++11 -Wall -Wextra -Werror -pedantic -fsanitize=$(SANITIZERS) -g -Ilib/LaserGame tests/test_command_forward.cpp -o .build/test_command_forward

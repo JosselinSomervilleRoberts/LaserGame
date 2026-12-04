@@ -101,7 +101,7 @@ inline LcdFrame formatLcdFrame(DisplayState& state, const DisplayView& view, uin
     return frame;
   }
   if (mode == DisplayMode::Hold) {
-    lcdBar(frame, "Menu", state.holdProgress(now));
+    lcdBar(frame, state.holdAction == MenuHoldAction::Team ? "Choose team" : "Menu", state.holdProgress(now));
     return frame;
   }
   if (mode == DisplayMode::Reload && !view.paused && !view.disabled) {

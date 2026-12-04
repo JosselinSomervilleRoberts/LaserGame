@@ -34,6 +34,7 @@
 #include <serial_console.h>
 #include <settings_wire.h>
 #include <sound_events.h>
+#include "team_preview.h"
 
 #define TIME_IMMUNE 200
 static_assert(kNecTick == lasergame::kIrPulseUs && kNecHdrMark == 8960 &&
@@ -158,6 +159,7 @@ uint32_t lastService = 0, maxServiceGap = 0, lastCreditReport = 0;
 uint8_t creditPlayer = 1;
 lasergame::ReportSchedule<3> reports;
 lasergame::DisplayState display;
+lasergame::GunTeamPreview teamPreview;
 lasergame::LcdDiff lcdDiff;
 lasergame::SoundTracks soundTracks;
 lasergame::SoundEvents soundQueue;
@@ -170,6 +172,8 @@ uint32_t menuTerm = 0;
 const char* playerName41(uint8_t id);
 const char* teamName41(uint8_t id);
 bool confirmTeam41(uint8_t team);
+void openTeamSelection(uint32_t now, bool reopened = false);
+void serviceTeamPreview(uint32_t now);
 void getRules(int32_t* values);
 bool applyRules(const int32_t* values);
 bool mainFrozen(uint32_t now);
@@ -265,24 +269,27 @@ void initDisplay() {
   lcdDiff.invalidate();
 }
 void pairingChanged() {
+  teamPreview.close(millis());
   needTeamSelection = true;
   if (display.menu == lasergame::Menu41::Team) display.closeMenu();
-  display.teamRequired = display.teamTimedOut = false;
+  display.teamRequired = display.teamTimedOut = display.teamReopened = display.teamPending = false;
 }
 void syncDisplay(uint32_t now) {
   display.tick(now);
-  if (equipeChosen && display.teamRequired) {
+  if (display.teamApplied(equipeChosen,teamId)) {
     display.confirmTeam();
     needTeamSelection = false;
   }
-  if (display.teamRequired && !connection.ready()) {
+  const bool active = started || (fieldConsole.gameDescriptor.valid() && !fieldConsole.gameDescriptor.ended) ||
+    fieldConsole.fleet.runningMatch(now);
+  if (display.teamRequired && (!connection.ready() || active || testModeEnabled())) {
     if (display.menu == lasergame::Menu41::Team) display.closeMenu();
-    display.teamRequired = display.teamTimedOut = false;
+    display.teamRequired = display.teamTimedOut = display.teamReopened = display.teamPending = false;
     needTeamSelection = true;
   }
-  if (needTeamSelection && connection.ready() && !started && !testModeEnabled()&&
+  if (needTeamSelection && !equipeChosen && connection.ready() && !active && !testModeEnabled()&&
       display.menu == lasergame::Menu41::Closed && !display.holdActive) {
-    display.requestTeam(teamId, now);
+    openTeamSelection(now);
     needTeamSelection = false;
   }
   inCodeMenu = display.menu == lasergame::Menu41::Passcode;
@@ -334,6 +341,34 @@ extern uint8_t minimumClockEpoch;
 #include "runtime_services.h"
 #include "runtime_game.h"
 #include "runtime_teams.h"
+
+void openTeamSelection(uint32_t now, bool reopened) {
+  display.requestTeam(teamId, now, reopened);
+}
+void serviceTeamPreview(uint32_t now) {
+  syncDisplay(now);
+  const bool active = display.menu == lasergame::Menu41::Team && connection.ready() &&
+    !fieldConsole.lowPowerState.on && !testModeEnabled() && !homeReceiver.active && !fieldConsole.homeJobs.busy();
+  if (!active) teamPreview.close(now);
+  else {
+    lasergame::Mac targets[2];
+    for(uint8_t i=0;i<2;++i){const auto& peer=connection.peers[i];
+      const auto* device=fieldConsole.fleet.find(peer.mac);
+      if(peer.online&&peer.committed&&!peer.lowPower&&device&&device->firmware>=417)targets[i]=peer.mac;
+    }
+    if(!teamPreview.running()||!teamPreview.matches(targets,connection.commitToken,reportBoot))
+      teamPreview.begin(targets,connection.commitToken,reportBoot,now);
+    uint32_t color;
+    if(teamPreview.takeCurrent(color)){
+      display.selection=display.teamDraft=lasergame::nearestLedTeam(fieldConsole.arena,color,teamId);
+      needRefreshAll=true;
+      teamPreview.set(fieldConsole.arena.team(display.teamDraft)->color(),now);
+    } else if(!teamPreview.querying()||teamPreview.queryExpired(now))
+      teamPreview.set(fieldConsole.arena.team(display.teamDraft)->color(),now);
+  }
+  lasergame::Mac destination;lasergame::RadioReport report;
+  if(teamPreview.next(now,destination,report))radio.sendReport(destination,report);
+}
 
 void publish(Packet packet) {
   if(packet.idMessage==lasergame::RulesStatus)
@@ -419,6 +454,10 @@ void handleGameMessage(const lasergame::Received& event) {
 }
 
 void handleValidatedGameMessage(const lasergame::Received& event) {
+  if(myData.idMessage==lasergame::kColorPreviewReply){
+    lasergame::RadioReport report;report.packet=myData;memcpy(report.extra,event.extra,sizeof(report.extra));
+    teamPreview.acknowledge(event.from,report);return;
+  }
   if(myData.idMessage==lasergame::kKitReset){
     if(!lasergame::kitResetShape(myData)||!fieldConsole.role.controls(event.from,myData))return;
     const uint32_t ticket=myData.value>>8;uint8_t receipt[lasergame::kTargetResetBytes];for(size_t i=0;i<sizeof(receipt);++i)receipt[i]=EEPROM.read(lasergame::kGunResetOffset+i);
@@ -1630,6 +1669,7 @@ void verifierConnexion() {
   if(creditDelivery.takeFailures()&&started)showError(F("Score reply pending"),F("Background retry"));
   serviceSetup(now);
   serviceSettings(now);
+  serviceTeamPreview(millis());
   serviceTargetColor(now);
   fieldConsole.serviceCommand(millis());
   lasergame::Outgoing command;
@@ -1689,21 +1729,25 @@ bool handleDisconnectHold() {
   const uint32_t now = millis();
   const bool blue = blueButtonPressed(), red = !digitalRead(buttons[1]),
              black = !digitalRead(buttons[2]);
-  const bool pressed = blue && (red != black), wasActive = display.holdActive;
-  const bool done = display.hold(pressed, now);
+  const bool wasActive = display.holdActive;
+  const bool active = started || (fieldConsole.gameDescriptor.valid() && !fieldConsole.gameDescriptor.ended) ||
+    fieldConsole.fleet.runningMatch(now);
+  const bool teamAvailable = display.menu == lasergame::Menu41::Closed && connection.ready() &&
+    !active && !testModeEnabled() && !fieldConsole.homeJobs.busy();
+  const auto action = display.menuHold(blue,red,black,teamAvailable,now);
   if (!display.holdActive) {
     if (wasActive) needRefreshAll = true;
     return false;
   }
   digitalWrite(laser, LOW);
-  buttonStates[0] = true;
+  if (blue) buttonStates[0] = true;
   if (red) buttonStates[2] = true;
   if (black) buttonStates[3] = true;
-  if (done) {
+  if (action == lasergame::MenuHoldAction::Main) {
     display.openMenu(now);
     menuMain = fieldConsole.role.id;
     menuTerm = fieldConsole.role.generation;
-  }
+  } else if (action == lasergame::MenuHoldAction::Team) openTeamSelection(now,true);
   syncDisplay(now);
   serviceDisplay();
   return true;
@@ -1714,14 +1758,15 @@ bool handleMainControls() {
   if (display.menu == lasergame::Menu41::Closed) {
     if (display.teamRequired && display.teamTimedOut && connection.ready() &&
         checkButtonPress(1)) {
-      display.requestTeam(teamId, now);
+      openTeamSelection(now,display.teamReopened);
       serviceDisplay();
       return true;
     }
     return false;
   }
   if(display.menu!=lasergame::Menu41::Passcode&&checkButtonPress(2)){
-    display.closeMenu();display.teamRequired=false;needRefreshAll=true;serviceDisplay();return true;
+    display.closeMenu();display.teamRequired=display.teamReopened=display.teamPending=false;
+    teamPreview.close(now);needRefreshAll=true;serviceDisplay();return true;
   }
   digitalWrite(laser, LOW);
   if (display.menu == lasergame::Menu41::Passcode) {
@@ -1739,14 +1784,18 @@ bool handleMainControls() {
              red = checkButtonPress(2);
   if (blue || black || trigger || red) display.touch(now);
   if (display.menu == lasergame::Menu41::Team) {
-    if (blue)
+    if (!display.teamPending && blue)
       display.browse(1, lasergame::kTeams, now);
-    else if (black)
+    else if (!display.teamPending && black)
       display.browse(-1, lasergame::kTeams, now);
-    if (trigger) {
+    if ((blue || black) && !display.teamPending)
+      teamPreview.set(fieldConsole.arena.team(display.teamDraft)->color(),now);
+    if (trigger && !display.teamPending) {
       if (confirmTeam41(display.teamDraft)) {
-        if (equipeChosen) {
+        display.teamPending=true;
+        if (equipeChosen && teamId==display.teamDraft) {
           display.confirmTeam();
+          teamPreview.close(now);
           needTeamSelection = false;
         }
       } else

@@ -51,6 +51,7 @@ enum class MenuAction : uint8_t {
   Volume,
   Exit
 };
+enum class MenuHoldAction : uint8_t { None, Main, Team };
 struct RuleField {
   const char* name;
   int32_t minimum, maximum, step;
@@ -131,7 +132,9 @@ class DisplayState {
   int32_t rules[ruleCount] = {};
   int32_t ruleBeforeEdit = 0;
   bool cheats[3] = {}, teamRequired = false, teamTimedOut = false;
+  bool teamReopened = false, teamPending = false;
   bool holdActive = false, holdFired = false, unsafeFault = false;
+  MenuHoldAction holdAction = MenuHoldAction::None;
   bool menuContextKnown=false,menuActive=false,menuPaused=false,menuCanPause=true;
   bool noticeOutgoing = false, noticeKilled = false, noticeFriendly = false;
   uint8_t noticeSide = 0, noticeOther = 0;
@@ -205,6 +208,15 @@ class DisplayState {
     const uint32_t age = uint32_t(now - holdAt);
     return !holdActive ? 0 : holdFired || age >= 3000 ? 80 : uint8_t(age * 80 / 3000);
   }
+  MenuHoldAction menuHold(bool blue, bool red, bool black, bool teamAvailable, uint32_t now) {
+    // A completed hold consumes its buttons until release, even after opening a menu.
+    if (holdFired && (blue || red || black)) return MenuHoldAction::None;
+    const auto requested = blue && (red != black) ? MenuHoldAction::Main :
+      teamAvailable && black && !blue && !red ? MenuHoldAction::Team : MenuHoldAction::None;
+    if (requested != holdAction) hold(false, now); // Changing chord restarts its loading bar.
+    holdAction = requested;
+    return hold(requested != MenuHoldAction::None, now) ? requested : MenuHoldAction::None;
+  }
   void openMenu(uint32_t now) {
     menu = Menu41::Main;
     selection = 0;
@@ -218,9 +230,11 @@ class DisplayState {
     touch(now);
     passcodeAt = now;
   }
-  void requestTeam(uint8_t saved, uint32_t now) {
+  void requestTeam(uint8_t saved, uint32_t now, bool reopened = false) {
     teamRequired = true;
     teamTimedOut = false;
+    teamReopened = reopened;
+    teamPending = false;
     teamDraft = teamSaved = saved < kTeams ? saved : 0;
     menu = Menu41::Team;
     selection = teamDraft;
@@ -228,7 +242,11 @@ class DisplayState {
   }
   void confirmTeam() {
     teamRequired = teamTimedOut = false;
+    teamReopened = teamPending = false;
     closeMenu();
+  }
+  bool teamApplied(bool confirmed, uint8_t applied) const {
+    return confirmed && teamRequired && (!teamReopened || (teamPending && applied == teamDraft));
   }
   bool openRules(const int32_t* values, uint32_t now) {
     if (!values) return false;
@@ -345,6 +363,7 @@ class DisplayState {
       if (menu == Menu41::Team) {
         teamTimedOut = true;
         teamDraft = teamSaved;
+        teamPending = false;
       }
       closeMenu();
     }

@@ -246,8 +246,8 @@ test('even participating team counts use a clock strip; odd counts preserve the 
   p.run('meta.meta.participantMask=11;render()');assert.equal(p.elements.get('gameOverview').classList.contains('clock-strip'),false);
   p.run('devices=[];meta.meta={descriptorKnown:false};render()');assert.equal(p.elements.get('gameOverview').classList.contains('clock-strip'),true);
 });
-test('team editor keeps eight nongray swatches next to each name in one desktop row',()=>{
-  const p=page();p.run('meta=demo.snapshot();openTeams()');const html=p.elements.get('teamEditor').innerHTML;assert.equal((html.match(/data-swatch-team=/g)??[]).length,256);assert.match(html,/data-team-name="0"[^]*color-swatches[^]*data-team-color="0"/);assert.doesNotMatch(html,/data-swatch="#8d8d94"/);assert.equal(DEFAULT_TEAMS[0].name,'PINK');assert.equal(DEFAULT_TEAMS[0].color,'#ef60a6');
+test('team editor keeps sixteen bright LED swatches next to each name in one desktop row',()=>{
+  const p=page();p.run('meta=demo.snapshot();openTeams()');const html=p.elements.get('teamEditor').innerHTML;assert.equal((html.match(/data-swatch-team=/g)??[]).length,256);assert.match(html,/data-team-name="0"[^]*color-swatches[^]*data-team-color="0"/);assert.doesNotMatch(html,/data-swatch="#8d8d94"/);assert.equal(DEFAULT_TEAMS[0].name,'PINK');assert.equal(DEFAULT_TEAMS[0].color,'#ff00aa');
 });
 test('explicit all-teams policy includes PINK team zero, while a legacy descriptor retains singleton semantics',()=>{
   const p=page();p.run('dataMode="demo";meta=demo.snapshot();devices=meta.devices;devices[0].team=0;devices[2].team=0;feedHealthy=true;render()');assert.match(p.elements.get('teamStandings').innerHTML,/PINK[^]*title="1,600"/);p.run('meta.meta.teamPolicy="zero-is-solo";render()');assert.doesNotMatch(p.elements.get('teamStandings').innerHTML,/PINK/);
