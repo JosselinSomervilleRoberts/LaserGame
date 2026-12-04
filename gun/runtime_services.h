@@ -870,6 +870,7 @@ lasergame::CommandResult handleCommand(const lasergame::ControlView& c) {
       if (action > 2) return {400, AckInvalid, 0};
       if (action == 2 && match != (fieldConsole.gameDescriptor.valid()?fieldConsole.gameDescriptor.match:fieldConsole.fleet.runningMatch(now)))
         return {409, AckConflict, 0};
+      if(action==1&&fieldConsole.resultsSettling())return {409,AckBusy,0};
       const auto result = fieldConsole.requestMatch(action == 1 ? "start" : "stop",selected);
       return {result.status, result.status < 400 ? AckOk : AckUnavailable,
               action == 1 ? (result.status<400?fieldConsole.lastMatch:fieldConsole.startRejected) : match};

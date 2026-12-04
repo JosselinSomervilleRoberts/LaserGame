@@ -10,6 +10,29 @@ import java.util.Map;
 import org.junit.Test;
 
 public class MonitorWireTest {
+  @Test
+  public void resultPendingRequiresAnExactLiveHeaderFromTheReadyServingMain() {
+    byte[] bytes = frame(0);
+    bytes[8] = bytes[9];
+    Map<String, Object> decoded = MonitorWire.decode(bytes);
+    assertFalse(decoded.containsKey("resultPending"));
+    assertEquals(true, MonitorWire.withResultPending(decoded, "1").get("resultPending"));
+    assertEquals(false, MonitorWire.withResultPending(decoded, "0").get("resultPending"));
+    for (String header : new String[] {null, "", "true", "false", "2", " 1", "1 ", "0,1"})
+      assertFalse(MonitorWire.withResultPending(decoded, header).containsKey("resultPending"));
+    assertFalse(decoded.containsKey("resultPending")); // Header augmentation never changes the stored decoder.
+    bytes[8] = 5;
+    Map<String, Object> follower = MonitorWire.decode(bytes);
+    assertFalse(MonitorWire.withResultPending(follower, "1").containsKey("resultPending"));
+    assertFalse(MonitorWire.withResultPending(follower, "0").containsKey("resultPending"));
+    bytes[8] = bytes[9];
+    u16(bytes, 12, 14);
+    Map<String, Object> unready = MonitorWire.decode(bytes);
+    assertFalse(MonitorWire.withResultPending(unready, "1").containsKey("resultPending"));
+    Map<String, Object> staleProof = MonitorWire.withResultPending(decoded, "1");
+    assertFalse(MonitorWire.withResultPending(staleProof, null).containsKey("resultPending"));
+    assertFalse(MonitorWire.decode(bytes).containsKey("resultPending"));
+  }
   private static byte[] frame(int devices, int events, byte[] relayError, byte[] cacheError) {
     byte[] bytes = new byte[MonitorWire.HEADER + devices * MonitorWire.DEVICE
         + events * MonitorWire.EVENT + relayError.length + cacheError.length];

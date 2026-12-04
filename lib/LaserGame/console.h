@@ -1032,6 +1032,7 @@ class Console {
     setResultError(F(""));releaseResult();
   }
   ApiResult requestMatch(const char* action,uint16_t selected=0) { return matchAction(action,selected); }
+  bool resultsSettling()const{return resultPending;}
   ApiResult requestPlayer(uint8_t player, const char* action) {
     return controlAction(String(player).c_str(), action);
   }
@@ -1539,6 +1540,8 @@ class Console {
       request->send(503, "text/plain", F("Monitor write failed"));
       return;
     }
+    if(selfId==role.id&&mainOwnershipReady&&mainReady)
+      response->addHeader("X-LaserGame-Result-Pending",resultsSettling()?"1":"0");
     response->addHeader("Cache-Control", "no-store");
     response->addHeader("Connection", "close");
     ++httpReplies;

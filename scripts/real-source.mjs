@@ -129,6 +129,11 @@ async function requestOne(config,path,{method='GET',body,headers={}}={}) {
     let bytes;try{bytes=await readBoundedBytes(response);}catch(error){throw transportError(error);}
     let data;try{data=decodeMonitor(bytes);}catch(error){throw new ConnectionError('INVALID_RESPONSE',error.message);}
     if(path==='/api/result'&&(!data.meta?.gameEnded||!data.meta?.gameId||![2,3,4].includes(data.controlVersion)))throw new ConnectionError('INVALID_RESPONSE','Stored result is not an ended versioned game');
+    if(path==='/api/monitor'){
+      const pending=response.headers.get('X-LaserGame-Result-Pending');
+      if(data.hostPlayer===data.mainPlayer&&data.mainReady===true&&(pending==='0'||pending==='1'))
+        data.resultPending=pending==='1';
+    }
     const text=JSON.stringify(data);validateSnapshot(response.status,text);
     return {status:response.status,text};
   }

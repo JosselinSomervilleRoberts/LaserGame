@@ -229,6 +229,39 @@ test('Demo stop, Apply Lives and Start render remaining lives per player and sid
 test('default Demo Stop then Start has ready4.3 targets and an enabled Start button',async()=>{
   const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('matchButton').textContent,'Start game');await p.run('control("start")');await p.run('poll()');assert.ok(p.run('devices.filter(d=>d.kind==="gun"&&d.playing).length')>0);
 });
+test('only explicit current-Main result-pending proof blocks Start before any command',async()=>{
+  let calls=0;const p=page(async()=>{calls++;assert.fail('Pending result must not control equipment');});
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false,resultPending:false};devices=meta.devices;feedHealthy=true;render()');
+  assert.equal(p.elements.get('matchButton').disabled,false);
+  p.run('meta.resultPending=true;render()');assert.equal(p.elements.get('matchButton').disabled,true);
+  assert.equal(p.elements.get('matchButton').title,'Final scores are settling');
+  assert.equal(p.elements.get('startBlockReason').textContent,'Final scores are settling');
+  assert.equal(p.elements.get('gameState').textContent,'Final scores are settling');
+  await p.run('control("start")');assert.equal(calls,0);assert.equal(p.run('pending'),null);
+  assert.equal(p.elements.get('notice').textContent,'Final scores are settling');
+  for(const value of [false,null,1,'1',undefined]){
+    p.run(value===undefined?'delete meta.resultPending;render()':'meta.resultPending='+JSON.stringify(value)+';render()');
+    assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('startBlockReason').textContent,'');
+  }
+  p.run('meta.resultPending=true;meta.hostPlayer=2;render()');assert.equal(p.run('authoritativeResultPending()'),false);
+  assert.equal(p.elements.get('matchButton').disabled,false); // A follower cannot assert Main's local result capture.
+  p.run('meta.hostPlayer=meta.mainPlayer;meta.mainReady=false');assert.equal(p.run('authoritativeResultPending()'),false);
+  p.run('meta.mainReady=true;connectionType="usb"');assert.equal(p.run('authoritativeResultPending()'),false);
+  p.run('connectionType="wifi"');
+  p.run('meta.mainReady=true;feedHealthy=false');assert.equal(p.run('authoritativeResultPending()'),false);
+  p.run('feedHealthy=true;delete meta.resultPending;settlingResults.add("real:"+meta.meta.gameId);render()');
+  assert.equal(p.elements.get('matchButton').disabled,false); // Local finalizing UI is not authoritative admission.
+});
+test('Start Busy zero explains possible final-result settling without inferring missing kits or replaying',async()=>{
+  let writes=0;const p=page(async(path,options)=>{
+    assert.equal(path,'/api/command');assert.equal(options.method,'POST');writes++;
+    return {ok:false,status:409,text:async()=>JSON.stringify({error:{message:'Equipment busy'},code:4,revision:0})};
+  });
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');
+  await p.run('control("start")');assert.equal(writes,1);assert.equal(p.run('pending'),null);
+  assert.equal(p.elements.get('notice').textContent,'Equipment busy / final results may still be settling');
+  assert.doesNotMatch(p.elements.get('notice').textContent,/not ready/);
+});
 test('authoritative Lives reports do not need known points for life, K/D or exact-shot accuracy',()=>{
   const snapshot=snapshot41([{...gun,playing:1,lives:2,score:null,scoreFresh:false,statsFresh:true,kills:2,deaths:1,shotsKnown:true,shots:4}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:false,participantMask:1,mode:'lives',rulesRevision:1},arena:{...arena41(),rules:{...DEFAULT_RULES,mode:'lives',lives:5,minutes:0}}});
   const p=page();p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;render()');assert.equal(p.elements.get('gameValueLabel').textContent,'Lives remaining');assert.match(p.elements.get('players').innerHTML,/class="numeric score">2<\/td>/);assert.match(p.elements.get('players').innerHTML,/2 \/ 1/);assert.match(p.elements.get('players').innerHTML,/50%/);assert.equal(p.elements.get('killCount').textContent,'2');
@@ -321,6 +354,65 @@ test('Real result waits for final credits, freezing only identity/profile/date u
   const p=page(async(path,options)=>{if(path==='/api/result')return {ok:false,text:async()=> 'Result not mounted'};if(options?.method==='POST')saved=JSON.parse(options.body);return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};});
   p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;lastActiveGameId="'+id+'";observedGames.add("real:'+id+'")');const request=p.run('archiveConfirmedResult()');assert.equal(saved,null);assert.equal(p.run('completedResults.get("real:'+id+'").players[0].score'),null);assert.equal(p.run('completedResults.get("real:'+id+'").winner'),null);
   p.run('meta.devices[0].score=150;meta.devices[0].kills=5;meta.arena.rules.reloadMs=9000;meta.arena.names[0]="SALLY"');p.timers.find(timer=>timer.delay===2200).callback();await request;assert.equal(saved.players[0].score,150);assert.equal(saved.players[0].name,'MICHAEL');assert.equal(saved.rules.reloadMs,2000);assert.deepEqual(saved.winner,{kind:'player',id:1});assert.doesNotMatch(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('authoritative pending result keeps provisional history until a normal settled feed permits final capture',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun,score:100}],{resultPending:true,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,saved=null;const p=page(async(path,options)=>{
+    if(path==='/api/result'){reads++;return {ok:true,json:async()=>({...snapshot,resultPending:false,devices:[{...gun,score:150}]})};}
+    if(options?.method==='POST')saved=JSON.parse(options.body);
+    return {ok:true,json:async()=>({version:1,games:saved?[saved]:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;lastActiveGameId="'+id+'";observedGames.add("real:'+id+'");selectView("game")');
+  await p.run('archiveConfirmedResult()');await p.run('archiveConfirmedResult()');
+  assert.equal(reads,0);assert.equal(saved,null);assert.equal(p.timers.filter(timer=>timer.delay===2200).length,0);
+  assert.equal(p.run('settledGames.has("real:'+id+'")'),false);
+  assert.equal(p.run('settlingResults.has("real:'+id+'")'),true);
+  assert.equal(p.run('completedResults.get("real:'+id+'").players[0].score'),null);
+  assert.match(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+  p.run('meta.resultPending=false');const capture=p.run('archiveConfirmedResult()');
+  p.timers.find(timer=>timer.delay===2200).callback();await capture;
+  assert.equal(reads,1);assert.equal(saved.players[0].score,150);assert.equal(p.run('settledGames.has("real:'+id+'")'),true);
+  assert.equal(p.run('settlingResults.has("real:'+id+'")'),false);assert.doesNotMatch(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('result capture rechecks pending proof after its existing delay without fetching or settling early',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun}],{resultPending:false,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,posts=0;const p=page(async(path,options)=>{
+    if(path==='/api/result')reads++;if(options?.method==='POST')posts++;
+    return {ok:true,json:async()=>({version:1,games:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;observedGames.add("real:'+id+'")');
+  const capture=p.run('archiveConfirmedResult()');p.run('meta.resultPending=true');
+  p.timers.find(timer=>timer.delay===2200).callback();await capture;
+  assert.equal(reads,0);assert.equal(posts,0);assert.equal(p.run('settledGames.has("real:'+id+'")'),false);
+  assert.equal(p.run('archiving.has("real:'+id+'")'),false);assert.equal(p.run('settlingResults.has("real:'+id+'")'),true);
+});
+test('a lost feed preserves a reported pending history fence but never supplies fresh control authority',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun}],{resultPending:false,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,posts=0;const p=page(async(path,options)=>{
+    if(path==='/api/result')reads++;if(options?.method==='POST')posts++;
+    return {ok:true,json:async()=>({version:1,games:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;observedGames.add("real:'+id+'")');
+  const capture=p.run('archiveConfirmedResult()');p.run('meta.resultPending=true;feedHealthy=false');
+  assert.equal(p.run('authoritativeResultPending()'),false);
+  p.timers.find(timer=>timer.delay===2200).callback();await capture;
+  assert.equal(reads,0);assert.equal(posts,0);assert.equal(p.run('settledGames.has("real:'+id+'")'),false);
+  assert.equal(p.run('settlingResults.has("real:'+id+'")'),true);assert.match(p.elements.get('resultContent').innerHTML,/Finalizing result/);
+});
+test('a late pending header does not permanently consume an unobserved game result request',async()=>{
+  const id='0100000100000001',snapshot=snapshot41([{...gun}],{resultPending:false,meta:{descriptorKnown:true,gameId:id,gameEnded:true,participantMask:1,mode:'score',rulesRevision:1}});
+  let reads=0,posts=0;const p=page(async(path,options)=>{
+    if(path==='/api/result'){reads++;return {ok:true,json:async()=>snapshot};}
+    if(options?.method==='POST')posts++;
+    return {ok:true,json:async()=>({version:1,games:[]})};
+  });
+  p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true');
+  const waiting=p.run('archiveConfirmedResult()');assert.equal(p.run('resultRequests.has("real:'+id+'")'),true);
+  p.run('meta.resultPending=true');p.timers.find(timer=>timer.delay===2200).callback();await waiting;
+  assert.equal(reads,0);assert.equal(posts,0);assert.equal(p.run('resultRequests.has("real:'+id+'")'),false);
+  p.run('meta.resultPending=false');const captured=p.run('archiveConfirmedResult()');
+  p.timers.filter(timer=>timer.delay===2200).at(-1).callback();await captured;
+  assert.equal(reads,1);assert.equal(posts,1);assert.equal(p.run('settledGames.has("real:'+id+'")'),true);
 });
 test('advanced connection is explicit and Wi-Fi never forwards a leftover USB password',async()=>{
   let body;const p=page(async(path,options)=>{if(path==='/api/connect')body=JSON.parse(options.body);return {ok:true,json:async()=>({mode:'gun',status:'connected',route:{transport:'wifi',kind:'gun',origin:'http://192.168.4.1'},demo:false,devices:[]})};});

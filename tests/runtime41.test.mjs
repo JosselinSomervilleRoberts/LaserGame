@@ -45,13 +45,14 @@ struct Result{uint16_t status=202;};
 struct Console {
   ArenaSettings arena;GameDescriptor gameDescriptor;StartJob startJob;uint16_t startRejected=0;MainRole role;Fleet fleet;ReportState reporting;LowPowerState lowPowerState;uint16_t lastMatch=99;uint8_t selfId=1;bool profileReady=false;
   SetupState setupState;uint8_t setupMain=0;uint32_t setupGeneration=0;
-  bool(*mainChangeBlocked)()=nullptr;bool mainOwnershipReady=true;
+  bool(*mainChangeBlocked)()=nullptr;bool mainOwnershipReady=true,resultPending=false;unsigned matchRequests=0;
+  bool resultsSettling()const{return resultPending;}
   bool updateBusy()const{return false;}
   struct{struct{uint8_t remaining=0;}items[15];}commands;
   int queued=0;Packet lastPacket;
   Console(){role.id=1;role.generation=7;}
   bool queueCommand(uint8_t,Packet packet,uint32_t){++queued;lastPacket=packet;return true;}
-  Result requestMatch(const char*,uint16_t=0){return {};}Result requestPlayer(uint8_t,const char*){return {};}
+  Result requestMatch(const char*,uint16_t=0){++matchRequests;return {};}Result requestPlayer(uint8_t,const char*){return {};}
 }fieldConsole;
 struct Radio{bool ready=true;std::vector<Packet> sent;bool send(const Mac&,const Packet& packet){sent.push_back(packet);return true;}void broadcast(const Packet& packet){sent.push_back(packet);}void broadcastReport(const RadioReport& report){sent.push_back(report.packet);}}radio;
 uint8_t player=1,teamId=0,hue=0;bool admin=true,started=false,equipeChosen=false,needRefreshAll=false;
@@ -112,6 +113,11 @@ int main(){
   promote(true);assert(commits==1&&fieldConsole.arena.namesRevision()==2&&fieldConsole.arena.teamsRevision()==2&&fieldConsole.arena.rulesRevision()==2);
   reset();const uint8_t name[8]={'O','S','C','A','R',0,0,0};commitOkay=false;auto result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.status==500&&result.code==AckStorage&&!strcmp(fieldConsole.arena.playerName(2),"PAM"));
   reset();result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.status==200&&result.revision==2&&!strcmp(fieldConsole.arena.playerName(2),"OSCAR"));int before=commits;result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.status==409&&result.code==AckConflict&&commits==before);
+  reset();fieldConsole.resultPending=true;const uint8_t startAgain[]={1,0,0};const auto unchangedResult=EEPROM;
+  result=handleCommand(control(MatchAction,0,0,startAgain,3));
+  assert(result.status==409&&result.code==AckBusy&&!result.revision&&!commits&&!fieldConsole.matchRequests&&fieldConsole.resultPending);
+  assert(!memcmp(EEPROM.data,unchangedResult.data,sizeof(EEPROM.data)));
+  fieldConsole.resultPending=false;result=handleCommand(control(MatchAction,0,0,startAgain,3));assert(result.status==202&&fieldConsole.matchRequests==1);
   reset();uint8_t bad[8];memset(bad,'A',8);result=handleCommand(control(RenamePlayer,2,1,bad,8));assert(result.status==400&&commits==0);
   reset();player=2;result=handleCommand(control(RenamePlayer,2,1,name,8));assert(result.code==AckNotMain&&commits==0);
   reset();GameRules next;next.ammoMax=99;next.lives=9;next.killBack=400;uint8_t rules[32];encodeRules(rules,next);result=handleCommand(control(EditRules,0,1,rules,32));assert(result.status==200&&fieldConsole.arena.rules().lives==9&&fieldConsole.arena.rulesRevision()==2);

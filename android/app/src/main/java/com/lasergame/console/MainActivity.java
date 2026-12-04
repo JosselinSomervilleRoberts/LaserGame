@@ -544,7 +544,8 @@ public class MainActivity extends Activity {
             throw new ApiFailure("INVALID_RESPONSE", "Invalid compact monitor content type");
           // JSONObject(Map) wraps unknown Java nulls as JSONObject.NULL, including nested records.
           try {
-            result = new Result(200, new JSONObject(MonitorWire.decode(result.bytes)).toString());
+            result = new Result(200, new JSONObject(MonitorWire.withResultPending(
+                MonitorWire.decode(result.bytes), result.resultPendingHeader)).toString());
           } catch (IllegalArgumentException malformed) {
             throw new ApiFailure("INVALID_RESPONSE", malformed.getMessage());
           }
@@ -739,16 +740,20 @@ public class MainActivity extends Activity {
   }
   private static final class Result {
     final int status;
-    final String text, mime;
+    final String text, mime, resultPendingHeader;
     final byte[] bytes;
     Result(int status, String text) {
       this(status, text.getBytes(StandardCharsets.UTF_8), null);
     }
     Result(int status, byte[] bytes, String contentType) {
+      this(status, bytes, contentType, null);
+    }
+    Result(int status, byte[] bytes, String contentType, String resultPendingHeader) {
       this.status = status;
       this.bytes = bytes;
       text = new String(bytes, StandardCharsets.UTF_8);
       mime = contentType == null ? "" : contentType.split(";", 2)[0].trim();
+      this.resultPendingHeader = resultPendingHeader;
     }
   }
   private static final class ApiFailure extends Exception {
@@ -839,7 +844,8 @@ public class MainActivity extends Activity {
             throw new ApiFailure("RESPONSE_TOO_LARGE", "Gun reply exceeded its size limit");
           output.write(chunk, 0, count);
         }
-        return new Result(status, output.toByteArray(), connection.getContentType());
+        return new Result(status, output.toByteArray(), connection.getContentType(),
+            "/api/monitor".equals(path) ? connection.getHeaderField("X-LaserGame-Result-Pending") : null);
       }
     } finally {
       connection.disconnect();

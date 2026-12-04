@@ -1,4 +1,4 @@
-# Game API · gun 4.21 / target 4.17
+# Game API · gun 4.22 / target 4.17
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -64,6 +64,16 @@ before reporting Stop, sending target state or acknowledging a terminal
 descriptor. It no longer relies on the next background descriptor broadcast.
 Scores, lives, identities and unknown clock data are preserved; a failed commit
 cannot publish a successful Stop. Generic kit disconnect is not a global end.
+Start during final-result capture returns409/AckBusy with revision0, not an
+unavailable-kit mask. The14-second Score /2-second Lives settlement and bounded
+history commit are unchanged. No rejected Start is automatically repeated.
+Only a fresh monitor served by the ready current Main carries
+`X-LaserGame-Result-Pending: 0` or `1`. Laptop and Android adapters expose that
+optional header as `resultPending`; absent, malformed, follower and historical
+responses do not prove readiness. Packed frames/reserved bits remain unchanged,
+so older apps keep monitoring. The UI blocks Start and retains provisional
+results while this authoritative capture is pending; it never finalizes a live
+fallback during that wait. USB has no header and remains unknown.
 Packed Stop retains its request-owned response while accepted gun-control retries
 drain in the serviced loop, within the original three-second admission deadline.
 It then executes once; changed Main/match scope rejects without cancelling the
