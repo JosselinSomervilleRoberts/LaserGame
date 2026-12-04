@@ -110,7 +110,11 @@ class MainLease {
     const bool ours=selfReady(self,role),mature=ours&&((flags&Explicit)||uint32_t(now-started)>=2000);
     const bool rivalMature=tagged&&(packet.session()&kMainMature);
     if(!forced&&fresh(now)){
-      if(!ours)return None;
+      // Ordinary kit traffic can keep a former Main's follower lease fresh.
+      // In the lobby a mature, self-originated newer claim supersedes it;
+      // active/OTA fences and held leases were checked above. Same/lower
+      // generations and untagged/immature claims still cannot displace it.
+      if(!ours&&!(rivalMature&&packet.term>role.generation))return None;
       if(mature&&!rivalMature){if(packet.term>=role.generation){role.accept(self,packet.term+1);return Renew;}return None;}
       if(mature&&rivalMature&&(packet.term<role.generation||(packet.term==role.generation&&selected<=self)))return None;
       if(!mature&&!rivalMature&&tagged&&(packet.term<role.generation||(packet.term==role.generation&&selected<=self)))return None;

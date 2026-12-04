@@ -76,9 +76,14 @@ struct Context {
   Mac host=gunMac(9);LowPowerState lowPowerState;uint64_t powerPending=0;uint32_t powerExpected=0;
   TestModeController testController;bool testExit=false;
   uint8_t powerScopeMain=0;uint32_t powerScopeGeneration=0;
-  bool testExitNeeded(uint32_t)const{return false;}
+  ${block('bool testExitNeeded(')}
   void serviceTestMode(uint32_t){}
-  CommandResult beginTestTransition(uint8_t,uint32_t){return {409,AckBusy,0};}
+  bool allowTestBarrier=false;
+  CommandResult beginTestTransition(uint8_t flags,uint32_t now){
+    if(!allowTestBarrier)return {409,AckBusy,0};
+    TestModeState next;next.main=role.id;next.generation=role.generation;next.ticket=259;next.flags=flags;
+    testController.begin(next,2,now);return {200,AckOk,259};
+  }
   ${block('void syncPowerScope(')}
   bool(*mainChangeBlocked)()=nullptr;
   ArenaSettings arena;bool profileReady=true;
@@ -233,6 +238,21 @@ int main(){
     assert(main.handoffDescriptor&&!request.status);for(uint32_t tick:{0u,25u,50u,75u})main.serviceCommand(tick);assert(radio.sent.size()==4&&radio.sent[0].packet.idMessage==DescriptorBegin&&radio.sent[3].packet.idMessage==DescriptorCommit);
     if(profileChanged){assert(main.arena.setPlayerName(1,"CHANGE"));main.serviceCommand(80);assert(request.status==409);}
     else{Packet ack(DescriptorAck,uint32_t(main.gameDescriptor.id));ack.term=57;ack.inSession(7);main.observeCommand({gunMac(5),ack},80);assert(!main.handoffDescriptor&&controlRead32(main.commandBytes+12)==mainHandoffProof(main.gameDescriptor,main.arena));}
+  }
+  for(bool acknowledged:{false,true}){
+    Context main;Radio radio;main.commandRadio(radio);clockNow=0;
+    main.fleet.target.firmware=416;main.fleet.target.capabilities=16;main.allowTestBarrier=true;
+    main.fleet.testKnownMask&=~uint64_t(1); // Observed Off is not current-scope Off proof.
+    assert(main.testExitNeeded(0)&&!main.fleet.target.testMode());
+    size=encodeControl48(bytes,sizeof(bytes),9020,SelectMain,5,0,nullptr,0,9,57);
+    AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand(0);
+    assert(main.testExit&&main.commandIssued&&!main.handoffDescriptor&&radio.sent.empty()&&!request.status);
+    if(acknowledged){assert(main.testController.acknowledge(1,testStateAck(main.testController.mode.state.packet(),AckOk),100));main.serviceCommand(100);}
+    else main.serviceCommand(6000);
+    assert(request.status==(acknowledged?409:504));const auto ack=ackBody(request);
+    assert(controlRead16(ack.data()+10)==(acknowledged?AckBusy:AckTimeout)&&controlRead32(ack.data()+12)==259);
+    assert(!main.commandPending()&&!main.handoffDescriptor&&radio.sent.empty()&&main.role.id==9&&main.role.generation==57);
+    // A completed Off barrier never silently replays the old Make Main intent.
   }
   {
     Context follower;follower.selfId=1;Radio radio;follower.commandRadio(radio);clockNow=0;

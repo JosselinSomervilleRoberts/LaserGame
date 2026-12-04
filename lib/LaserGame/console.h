@@ -922,14 +922,18 @@ class Console {
     for(const auto& device:fleet.devices){
       if(!isTarget(device.mac)||!device.statusFresh(now)||!fleet.reportBoot(reporting,device.mac))continue;
       Mac receiver=device.mac;
-      if(!device.firmware||!fleet.capabilitiesFresh(reporting,device,now)){
+      if(device.mainGeneration&&(device.mainPlayer!=role.id||device.mainGeneration!=role.generation)){
+        // The target needs a direct authoritative claim, not an owner's
+        // unchanged cached metadata after an idle Main handoff.
+      }else if(!device.firmware||!fleet.capabilitiesFresh(reporting,device,now)){
         const uint8_t owner=device.status>>16;
         if(validPlayer(owner)&&owner!=selfId)receiver=gunMac(owner);
       }else if(device.firmware<411||device.lowPowerKnown())continue;
       // A late first health report can clear already-ACKed forwarded metadata.
       // Reuse the bounded three claim/read pairs and five-second cooldown;
       // never evict a control or change power to recover an observation.
-      if(commands.metadataRepairReady(receiver,now)&&queueDevice(receiver,Packet(MainClaim,role.id),now))return;
+      Packet claim(MainClaim,role.id);claim.inSession(kMainLeaseTag|kMainMature);
+      if(commands.metadataRepairReady(receiver,now)&&queueDevice(receiver,claim,now))return;
     }
   }
   void metrics(const Radio& radio, uint32_t gap) {

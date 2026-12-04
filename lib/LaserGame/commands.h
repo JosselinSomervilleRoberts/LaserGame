@@ -57,7 +57,9 @@ struct CommandQueue {
       // Reuse this phase: three paced pairs, one send per loop, no extra slot.
       if(entry.announceMain) {
         outgoing={entry.to,Packet(MainClaim,entry.authority)};
-        outgoing.packet.term=entry.packet.term;entry.announceMain=false;
+        outgoing.packet.term=entry.packet.term;
+        if(entry.resyncMetadata())outgoing.packet.inSession(entry.packet.session());
+        entry.announceMain=false;
       } else {
         outgoing = {entry.to, entry.resyncMetadata()?Packet(kMetadataRequest,0):entry.packet};
         --entry.remaining;entry.announceMain=entry.packet.idMessage==RelayUpdate||entry.resyncMetadata();
