@@ -1,6 +1,46 @@
 # Deployment checks
 
-## Direct-only cleanup ready; final flash blocked · 2026-12-03
+## Final control / LED rollout · 2026-12-04
+
+Guns 1,2,3,4,5,7,8,9 now run 4.21; Targets 1–9,16–22 run 4.17.
+Both independent gameplay floors remain 412. Repeat home-update job 604836821
+verified all 24 exact running builds and skipped all 24 without dispatching.
+Identities, siblings, pairing records and stored-data readers were preserved;
+no initializer, storage format or physical renumbering was used. ArduinoOTA and
+the migration relay are removed; assembled boards older than 4.13 still have
+the checked one-time USB recovery path.
+
+Main Gun 3 / generation 46 passed the final eight-kit live control test: Start
+took about 4.7 seconds to all playing; immediate Stop took about 1.8 seconds
+to all stopped, without a Main reboot or connection loss. Rule revisions reached
+all eight guns in 2.3–2.5 seconds. The original 3000-ms respawn rule was restored.
+The control tests used no physical IR shots. Range, audio, manual button holds
+and visual LED timing still require physical acceptance.
+
+Live-game targets now show all nine LEDs steadily, with a 100-ms visible white
+death flash followed by darkness. Lobby animation is retained. Team selection
+previews the paired targets without persisting each button press, starts from
+their current color and reopens on the black-button hold outside a game.
+The palette uses bright LED colors; stored custom and historical colors remain
+accepted. Scoped preview, lost-packet and standby regressions are retained.
+
+All five firmware environments, host native/Python tests, 550 JS tests and the
+pinned IR-library checks passed. The five CI jobs passed on code head
+`0ec9c162cdb27d2c6a02749cef38448c9dcc1830`. macOS 1.14 is installed; the signed
+Android 1.28/code 29 APK is uploaded to Drive with verified name/hash and unchanged
+signer. PR #8 is ready for review, not merged.
+
+The final global standby request was not fully confirmed: Target 21 disappeared
+during the awake test, last seen at 06:00:09 Europe/Paris. The other 23 boards
+were confirmed in standby at 06:11:03. Overnight read-only observations also
+recorded Target 3's sustained loss (last seen 08:15:05), Target 20's return/reboot
+near 08:58, and later short or sustained target losses. Gun 3 / Target 19 changed
+to normal power near 08:57. These stock boards have no battery sensor; missing
+radio reports are not proof of physical shutdown or battery exhaustion. The
+private timestamped morning report separates these events and power intervals.
+Do not describe this as a fully healthy 24-board standby acceptance.
+
+## Historical checkpoint: direct-only cleanup blocked · 2026-12-03
 
 The complete physical inventory is migrated: Guns1,2,3,4,5,7,8,9 run415;
 Targets1–9,16–22 run413, with exact image/reboot/build proof and scoped standby.
