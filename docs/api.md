@@ -1,4 +1,4 @@
-# Game API · gun 4.20 / target 4.17
+# Game API · gun 4.21 / target 4.17
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -59,6 +59,11 @@ handoff: it changes no generation, testing, power or stored data, and re-announc
 the existing owner for two seconds. It rejects active/frozen/unsettled scope.
 Selecting another gun still requires confirmed testing-Off and exact persisted
 profile/terminal-descriptor proof; unknown Off is never bypassed.
+Gun4.21 checkpoints the terminal descriptor and stopped local runtime together
+before reporting Stop, sending target state or acknowledging a terminal
+descriptor. It no longer relies on the next background descriptor broadcast.
+Scores, lives, identities and unknown clock data are preserved; a failed commit
+cannot publish a successful Stop. Generic kit disconnect is not a global end.
 Packed Stop retains its request-owned response while accepted gun-control retries
 drain in the serviced loop, within the original three-second admission deadline.
 It then executes once; changed Main/match scope rejects without cancelling the

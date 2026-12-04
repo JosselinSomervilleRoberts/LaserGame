@@ -387,7 +387,7 @@ void publish(Packet packet) {
 void OnDataRecv(uint8_t* mac, uint8_t* data, uint8_t len) { radio.receive(mac, data, len); }
 
 void deconnecter() {
-  if (started) stopperPartie();
+  if (started&&!stopperPartie()) return;
   hitReceiver = lasergame::HitReceiver();
   connection.unpair();
   for (int i = 0; i < 6; ++i) {
@@ -658,8 +658,10 @@ void handleValidatedGameMessage(const lasergame::Received& event) {
         equipeChosen && fieldConsole.readyToStart(player, millis()))
       startGame(myData.session(), myData.value >> 8);
     else if (started && (myData.value & 255) == 0x82 && myData.session() == scores.match) {
-      if ((myData.value >> 8) > gameState.localRevision) gameState.localRevision = myData.value >> 8;
-      stopperPartie();
+      auto ended=fieldConsole.gameDescriptor;
+      const bool terminal=ended.valid()&&ended.match==scores.match;
+      if(terminal)ended.ended=true;
+      stopperPartie(myData.value>>8,terminal?&ended:nullptr);
     }
   }
 
@@ -2086,37 +2088,41 @@ void menuCode() {
   }
 }
 
-void stopperPartie() {
+bool stopperPartie(uint32_t ticket,const lasergame::GameDescriptor* terminal) {
   const bool wasStarted=started;
+  if(terminal&&(!terminal->valid()||!terminal->ended||terminal->match!=scores.match))return false;
+  auto next=gameState;
+  next.match=scores.match;next.started=started;next.alive=vivant;
+  next.ammo=munitions;next.budget=respawnsRestants;next.cheats=0;next.stop();
+  if(ticket>next.localRevision)next.localRevision=ticket;
+  const bool nextAdmin=mainLease410.selfReady(player,fieldConsole.role);
+  // Unknown clocks must still permit Stop; retain their prior CLK mirror
+  // rather than inventing an epoch or a recovered duration.
+  const bool clockCheckpoint=!scores.match||roundClock.epoch;
+  const uint32_t now=millis();
   triggerGate.block();
-  gameState.stop();
-  started = false;
-  isReloading = false;
-  soundQueue.clear();
   digitalWrite(laser, LOW);
+  // Stage the same score/clock/legacy mirrors, stopped runtime and optional
+  // terminal descriptor in one guarded checkpoint before publishing Stop.
+  EEPROM.write(100,0);EEPROM.write(189,nextAdmin);
+  EEPROM.write(190,0);EEPROM.write(191,0);EEPROM.write(192,0);
+  EEPROM.write(230,lasergame::kScoreSchema);
+  if(!scores.encodePersistent(EEPROM.getDataPtr(),EEPROM.length())||
+     !scoreLedger.encodePersistent(EEPROM.getDataPtr(),EEPROM.length())||
+     (clockCheckpoint&&!roundClock.encodePersistent(EEPROM.getDataPtr(),EEPROM.length(),scores.match))||
+     !next.encode(EEPROM.getDataPtr(),EEPROM.length(),now)||
+     (terminal&&!terminal->encode(EEPROM.getDataPtr(),EEPROM.length()))||!lasergame::commitStorage()){
+    lasergame::storageGuard().failed=true;showError(F("Storage error"),F("Stop not saved"),true);return false;
+  }
+  const bool ending=terminal&&fieldConsole.gameDescriptor.valid()&&fieldConsole.gameDescriptor.same(*terminal)&&!fieldConsole.gameDescriptor.ended;
+  gameState=next;started=false;isReloading=false;soundQueue.clear();
+  admin=nextAdmin;invincible=munitions_illim=rapidFire=false;
+  if(terminal){fieldConsole.gameDescriptor=*terminal;mainDescriptorSeen(terminal->id,terminal->match,true);
+    if(ending&&terminal->allTeams)fieldConsole.captureResult(millis());}
   sendParametersCibles();
-
-  // Reset cheats and rights
-  admin = mainLease410.selfReady(player,fieldConsole.role);
-  invincible = false;
-  munitions_illim = false;
-  rapidFire = false;
-
-  // ARRETER LA PARTIE
-  EEPROM.write(100, 0);
-
-  // ADMIN rights
-  EEPROM.write(189, admin);
-
-  // Cheats
-  EEPROM.write(190, invincible);
-  EEPROM.write(191, munitions_illim);
-  EEPROM.write(192, rapidFire);
-
-  persistScores();
-  if(!lasergame::commitStorage()){showError(F("Storage error"),F("Stop not saved"),true);return;}
   if(wasStarted){display.beginResult(millis());queueSound(lasergame::SoundEvent::Stop);}
   needRefreshAll = true;
+  return true;
 }
 
 void chooseCheats() {

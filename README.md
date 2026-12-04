@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current releases are gun 4.20 and target 4.17; gameplay compatibility remains 4.12.
+Current releases are gun 4.21 and target 4.17; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
 Android console is 1.28 and macOS shell 1.14. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).

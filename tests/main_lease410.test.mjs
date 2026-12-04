@@ -75,7 +75,7 @@ test('new Main ownership is gated at boot and every explicit path refuses active
   assert.match(gun,/mainLease410\.begin\(fieldConsole\.role,millis\(\)\)/);
   assert.match(gun,/fieldConsole\.mainOwnershipReady=false/);
   assert.match(gun,/networkRoutes\.service\([\s\S]*mainLease410\.selfReady\(player,fieldConsole\.role\)\)/);
-  const manual=gun.slice(gun.indexOf('void menuCode()'),gun.indexOf('\nvoid stopperPartie()',gun.indexOf('void menuCode()')));
+  const manual=gun.slice(gun.indexOf('void menuCode()'),gun.indexOf('\nbool stopperPartie(',gun.indexOf('void menuCode()')));
   assert.ok(manual.indexOf('mainFrozen(now)')<manual.indexOf('fieldConsole.role.claim(player)'));
   const usb=console.slice(console.indexOf('if (!strcmp(request.path, "/api/session"))'),console.indexOf('if (!strcmp(request.path, "/api/config"))'));
   assert.match(usb,/fleet\.anyPlaying\(millis\(\)\)/);assert.match(usb,/gameDescriptor\.valid\(\)&&!gameDescriptor\.ended/);

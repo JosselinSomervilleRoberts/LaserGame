@@ -216,27 +216,29 @@ void observeState(const lasergame::Received& event, uint32_t now) {
     // A durable descriptor ACK is also a mode-readiness proof. Stop must still
     // pass even when an old local profile is out of sync.
     if(!candidate.ended&&!candidate.preparedFor(fieldConsole.arena.rules()))return;
-    const bool changed = !fieldConsole.gameDescriptor.same(candidate) ||
+    const bool same=fieldConsole.gameDescriptor.same(candidate);
+    const bool changed = !same ||
                          fieldConsole.gameDescriptor.ended != candidate.ended;
-    if (changed && (!candidate.encode(EEPROM.getDataPtr(), EEPROM.length()) || !commitStorage())) {
-      showError("Storage error", "Match blocked", true);
-      return;
-    }
     const bool ending = fieldConsole.gameDescriptor.valid() &&
                         fieldConsole.gameDescriptor.same(candidate) &&
                         !fieldConsole.gameDescriptor.ended && candidate.ended;
-    if (!fieldConsole.gameDescriptor.same(candidate)) {
+    const bool activeStop=candidate.ended&&started&&scores.match==candidate.match;
+    if(activeStop){if(!stopperPartie(0,&candidate))return;}
+    else if (changed && (!candidate.encode(EEPROM.getDataPtr(), EEPROM.length()) || !commitStorage())) {
+      showError("Storage error", "Match blocked", true);
+      return;
+    }
+    if (!same) {
       minimumClockEpoch = 0;
       timedMatchKnown = candidate.mode == 0;
     }
     fieldConsole.gameDescriptor = candidate;
     mainDescriptorSeen(candidate.id,candidate.match,candidate.ended);
-    if (ending && candidate.allTeams && (scores.match==candidate.match||fieldConsole.fleet.runningMatch(now)==candidate.match)) fieldConsole.captureResult(now);
+    if (ending && !activeStop && candidate.allTeams && (scores.match==candidate.match||fieldConsole.fleet.runningMatch(now)==candidate.match)) fieldConsole.captureResult(now);
     Packet ack(DescriptorAck, uint32_t(candidate.id));
     ack.term = fieldConsole.role.generation;
     ack.inSession(candidate.match);
     radio.send(event.from, ack);
-    if (candidate.ended && started && scores.match == candidate.match) stopperPartie();
   }
   if (packet.idMessage == StateReport && packet.session() == fieldConsole.gameDescriptor.match &&
       event.from != Mac(addressSelf) && fieldConsole.gameDescriptor.valid() &&
