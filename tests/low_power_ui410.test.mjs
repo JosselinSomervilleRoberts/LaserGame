@@ -66,8 +66,8 @@ test('lost ACK, partial mode, missing selected board, game/source change and lat
     await h.c.toggleLowPower(true);assert.equal(h.posts.length,1);assert.match(h.c.byId('lowPowerStatus').textContent,/no command was repeated/);assert.equal(h.c.busy,false);assert(h.clock()<=5000);
   }
 });
-test('Low power is in the header and Start has an explicit nontechnical block reason',()=>{
-  const html=readFileSync('web/index.html','utf8');assert.match(html,/<div class="heading-actions">[^]*id="lowPowerButton"/);assert.match(html,/id="startBlockReason"/);assert.match(source,/if\(action==='start'\)\{const reason=lowPowerStartReason/);assert.match(source,/if\(startPowerReason\)byId\('matchButton'\)\.disabled=true/);
+test('Low power remains in the header and Start selection cannot confirm sleeping kits',()=>{
+  const html=readFileSync('web/index.html','utf8');assert.match(html,/<div class="heading-actions">[^]*id="lowPowerButton"/);assert.match(html,/id="startSelectionStatus"/);assert.match(source,/if\(action==='start'\)\{const reason=lowPowerStartReason/);assert.match(source,/byId\('confirmStart'\)\.disabled=!!error/);assert.match(source,/startSelectionError\(selection\)/);
 });
 test('Demo low power is explicit and prevents both global and individual Starts until Off',()=>{
   const demo=createDemoSource();demo.control('stop');const initial=demo.snapshot();assert.equal(initial.lowPower,false);

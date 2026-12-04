@@ -3,9 +3,9 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current releases are gun 4.21 and target 4.17; gameplay compatibility remains 4.12.
+Current releases are gun 4.22 and target 4.17; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
-Android console is 1.28 and macOS shell 1.14. Deployment and
+Android console is 1.31 and macOS shell 1.17. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -221,8 +221,12 @@ The demodulated receiver cannot measure carrier frequency. See the
 
 Start requires Main, participant guns and both targets to meet their compatibility floors with confirmed
 settings.
-The laptop/app selects all online guns, including unready ones, and sends that
-exact mask. Main rejects the whole start
+Start game opens a compact player list: ready kits are selected by default and
+unavailable players show a short reason. Confirm starts only the checked players,
+using that exact mask. Opening/cancelling the dialog changes no equipment. A
+selected player becoming unready blocks confirmation until explicitly deselected;
+newly ready players are never added to an open selection automatically.
+Main rejects the whole start
 if any selected kit is no longer ready; it never silently substitutes a smaller
 group. Each selected gun must acknowledge its persisted game descriptor before
 any Start is sent. Start then retries idempotently, with a ten-second total

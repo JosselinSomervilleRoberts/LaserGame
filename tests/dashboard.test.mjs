@@ -222,12 +222,12 @@ test('mode switching is a local draft action without a second confirmation or ha
   const p=page(async()=>assert.fail('Draft changes must not send'));p.run('fillRules(presetRules("score"));confirm=()=>{throw new Error("No mode confirmation")};selectRuleMode("lives")');assert.equal(p.elements.get('ruleMode').value,'lives');assert.equal(p.elements.get('ruleLives').value,5);assert.equal(p.elements.get('ruleMinutes').value,0);assert.equal(p.run('meta.arena.rules.mode'),'score');
 });
 test('Demo stop, Apply Lives and Start render remaining lives per player and side, with an explicit untimed clock',async()=>{
-  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');p.run('openRules();selectRuleMode("lives")');await p.run('saveRules({preventDefault(){}})');await p.run('poll()');await p.run('control("start")');await p.run('poll()');
+  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');p.run('openRules();selectRuleMode("lives")');await p.run('saveRules({preventDefault(){}})');await p.run('poll()');await p.run('control("start")');await p.run('confirmStartSelection()');await p.run('poll()');
   assert.equal(p.run('meta.meta.mode'),'lives');assert.equal(p.elements.get('gameValueLabel').textContent,'Lives remaining');assert.equal((p.elements.get('players').innerHTML.match(/class="numeric score">5<\/td>/g)??[]).length,3);assert.match(p.elements.get('teamStandings').innerHTML,/RED[^]*metric-label">Lives<[^]*team-score mono"[^>]*>10</);assert.match(p.elements.get('teamStandings').innerHTML,/BLUE[^]*metric-label">Lives<[^]*team-score mono"[^>]*>5</);assert.doesNotMatch(p.elements.get('players').innerHTML,/ HP/);
   assert.equal(p.elements.get('gameTimer').textContent,'Untimed');assert.equal(p.elements.get('addTime').hidden,true);assert.equal(p.elements.get('subtractTime').disabled,true);
 });
 test('default Demo Stop then Start has ready4.3 targets and an enabled Start button',async()=>{
-  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('matchButton').textContent,'Start game');await p.run('control("start")');await p.run('poll()');assert.ok(p.run('devices.filter(d=>d.kind==="gun"&&d.playing).length')>0);
+  const p=page(async()=>assert.fail('Demo must not reach hardware'));p.run('dataMode="demo"');await p.run('poll()');await p.run('control("stop",null,true)');await p.run('poll()');assert.equal(p.elements.get('matchButton').disabled,false);assert.equal(p.elements.get('matchButton').textContent,'Start game');await p.run('control("start")');assert.equal(p.elements.get('startConfirm').open,true);await p.run('confirmStartSelection()');await p.run('poll()');assert.ok(p.run('devices.filter(d=>d.kind==="gun"&&d.playing).length')>0);
 });
 test('only explicit current-Main result-pending proof blocks Start before any command',async()=>{
   let calls=0;const p=page(async()=>{calls++;assert.fail('Pending result must not control equipment');});
@@ -258,9 +258,52 @@ test('Start Busy zero explains possible final-result settling without inferring 
     return {ok:false,status:409,text:async()=>JSON.stringify({error:{message:'Equipment busy'},code:4,revision:0})};
   });
   p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');
-  await p.run('control("start")');assert.equal(writes,1);assert.equal(p.run('pending'),null);
+  await p.run('control("start")');assert.equal(writes,0);await p.run('confirmStartSelection()');assert.equal(writes,1);assert.equal(p.run('pending'),null);
   assert.equal(p.elements.get('notice').textContent,'Equipment busy / final results may still be settling');
   assert.doesNotMatch(p.elements.get('notice').textContent,/not ready/);
+});
+test('Start opens a compact ready-only selection and confirms exactly the checked IDs once',async()=>{
+  const sent=[],p=page(async(path,options)=>{assert.equal(path,'/api/command');const command=decodeCommand(options.body);sent.push(command);return {ok:true,json:async()=>({status:202,code:0,requestId:command.requestId,revision:45})};});
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices.filter(d=>d.kind!=="target"||d.gun!==3);meta.devices=devices;feedHealthy=true');
+  await p.elements.get('matchButton').handlers.click();assert.equal(sent.length,0);assert.equal(p.elements.get('startConfirm').open,true);
+  assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2]);
+  assert.match(p.elements.get('startPlayers').innerHTML,/data-start-player="3" disabled/);assert.match(p.elements.get('startPlayers').innerHTML,/Targets missing/);
+  p.run('selectStartPlayer(3,true);selectStartPlayer(16,true);selectStartPlayer(1,false)');await p.run('control("start")');
+  assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[2]);
+  await p.elements.get('confirmStart').handlers.click();await p.elements.get('confirmStart').handlers.click();
+  assert.equal(sent.length,1);assert.equal(sent[0].operation,8);assert.equal(sent[0].mainPlayer,1);assert.equal(sent[0].mainTerm,1);
+  assert.equal(new DataView(sent[0].payload.buffer).getUint16(3,true),2);assert.deepEqual(Array.from(p.run('pending.players')),[2]);
+});
+test('a selected player becoming unavailable blocks confirmation without silently shrinking the draft',async()=>{
+  let posts=0;const p=page(async()=>{posts++;assert.fail('Unavailable selected player must not send');});
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');await p.run('control("start")');
+  p.run('devices=devices.filter(d=>d.kind!=="target"||d.gun!==1);render()');
+  assert.equal(p.elements.get('confirmStart').disabled,true);assert.match(p.elements.get('startSelectionStatus').textContent,/Gun 01 no longer ready/);
+  assert.equal(p.run('startContext.selected.has(1)'),true);await p.run('confirmStartSelection()');assert.equal(posts,0);
+  p.run('selectStartPlayer(1,false)');assert.equal(p.elements.get('confirmStart').disabled,false);assert.equal(p.run('startContext.selected.has(1)'),false);
+});
+test('newly ready players are shown but never added to an open Start selection automatically',async()=>{
+  const p=page();p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;devices.find(d=>d.kind==="gun"&&d.id===3).lowPower=true;feedHealthy=true');
+  await p.run('control("start")');assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2]);
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===3).lowPower=false;render()');
+  assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2]);p.run('selectStartPlayer(3,true)');assert.deepEqual(Array.from(p.run('[...startContext.selected]')),[1,2,3]);
+});
+test('cancel, Escape, empty selection, lost feed and changed Main never send Start',async()=>{
+  for(const change of ['cancel','escape','empty','feed','main','generation','game']){
+    let posts=0;const p=page(async()=>{posts++;assert.fail('Stale or cancelled selection must not send');});
+    p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;feedHealthy=true');await p.run('control("start")');
+    if(change==='cancel')p.elements.get('cancelStart').handlers.click();
+    else if(change==='escape')p.elements.get('startConfirm').handlers.cancel();
+    else p.run(change==='empty'?'[1,2,3].forEach(id=>selectStartPlayer(id,false))':change==='feed'?'feedHealthy=false;render()':change==='main'?'meta.mainTerm++;render()':change==='generation'?'generation++;render()':'meta.meta.gameId="changed";render()');
+    await p.run('confirmStartSelection()');assert.equal(posts,0);
+    if(!['cancel','escape'].includes(change))assert.equal(p.elements.get('confirmStart').disabled,true);
+  }
+});
+test('all-standby equipment can inspect Start reasons but cannot confirm or wake any device',async()=>{
+  const p=page(async()=>assert.fail('Opening selection never wakes devices'));
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;devices.forEach(d=>d.lowPower=true);meta.lowPower=true;feedHealthy=true;render()');
+  assert.equal(p.elements.get('matchButton').disabled,false);await p.run('control("start")');
+  assert.equal(p.run('startContext.selected.size'),0);assert.equal(p.elements.get('confirmStart').disabled,true);await p.run('confirmStartSelection()');assert.equal(p.run('pending'),null);
 });
 test('authoritative Lives reports do not need known points for life, K/D or exact-shot accuracy',()=>{
   const snapshot=snapshot41([{...gun,playing:1,lives:2,score:null,scoreFresh:false,statsFresh:true,kills:2,deaths:1,shotsKnown:true,shots:4}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:false,participantMask:1,mode:'lives',rulesRevision:1},arena:{...arena41(),rules:{...DEFAULT_RULES,mode:'lives',lives:5,minutes:0}}});

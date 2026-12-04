@@ -27,6 +27,46 @@ export function kitReady42(player,devices,meta){
   if(![2,3,4].includes(meta.controlVersion)||(meta.controlVersion>=3&&meta.arena?.teamPolicy!=='all-teams')||!main?.online||main.statusFresh===false||main.protocol!==5||!Number.isInteger(main.firmwareCode)||main.firmwareCode<gunMinimum||!player.online||player.statusFresh===false||player.protocol!==5||!Number.isInteger(player.firmwareCode)||player.firmwareCode<gunMinimum||player.disabled===true||player.teamConfirmed!==true||!setupSynced(player,meta.arena)||!player.front||!player.back||player.usbUploading||player.usbUnavailableTarget)return false;
   return ['Front','Back'].every(position=>devices.some(d=>d.kind==='target'&&d.gun===player.id&&d.position===position&&d.online&&d.statusFresh!==false&&d.finalized===true&&d.linked&&d.firmwareCode>=targetMinimum&&d.lowPower!==true&&(targetMinimum<410||d.lowPower===false)));
 }
+export function startReadinessReason(player,devices,meta){
+  if(!player)return 'Not ready';
+  if(kitReady42(player,devices,meta))return ''; // The canonical predicate alone determines eligibility.
+  if(!player.online||player.statusFresh===false)return 'Offline';
+  const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer);
+  if(!main?.online||main.statusFresh===false)return 'Main offline';
+  if(main.lowPower===true||meta.lowPower===true)return 'Main low power';
+  if(player.lowPower===true)return 'Low power';
+  // These label thresholds mirror existing old-frame acceptance, not release numbers.
+  const minimum=meta.controlVersion>=4?(main.firmwareCode>=412?412:main.firmwareCode>=411?411:main.firmwareCode>=410?410:main.firmwareCode>=409?409:408):meta.controlVersion===3?(main.firmwareCode>=407?407:main.firmwareCode>=406?406:main.firmwareCode>=405?405:main.firmwareCode>=404?404:403):402;
+  const gunMinimum=main.firmwareCode>=413?GAMEPLAY_MINIMUM.gun:minimum,targetMinimum=main.firmwareCode>=413?GAMEPLAY_MINIMUM.target:minimum;
+  if(![2,3,4].includes(meta.controlVersion)||main.protocol!==5||player.protocol!==5)return 'Needs update';
+  if(!Number.isInteger(main.firmwareCode)||!Number.isInteger(player.firmwareCode))return 'Firmware unknown';
+  if(main.firmwareCode<gunMinimum||player.firmwareCode<gunMinimum)return 'Needs update';
+  if(minimum>=410&&main.lowPower!==false)return 'Main power unknown';
+  if(minimum>=410&&player.lowPower!==false)return 'Power unknown';
+  if(player.usbUploading||player.usbUnavailableTarget)return 'Updating';
+  if(player.disabled===true)return 'Disabled';
+  if(player.teamConfirmed!==true)return 'Choose team';
+  if(!setupSynced(player,meta.arena))return 'Sync settings';
+  const positions=['Front','Back'],kit=positions.map(position=>devices.filter(d=>d.kind==='target'&&d.gun===player.id&&d.position===position));
+  if(kit.every(members=>!members.length))return 'Targets missing';
+  for(let index=0;index<kit.length;index++){
+    const position=positions[index],members=kit[index];
+    if(!members.length)return position+' missing';
+    const fresh=members.filter(d=>d.online&&d.statusFresh!==false);
+    if(!fresh.length)return position+' offline';
+    if(fresh.some(d=>d.finalized===true&&d.linked&&d.firmwareCode>=targetMinimum&&d.lowPower!==true&&(targetMinimum<410||d.lowPower===false)))continue;
+    const target=fresh.find(d=>d.finalized===true&&d.linked)??fresh[0];
+    if(target.lowPower===true)return position+' low power';
+    if(!Number.isInteger(target.firmwareCode))return 'Firmware unknown';
+    if(target.firmwareCode<targetMinimum)return 'Needs update';
+    if(targetMinimum>=410&&target.lowPower!==false)return position+' power unknown';
+    if(target.finalized!==true||!target.linked)return 'Pairing incomplete';
+  }
+  if(!player.front&&!player.back)return 'Targets missing';
+  if(!player.front)return 'Front missing';
+  if(!player.back)return 'Back missing';
+  return 'Not ready';
+}
 export function lowPowerStartReason(devices,meta,selected=null){
   const main=devices.find(d=>d.kind==='gun'&&d.id===meta.mainPlayer);
   if(main?.lowPower===true||meta.lowPower===true)return 'Low power is on';

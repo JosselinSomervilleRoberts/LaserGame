@@ -216,7 +216,10 @@ Draft/select/save never controls hardware; Apply remains explicit. Main, guns
 and both targets must be409 before Start. `/api/relay` advertises `irTiming49`;
 only an explicitly selected Main may bootstrap it before a receiver batch.
 
-Default Start includes all online guns, even those not ready; a missing kit or
+The console's Start dialog defaults to ready kits and sends an explicit confirmed
+participant mask. Opening/cancelling is local-only; Main/source/game scope and
+every selected kit are rechecked before dispatch, without silently shrinking it.
+Direct API Start with no selection still includes all online guns, even those not ready; a missing kit or
 applied mode/revision proof rejects the whole mask. Partial post-dispatch failure
 is unknown, never confirmed success, and requires explicit Stop before retrying.
 Final credit-pending reports suppress score freshness until settlement; a missing

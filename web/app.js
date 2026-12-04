@@ -7,7 +7,7 @@ import {createDemoSource,demoStatsPreview} from './demo.mjs';
 import {apiFetch as fetch,isAndroid} from './transport.mjs';
 import {canUpdate,planUpdates,updateStatus,activeUpdateDevices,updateMonitoringPaused,updateAvailability} from './updates.mjs';
 import {CONTROL_MIME,namedCommand,decodeCommand,ACK_MESSAGES,nameValue,colorValue,validRules,rulesBytes,rulesFromBytes,rulesEqual} from './control-wire.mjs';
-import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS,presetRules,rgbaTint,killAccuracy,kdRatio,validArena,playerName,playerTeam,colorSynced,setupSynced,kitReady42,lowPowerStartReason,lifeState,gameRowStyle,gameValueKnown,gameStatsKnown,scopeGameReports,rankGamePlayers,teamStandings,matchClock,formatClock,settingsConfirmed} from './arena.mjs';
+import {DEFAULT_NAMES,DEFAULT_TEAMS,DEFAULT_RULES,DEFAULT_PRESETS,presetRules,rgbaTint,killAccuracy,kdRatio,validArena,playerName,playerTeam,colorSynced,setupSynced,kitReady42,startReadinessReason,lowPowerStartReason,lifeState,gameRowStyle,gameValueKnown,gameStatsKnown,scopeGameReports,rankGamePlayers,teamStandings,matchClock,formatClock,settingsConfirmed} from './arena.mjs';
 
 const byId = id => document.getElementById(id);
 const communicationBadges=new Map();
@@ -60,7 +60,7 @@ let retryUpdateScope=null,retryErrorIndex=null;
 let otaLastReportAt=null,updateReports=[];
 let finishedUpdateNotice={key:'',closed:false,timer:null};
 let usbConnections=[],usbConnectionsError='',usbConnectionsBusy=false,usbConnectionsChecked=false,usbConnectionsStale=false,usbSourcePort=null,usbSourcePlayer=null,usbTimer=null;
-let settingsPlayer=null,settingsOriginal=null,stopContext=null;
+let settingsPlayer=null,settingsOriginal=null,stopContext=null,startContext=null;
 let powerSelection={kind:null,id:0},targetSelection=null,targetHueDraft=null;
 let pendingSetup=null,lastNoopSetup=null;
 let presets=[],demoPresets=structuredClone(DEFAULT_PRESETS),presetEditId=null,presetChoice='custom',presetBusy=false,presetRequestToken=0;
@@ -333,9 +333,8 @@ function render() {
   byId('killCount').textContent = liveStats.length ? number(liveStats.reduce((sum,d) => sum + d.kills,0)) : '—';
   const playing = guns.filter(d => d.online && d.playing),activeDescriptor=meta.meta?.descriptorKnown===true&&meta.meta.gameEnded===false;
   byId('matchButton').textContent = pending?.action==='start'?'Cancel start':activeDescriptor&&meta.controlVersion>=3&&meta.meta?.teamPolicy==='zero-is-solo'?'Stop legacy game':playing.length||activeDescriptor ? 'Stop game' : 'Start game';
-  byId('matchButton').disabled = !canConfigure42(pending?.action==='start'?'cancel-start':'match') || !(pending?.action==='start'||playing.length || activeDescriptor || guns.some(d=>kitReady42(d,displayDevices,meta)));
-  const startPowerReason=!playing.length&&!activeDescriptor&&!pending?lowPowerStartReason(displayDevices,meta):'';
-  if(startPowerReason)byId('matchButton').disabled=true;
+  byId('matchButton').disabled = !canConfigure42(pending?.action==='start'?'cancel-start':'match');
+  const startPowerReason=!playing.length&&!activeDescriptor&&!pending?'Select ready players':'';
   if(testModeNeedsStop()&&deviceToolsReady()&&maintenanceStopped())byId('matchButton').disabled=false;
   const resultPending=!playing.length&&!activeDescriptor&&!pending&&authoritativeResultPending();
   if(resultPending)byId('matchButton').disabled=true;
@@ -366,6 +365,7 @@ function render() {
   if(byId('teamsDialog').open){for(const button of document.querySelectorAll('[data-save-team]'))button.disabled=!canConfigure42('teamEntry');renderFfaSetup();}
   if(byId('updatesDialog').open)renderUpdateSelection();
   if(byId('targetDialog').open)renderTargetDialog();
+  if(startContext)renderStartDialog();
 }
 async function requestPacked(kind,parameters,timeoutMs=12000){
   const version=dataMode==='demo'?demo.controlVersion:meta.controlVersion;const bytes=namedCommand(kind,{...parameters,mainPlayer:parameters.mainPlayer??meta.mainPlayer,mainTerm:parameters.mainTerm??meta.mainTerm,version:version===4?4:version===3?3:2}),request=decodeCommand(bytes);
@@ -781,21 +781,73 @@ async function adjustTime(minutes){
   busy=true;render();try{const ack=await requestPacked('clock',{minutes,match:clock.match,expectedRevision:clock.epoch,mainPlayer:context.mainPlayer,mainTerm:context.mainTerm});pendingClock={...context,players,match:clock.match,epoch:ack.revision,until:Date.now()+10000};byId('notice').textContent='Clock accepted · waiting for reports';}
   catch(error){byId('notice').textContent=error.message;}finally{busy=false;render();}
 }
-async function control(action,player=null,stopConfirmed=false){
+function startScopeCurrent(scope){
+  return scope.generation===generation&&scope.mode===dataMode&&scope.mainPlayer===meta.mainPlayer&&
+    scope.mainTerm===meta.mainTerm&&scope.gameId===(meta.meta?.gameId??null)&&maintenanceStopped();
+}
+function startSelectionError(selection){
+  if(!selection||!Array.isArray(selection.players)||selection.players.length>15||new Set(selection.players).size!==selection.players.length||selection.players.some(id=>!Number.isInteger(id)||id<1||id>15))return 'Invalid player selection';
+  if(!startScopeCurrent(selection))return 'Connection or game changed — reopen.';
+  if(!canConfigure42('match'))return 'Waiting for current reports';
+  if(authoritativeResultPending())return 'Final scores are settling';
+  if(!selection.players.length)return 'Select a ready player';
+  const reports=equipmentReports(),missing=selection.players.filter(id=>{const player=reports.find(d=>d.kind==='gun'&&d.id===id);return !player||!kitReady42(player,reports,meta);});
+  return missing.length?missing.map(gunLabel).join(', ')+' no longer ready':'';
+}
+function openStartDialog(){
+  if(startContext){renderStartDialog();return;}
+  if(!canConfigure42('match')||!maintenanceStopped())return;
+  const reports=equipmentReports();
+  startContext={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,gameId:meta.meta?.gameId??null,
+    selected:new Set(playerRoster(reports).filter(d=>kitReady42(d,reports,meta)).map(d=>d.id))};
+  byId('startSelectionStatus').textContent='';renderStartDialog();
+  byId('startConfirm').hidden=false;byId('startConfirm').showModal();byId('confirmStart').focus();
+}
+function renderStartDialog(){
+  if(!startContext)return;
+  const reports=equipmentReports(),players=playerRoster(reports),readyCount=players.filter(d=>kitReady42(d,reports,meta)).length;
+  put('startPlayers',players.map(d=>{
+    const ready=kitReady42(d,reports,meta),selected=startContext.selected.has(d.id);
+    return '<label class="start-player'+(!ready?' is-unready':'')+'"><input type="checkbox" data-start-player="'+d.id+'"'+(selected?' checked':'')+(!ready&&!selected?' disabled':'')+'><span>'+esc(gunLabel(d.id))+' · '+esc(playerName(d,meta.arena))+'</span><small>'+esc(ready?'Ready':startReadinessReason(d,reports,meta))+'</small></label>';
+  }).join(''));
+  byId('startSummary').textContent=readyCount+' ready · '+(players.length-readyCount)+' unavailable';
+  const selection={...startContext,players:[...startContext.selected]},error=startSelectionError(selection);
+  byId('startSelectionStatus').textContent=error;byId('startSelectionStatus').hidden=!error;
+  byId('confirmStart').disabled=!!error;byId('confirmStart').textContent='Start '+selection.players.length;
+}
+function selectStartPlayer(id,checked){
+  if(!startContext||!Number.isInteger(id)||id<1||id>15||typeof checked!=='boolean')return;
+  const reports=equipmentReports(),player=reports.find(d=>d.kind==='gun'&&d.id===id);
+  if(checked&&(!player||!kitReady42(player,reports,meta)))return;
+  if(checked)startContext.selected.add(id);else startContext.selected.delete(id);
+  renderStartDialog();
+}
+function closeStartDialog(){byId('startConfirm').close();byId('startConfirm').hidden=true;startContext=null;}
+async function confirmStartSelection(){
+  if(!startContext)return;
+  const {selected,...scope}=startContext,selection={...scope,players:[...selected].sort((a,b)=>a-b)};
+  if(startSelectionError(selection)){renderStartDialog();return;}
+  closeStartDialog();return control('start',null,false,selection);
+}
+async function control(action,player=null,stopConfirmed=false,startSelection=null){
   if(action==='start'&&authoritativeResultPending()){byId('notice').textContent='Final scores are settling';return;}
+  if(action==='start'&&player===null){
+    if(!startSelection){openStartDialog();return;}
+    const error=startSelectionError(startSelection);if(error){byId('notice').textContent=error;return;}
+  }
   if(action==='start'&&typeof testModeNeedsStop==='function'&&testModeNeedsStop())try{await stopTestingBefore('Start');}catch(error){byId('notice').textContent=error.message;return;}
-  if(action==='start'){const reason=lowPowerStartReason(devices,meta,player===null?null:[player]);if(reason){byId('notice').textContent=reason;return;}}
+  if(action==='start'){const reason=lowPowerStartReason(devices,meta,player===null?startSelection.players:[player]);if(reason){byId('notice').textContent=reason;return;}}
   if(player===null&&['pause','resume'].includes(action)&&!(meta.meta?.descriptorKnown===true&&meta.meta?.gameEnded===false)){byId('notice').textContent='No active game to pause or resume';return;}
   const cancelling=action==='stop'&&player===null&&pending?.action==='start';
   if(!canConfigure42(cancelling?'cancel-start':player===null?'match':'player',player??0))return;
   if(cancelling)stopConfirmed=true;
   if(action==='stop'&&player===null&&!stopConfirmed){stopContext={generation,mode:dataMode,mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,match:meta.match??0,gameId:meta.meta?.gameId??null};byId('stopConfirm').hidden=false;byId('stopConfirm').showModal();byId('cancelStop').focus();return;}
   if(action==='disconnect'&&!confirm('Disconnect this kit and forget its targets?'))return;
-  closeStopDialog();const context={mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,generation};
+  closeStopDialog();const context=action==='start'&&player===null?{mainPlayer:startSelection.mainPlayer,mainTerm:startSelection.mainTerm,generation:startSelection.generation}:{mainPlayer:meta.mainPlayer,mainTerm:meta.mainTerm,generation};
   const cancelMatch=cancelling?pending.match:0;
   const stopPlayers=!cancelling&&action==='stop'&&player===null&&meta.meta?.descriptorKnown===true?scopeGameReports(devices,meta.meta,meta.match).filter(d=>d.kind==='gun').map(d=>d.id):null;
   const stopGameId=stopPlayers?meta.meta.gameId:null;
-  const players=cancelling?[...pending.players]:stopPlayers??(player===null?devices.filter(d=>d.kind==='gun'&&d.online).map(d=>d.id):[player]),before=devices.find(d=>d.kind==='gun'&&d.id===player);
+  const players=cancelling?[...pending.players]:stopPlayers??(player===null?(action==='start'?[...startSelection.players]:devices.filter(d=>d.kind==='gun'&&d.online).map(d=>d.id)):[player]),before=devices.find(d=>d.kind==='gun'&&d.id===player);
   const participants=player===null&&action==='start'&&devices.some(d=>d.kind==='gun'&&d.id===meta.mainPlayer&&d.firmwareCode>=408)?players.reduce((mask,id)=>mask|(1<<(id-1)),0):undefined;
   busy=true;render();try{
     const ack=await requestPacked(player===null?'match':'player',{player:player??0,action,participants,mainPlayer:context.mainPlayer,mainTerm:context.mainTerm,match:cancelling?cancelMatch:action==='start'&&!devices.some(d=>d.kind==='gun'&&d.online&&d.playing)?0:meta.match??0});
@@ -1165,6 +1217,10 @@ document.querySelectorAll('[data-topic]').forEach(button=>button.addEventListene
 byId('playerDetail').addEventListener('click',event=>{const button=event.target.closest('[data-open-player]');if(button)openSettings(Number(button.dataset.openPlayer));});
 byId('players').addEventListener('click',event=>{const button=event.target.closest('button[data-action]');if(button){if(!button.disabled)control(button.dataset.action,Number(button.dataset.player));}else selectPlayer(event);});
 byId('matchButton').addEventListener('click',()=>control(pending?.action==='start'||meta.meta?.gameEnded===false||devices.some(d=>d.kind==='gun'&&d.online&&d.playing)?'stop':'start'));
+byId('startPlayers').addEventListener('change',event=>{const input=event.target.closest('input[data-start-player]');if(input)selectStartPlayer(Number(input.dataset.startPlayer),input.checked);});
+byId('cancelStart').addEventListener('click',()=>{closeStartDialog();byId('matchButton').focus();});
+byId('startConfirm').addEventListener('cancel',()=>{startContext=null;byId('startConfirm').hidden=true;});
+byId('confirmStart').addEventListener('click',confirmStartSelection);
 function closeStopDialog(){byId('stopConfirm').close();byId('stopConfirm').hidden=true;stopContext=null;}
 byId('cancelStop').addEventListener('click',()=>{closeStopDialog();byId('matchButton').focus();});
 byId('stopConfirm').addEventListener('cancel',()=>{stopContext=null;byId('stopConfirm').hidden=true;});
