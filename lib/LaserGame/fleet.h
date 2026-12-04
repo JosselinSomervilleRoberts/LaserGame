@@ -42,8 +42,10 @@ struct Device {
   void setPowerTicket(uint32_t ticket){for(uint8_t i=0;i<3;++i)powerRevision[i]=uint8_t(ticket>>(i*8));}
   bool observePower(uint32_t value){
     const uint32_t ticket=value>>8;const bool on=value&1;
+    // An unconfirmed Main request is intent, not a physical power receipt.
+    // Only a verified equal-ticket receipt can contradict this report.
     if(uint8_t(value)>1||(on&&!ticket)||ticket<powerTicket()||
-       (ticket==powerTicket()&&ticket&&(on!=lowPower())))return false;
+       (ticket==powerTicket()&&ticket&&lowPowerKnown()&&(on!=lowPower())))return false;
     setPowerTicket(ticket);setLowPower(on);return true;
   }
   bool testMode()const{return capabilities&32;}

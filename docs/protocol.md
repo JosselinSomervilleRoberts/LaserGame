@@ -1,4 +1,4 @@
-# Radio contract v5 update envelope / gun 4.22 and target 4.17
+# Radio contract v5 update envelope / gun 4.23 and target 4.17
 
 ## Direct home OTA
 
@@ -18,7 +18,7 @@ Images/manifest use the private password and bind role/ID/token/Main/generation.
 Only exact full-MD5/size staging plus persisted87 token after reboot confirms
 receipt. New jobs still need a fresh build probe; link delivery is not success.
 No radio record grows past24 bytes or RX slot past32; no steady traffic changes.
-Gun/target releases are independently422/417; gameplay compatibility floors stay412.
+Gun/target releases are independently423/417; gameplay compatibility floors stay412.
 Standby followers block only election/probe ticks, not incoming authority.
 Standby permits only a cached same-channel home reconnect; active descriptors/observed rounds retain
 the channel fence. No packet, pin, IR, target or storage layout changes.
@@ -68,6 +68,13 @@ Target416 ignores a retained death flag only in the lobby LED renderer. Lights-O
 standby, test mode, active-game death and persisted game/pairing state are unchanged.
 
 Control17 kind3 is gun-only (ID1–15); kind1 remains gun+fresh kit, kind2 target.
+The same gun-only boundary applies to the physical two-second blue+black wake.
+Gun423 renders the hold on an unlit LCD and consumes the completed chord until
+both buttons release. Existing162 receipts retain their exact layout and scope.
+An unconfirmed Main expectation is not a physical state: a same-ticket receipt
+may replace that unknown placeholder, never a contradictory known receipt.
+Lower tickets and stale/foreign scope still reject, and only an exact expected
+value can finish a pending command. No presence or target power is inferred.
 Gun/target actual power is separate from heartbeat liveness. Targets retain an
 8-second link limit while a validated owner uses low-power2.5-second pings;
 normal rates remain unchanged. STBY never means play-ready and does not repeat

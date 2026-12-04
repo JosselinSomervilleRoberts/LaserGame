@@ -1,4 +1,4 @@
-# Game API · gun 4.22 / target 4.17
+# Game API · gun 4.23 / target 4.17
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -102,6 +102,18 @@ Successful cached laptop feeds use Main's existing ten-second presence window
 only for explicitly reported standby; normal/unknown power remains four seconds.
 Score freshness and transport-failure retention are not extended. This adds no
 radio traffic or firmware timing change.
+Gun4.23 keeps the normal startup/lobby LCD frame visible without enabling its
+backlight when booting or remaining in standby; wake-hold feedback overlays it.
+Physical blue+black wake remains gun-only and journals once. Its
+applied power receipt is broadcast immediately, with the existing three-second
+repair cadence for twenty seconds; there are no hold/heartbeat flash writes.
+Main distinguishes an unconfirmed power-command placeholder from a known applied
+receipt: a matching-ticket actual wake can replace only the former. A confirmed
+equal-ticket contradiction and lower tickets still reject. Pending commands do
+not complete unless their exact expected receipt arrives. Sender/Main/generation,
+firmware/freshness and restart invalidation are unchanged; power never proves presence.
+The individual UI power icon also requires fresh device status: cached sleep
+values on offline/stale/paused feeds are unknown, never optimistic normal power.
 
 ## Historical notes through 4.12
 

@@ -1,5 +1,25 @@
 # Deployment checks
 
+## Wake feedback / receipt fix prepared · 2026-12-04
+
+Gun 4.23 keeps normal initial/lobby content on the unlit LCD, including saved
+standby boots, and adds wake-hold feedback, cancellation and a
+both-buttons-release latch. It also accepts an actual same-ticket power receipt
+over an unknown Main command placeholder, without changing confirmed-receipt,
+scope, freshness, presence or pending-command completion guards. Physical wake
+remains gun-only; targets retain 4.17 and their own power state. The existing
+immediate receipt and bounded three-second repair cadence are unchanged.
+
+Console 1.32 / macOS 1.18 also show an individual stale power icon as unknown,
+not cached sleeping; a fresh applied gun wake leaves target power independent.
+Production-code/stubbed-LCD, actual Main receipt/monitor and UI transition tests
+cover lost/reordered reports, equal-ticket collisions, stale scope/restart,
+failed persistence, unlit progress/cancel and unchanged sleeping targets. These
+are software checks, not a physically observed button/LCD test.
+No 4.23 board has been flashed in this step: fresh home discovery found no guns,
+and the USB inventory contains no equipment data port. The checked images can
+be deployed once equipment is reachable with fresh Main/identity/power proof.
+
 ## Final control / LED rollout · 2026-12-04
 
 Guns 1,2,3,4,5,7,8,9 now run 4.22; Targets 1–9,16–22 run 4.17.

@@ -309,7 +309,7 @@ int main(){
     assert.equal(frame.readUInt32LE(136),0xffffff);assert.equal(frame.readUInt16LE(140),3);assert.equal(frame.readUInt16LE(160),0x7fff);
     const json=pages.get(scenario);assert.equal(json.length,Math.ceil(count/8));assert.equal(json.reduce((n,p)=>n+p.devices.length,0),count);
     assert.deepEqual([...frame.subarray(117,124)],[0,0,0,0,0,0,0]);
-    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.22');assert.equal(data.update,null);assert.equal(data.devices.length,Math.min(8,count-page*8));}
+    for(const [page,data]of json.entries()){assert.equal(data.page,page);assert.equal(data.pages,Math.ceil(count/8));assert.equal(data.firmware,'4.23');assert.equal(data.update,null);assert.equal(data.devices.length,Math.min(8,count-page*8));}
     const decoded=decodeMonitor(frame),readable={...json[0],devices:json.flatMap(page=>page.devices),page:0,pages:1};
     // Byte/JSON sampling differ only in age precision and the reply counter increment after each body.
     readable.httpReplies=decoded.httpReplies;for(let i=0;i<count;i++)readable.devices[i].age=decoded.devices[i].age;

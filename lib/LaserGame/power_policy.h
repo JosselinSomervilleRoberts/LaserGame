@@ -16,13 +16,18 @@ static_assert(kHttpIdleSeconds>0&&kTargetLedBrightness>0, "Do not disable timeou
 struct WakeHold {
   uint32_t started=0;bool holding=false,fired=false;
   bool poll(bool asleep,bool blue,bool black,uint32_t now){
+    if(fired){if(!blue&&!black)holding=fired=false;return false;}
     if(!blue||!black){holding=fired=false;return false;}
-    if(!asleep||fired)return false;
+    if(!asleep){if(holding)fired=true;return false;}
     if(!holding){holding=true;started=now;}
     if(uint32_t(now-started)<2000)return false;
     fired=true;return true;
   }
   bool consumed()const{return holding||fired;}
+  uint8_t progress(uint32_t now)const{
+    const uint32_t age=now-started;
+    return !holding?0:fired||age>=2000?80:uint8_t(age*80/2000);
+  }
 };
 struct DispatchReadFence {
   uint32_t at=0;bool waiting=false;

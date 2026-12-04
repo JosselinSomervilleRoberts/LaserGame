@@ -159,6 +159,7 @@ uint32_t lastService = 0, maxServiceGap = 0, lastCreditReport = 0;
 uint8_t creditPlayer = 1;
 lasergame::ReportSchedule<3> reports;
 lasergame::DisplayState display;
+lasergame::WakeHold wakeHold;
 lasergame::GunTeamPreview teamPreview;
 lasergame::LcdDiff lcdDiff;
 lasergame::SoundTracks soundTracks;
@@ -747,7 +748,7 @@ void recupererParametres() {
 
 void init_lcd() {
   lcd.init();
-  lcd.backlight();
+  lcd.noBacklight(); // Stay unlit until configuration proves normal power.
   lcd.clear();  // The next frame is the two-second player/version/role screen.
 }
 
@@ -981,7 +982,7 @@ void setup() {
   initDisplay();
   reports.begin(player, millis());
   {uint8_t bytes[lasergame::kPowerRecordBytes];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kGunPowerOffset+i);
-    fieldConsole.lowPowerState.decode(bytes);fieldConsole.powerExpected=fieldConsole.lowPowerState.value();if(fieldConsole.lowPowerState.on)gunPowerHardware();}
+    fieldConsole.lowPowerState.decode(bytes);fieldConsole.powerExpected=fieldConsole.lowPowerState.value();gunPowerHardware();}
   {uint8_t bytes[lasergame::kTestRecordBytes];for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=EEPROM.read(lasergame::kGunTestOffset+i);fieldConsole.testController.mode.load(bytes);}
 }
 
@@ -1292,7 +1293,10 @@ void affichage() {
   }else drawFrame(lasergame::formatLcdFrame(display, view, now));
   needRefreshAll = needRefreshScore = needRefreshWeapon = needRefreshMunitions = false;
 }
-void serviceDisplay() { if(!fieldConsole.lowPowerState.on)affichage(); }
+void serviceDisplay() {
+  if(fieldConsole.lowPowerState.on&&wakeHold.consumed())drawFrame(lasergame::formatWakeLcdFrame(wakeHold,millis()));
+  else affichage();
+}
 
 bool mainFrozen(uint32_t now){
   return started||mainArenaFence.active()||(fieldConsole.gameDescriptor.valid()&&!fieldConsole.gameDescriptor.ended)||
@@ -1730,15 +1734,14 @@ void showUploadProgress(uint32_t done, uint32_t total) {
   drawHold(title, lasergame::lcdProgress(done, total), false);
 }
 bool handleWakeHold(){
-  static lasergame::WakeHold hold;
   const bool asleep=fieldConsole.lowPowerState.on,blue=blueButtonPressed(),black=!digitalRead(buttons[2]);
-  if(hold.poll(asleep,blue,black,millis())){
+  if(wakeHold.poll(asleep,blue,black,millis())){
     const auto code=wakeGunFromButtons();
-    if(code==lasergame::AckOk){display.closeMenu();needRefreshAll=true;}
+    if(code==lasergame::AckOk&&!fieldConsole.lowPowerState.on){display.closeMenu();needRefreshAll=true;}
     else showError(F("Wake failed"),F("Release/retry"),lasergame::storageGuard().failed);
   }
-  const bool consumed=asleep||hold.consumed();
-  if(consumed){buttonStates[0]=blue;buttonStates[3]=black;}
+  const bool consumed=asleep||wakeHold.consumed();
+  if(consumed){buttonStates[0]=blue;buttonStates[3]=black;serviceDisplay();}
   return consumed;
 }
 bool handleDisconnectHold() {

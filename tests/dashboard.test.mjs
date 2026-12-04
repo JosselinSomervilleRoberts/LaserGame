@@ -305,6 +305,25 @@ test('all-standby equipment can inspect Start reasons but cannot confirm or wake
   assert.equal(p.elements.get('matchButton').disabled,false);await p.run('control("start")');
   assert.equal(p.run('startContext.selected.size'),0);assert.equal(p.elements.get('confirmStart').disabled,true);await p.run('confirmStartSelection()');assert.equal(p.run('pending'),null);
 });
+test('a fresh applied gun-only wake updates the gun without waking its sleeping targets or inventing readiness',()=>{
+  const p=page(async()=>assert.fail('Reports must not send controls'));
+  p.run('demo.control("stop");meta={...demo.snapshot(),demo:false};devices=meta.devices;devices.forEach(d=>d.lowPower=true);devices.find(d=>d.kind==="gun"&&d.id===meta.mainPlayer).lowPower=false;meta.lowPower=false;feedHealthy=true;render()');
+  const asleep=p.run('equipmentPowerButton(devices.find(d=>d.kind==="gun"&&d.id===2))');
+  assert.match(asleep,/is-low-power/);assert.match(asleep,/aria-pressed="true"/);
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===2).lowPower=false;render()');
+  const awake=p.run('equipmentPowerButton(devices.find(d=>d.kind==="gun"&&d.id===2))');
+  assert.match(awake,/is-normal-power/);assert.match(awake,/aria-pressed="false"/);assert.doesNotMatch(awake,/is-low-power/);
+  assert.equal(p.run('kitPowerState(2)'),null); // Sleeping targets do not become an awake kit.
+  const rows=p.run('playerSignals(devices.find(d=>d.kind==="gun"&&d.id===2),devices)');
+  assert.notEqual(rows[0].text,'Low power');assert.equal(rows[1].text,'Low power');assert.equal(rows[2].text,'Low power');
+  assert.match(p.elements.get('playerOverview').innerHTML,/Gun 02 · Normal power/);
+  assert.equal(p.run('kitReady42(devices.find(d=>d.kind==="gun"&&d.id===2),devices,meta)'),false);
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===2).online=false;devices.find(d=>d.kind==="gun"&&d.id===2).statusFresh=false;render()');
+  assert.equal(p.run('deviceState(devices.find(d=>d.kind==="gun"&&d.id===2))'),'Offline');
+  p.run('devices.find(d=>d.kind==="gun"&&d.id===2).lowPower=true'); // Last cached sleep value is not current proof.
+  const stale=p.run('equipmentPowerButton(devices.find(d=>d.kind==="gun"&&d.id===2))');
+  assert.match(stale,/is-unknown-power/);assert.match(stale,/aria-pressed="mixed"/);assert.doesNotMatch(stale,/is-low-power/);
+});
 test('authoritative Lives reports do not need known points for life, K/D or exact-shot accuracy',()=>{
   const snapshot=snapshot41([{...gun,playing:1,lives:2,score:null,scoreFresh:false,statsFresh:true,kills:2,deaths:1,shotsKnown:true,shots:4}],{meta:{descriptorKnown:true,gameId:'0100000100000001',gameEnded:false,participantMask:1,mode:'lives',rulesRevision:1},arena:{...arena41(),rules:{...DEFAULT_RULES,mode:'lives',lives:5,minutes:0}}});
   const p=page();p.run('meta='+JSON.stringify(snapshot)+';devices=meta.devices;feedHealthy=true;render()');assert.equal(p.elements.get('gameValueLabel').textContent,'Lives remaining');assert.match(p.elements.get('players').innerHTML,/class="numeric score">2<\/td>/);assert.match(p.elements.get('players').innerHTML,/2 \/ 1/);assert.match(p.elements.get('players').innerHTML,/50%/);assert.equal(p.elements.get('killCount').textContent,'2');
