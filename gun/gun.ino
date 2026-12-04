@@ -1429,8 +1429,22 @@ void verifierConnexion() {
         discoveryReplied=true;
         // An explicit Main reconciliation uses unknown-boot read-only resync.
         // Re-arm only that observer; ordinary boot-bound discovery stays quiet.
-        if(!event.packet.term&&event.from==lasergame::gunMac(fieldConsole.role.id))
+        if(!event.packet.term&&event.packet.reserved[0]==lasergame::kProtocolVersion&&
+           event.from==lasergame::gunMac(fieldConsole.role.id)){
           metadataDelivery.reconnect(fieldConsole.role.id,now);
+          // A lost owner cache cannot replay metadata that its target already
+          // considers ACKed. Ask only incomplete live finalized peers; these
+          // two bounded read-only sends never fabricate observations.
+          if(connection.cacheCommitted&&connection.commitToken&&!connection.pairing)
+            for(uint8_t slot=0;slot<2;++slot){const auto& peer=connection.peers[slot];
+              if(!lasergame::isTarget(peer.mac)||!peer.online||!peer.validated||!peer.committed||
+                 lasergame::elapsed(now,peer.lastSeen,connection.lowPower?lasergame::kLowPowerTimeout:lasergame::kTimeoutMs))continue;
+              const auto* target=fieldConsole.fleet.find(peer.mac);
+              if(!target||!target->firmware||targetMetadataSource[slot]!=peer.mac.bytes[5]||
+                 (targetMetadataKnown[slot]&3)!=3||!fieldConsole.fleet.capabilitiesFresh(fieldConsole.reporting,*target,now))
+                radio.send(peer.mac,Packet(lasergame::kMetadataRequest,0));
+            }
+        }
         const auto& state=fieldConsole.reporting;const uint8_t self=player-1;
         if(state.kitSequence[self])radio.sendReport(event.from,lasergame::kitScope(connection.commitToken,reportBoot,
           state.kitSequence[self],state.kitTargets[self][0],state.kitTargets[self][1]));

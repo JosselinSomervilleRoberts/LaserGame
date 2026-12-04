@@ -135,7 +135,8 @@ test('actual gun discovery request replies directly even when the target missed 
 using namespace lasergame;
 namespace lasergame{struct Received{Mac from;Packet packet;uint8_t extra[12]={};};}
 uint32_t reportBoot=123,now=100;uint32_t millis(){return now;}uint8_t player=9;
-struct{MainRole role;ReportState reporting;}fieldConsole;
+struct{MainRole role;ReportState reporting;Fleet fleet;}fieldConsole;
+uint8_t targetMetadataKnown[2]={},targetMetadataSource[2]={};
 GunConnection connection;
 MainLease mainLease410;
 Packet mainAnnouncement(uint32_t){Packet packet(MainClaim,fieldConsole.role.id);packet.term=fieldConsole.role.generation;return packet;}
@@ -162,6 +163,34 @@ int main(){
   assert(metadataDelivery.next(0,firmware,now));assert(metadataDelivery.acknowledge(gunMac(7),metadataAck(firmware,reportBoot,777),reportBoot));
   request.from=gunMac(7);request.packet.term=reportBoot;receive(request);assert(!metadataDelivery.next(0,firmware,now)); // Ordinary boot-bound discovery stays quiet.
   request.packet.term=0;receive(request);assert(metadataDelivery.next(0,firmware,now)); // Explicit current-Main resync re-arms only its metadata proof.
+  connection.cacheCommitted=true;connection.pairing=false;connection.commitToken=321;
+  for(uint8_t slot=0;slot<2;++slot){auto& peer=connection.peers[slot];peer.mac=gunMac(17+slot);peer.mac.bytes[4]=0x50;peer.mac.bytes[5]=17+slot;
+    peer.online=peer.validated=peer.committed=true;peer.lastSeen=now;
+    targetMetadataKnown[slot]=3;targetMetadataSource[slot]=17+slot;
+    fieldConsole.fleet.receive(peer.mac,Packet(Telemetry,64|256|1024|2048|(9u<<16)),now);
+    auto* device=fieldConsole.fleet.find(peer.mac);device->firmware=417;device->capabilities=31;device->capabilitiesAt=now;
+  }
+  auto* missing=fieldConsole.fleet.find(connection.peers[1].mac);missing->firmware=0;missing->setPowerTicket(292);missing->setLowPower(true,false);
+  const uint32_t seen=missing->lastSeen;radio.sent.clear();receive(request);
+  unsigned queries=0;for(const auto& sent:radio.sent)if(sent.packet.idMessage==kMetadataRequest){
+    ++queries;assert(sent.to==connection.peers[1].mac&&!sent.packet.session()&&!sent.packet.value&&!sent.packet.term);
+  }
+  assert(queries==1&&missing->lastSeen==seen&&!missing->firmware&&!missing->lowPowerKnown()&&missing->powerTicket()==292&&!missing->hasResources);
+  // Foreign Main, nonzero boot scope and invalid wire version do not request
+  // target cache repair. Neither do incomplete or expired pairing proofs.
+  for(uint8_t invalid=0;invalid<7;++invalid){radio.sent.clear();Received rejected=request;
+    if(invalid==0)rejected.from=gunMac(8);if(invalid==1)rejected.packet.term=reportBoot;
+    if(invalid==2)rejected.packet.reserved[0]=4;if(invalid==3)connection.peers[1].committed=false;
+    if(invalid==4)connection.peers[1].validated=false;if(invalid==5)connection.pairing=true;
+    if(invalid==6)connection.peers[1].lastSeen=now-kTimeoutMs;
+    receive(rejected);for(const auto& sent:radio.sent)assert(sent.packet.idMessage!=kMetadataRequest);
+    connection.peers[1].committed=connection.peers[1].validated=true;connection.pairing=false;connection.peers[1].lastSeen=now;
+  }
+  missing->firmware=417;targetMetadataKnown[1]=2;radio.sent.clear();receive(request);
+  queries=0;for(const auto& sent:radio.sent)if(sent.packet.idMessage==kMetadataRequest){++queries;assert(sent.to==connection.peers[1].mac&&!sent.packet.term);}
+  assert(queries==1&&missing->lastSeen==seen&&!missing->lowPowerKnown()&&missing->powerTicket()==292); // Missing capability cache repairs too.
+  targetMetadataKnown[1]=3;radio.sent.clear();receive(request);
+  for(const auto& sent:radio.sent)assert(sent.packet.idMessage!=kMetadataRequest); // Healthy peers remain quiet.
 }
 `});
   execFileSync('.build/test_metadata_main_discovery47');

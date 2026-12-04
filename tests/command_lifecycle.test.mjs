@@ -100,6 +100,7 @@ ${privateMethods.replaceAll('private:','public:')}
 uint32_t calls[10]={};uint8_t executingSelf=9;std::function<void()> callbackHook;
 unsigned reaffirmCalls=0;
 unsigned stopCalls=0;Context* stopping=nullptr;
+unsigned globalReservations=0,globalApplications=0;
 CommandResult applyStop(const ControlView& command){
   assert(command.operation==MatchAction&&command.payload[0]==2&&controlRead16(command.payload+1)==7);
   assert(!stopping->commands.items[0].remaining);++stopCalls;stopping->gameDescriptor.ended=true;
@@ -220,6 +221,31 @@ int main(){
     AsyncWebServerRequest request;admit(main,request,bytes,size);main.serviceCommand(start);main.serviceCommand(start);
     main.observeCommand({kitControlMac(2,5),kitResetAck(radio.sent[0].packet,AckOk)},start+3000);
     assert(request.status==504&&!main.commandPending());
+  }
+  for(bool testing:{false,true}){
+    Context main;Radio radio;main.commandRadio(radio);clockNow=0;globalReservations=globalApplications=0;
+    const uint8_t guns[8]={9,1,2,3,4,5,7,8};
+    for(uint8_t index=0;index<24;++index){auto& d=main.fleet.devices[index];d.live=true;d.mac=index<8?gunMac(guns[index]):kitControlMac(2,index-7);
+      d.firmware=index<8?420:417;d.capabilities=16;d.setPowerTicket(3);d.setLowPower(false);}
+    main.fleet.devices[23].firmware=0;main.testController.mode.state.flags=testing?1:0;main.allowTestBarrier=true;
+    main.reserveTicket=[](uint32_t,uint32_t& ticket){++globalReservations;ticket=44;return true;};
+    main.commandHandler=[](const ControlView& c){assert(c.operation==LowPower&&c.expectedRevision==44);++globalApplications;return CommandResult{200,AckOk,44};};
+    const uint8_t power[]={1};size=encodeControl48(bytes,sizeof(bytes),9044+testing,LowPower,0,0,power,1,9,57);
+    AsyncWebServerRequest rejected;admit(main,rejected,bytes,size);main.serviceCommand(0);
+    const auto rejectedAck=ackBody(rejected);
+    assert(rejected.status==409&&controlRead16(rejectedAck.data()+10)==AckBusy&&!controlRead32(rejectedAck.data()+12));
+    assert(!globalReservations&&!globalApplications&&radio.sent.empty()&&!main.commandPending()&&!main.powerPending&&main.powerScopeMain==0);
+    assert(main.testController.mode.state.flags==uint8_t(testing)&&!main.testController.mode.state.ticket&&!main.testExit);
+    for(uint8_t index=0;index<24;++index)assert(main.fleet.devices[index].powerTicket()==3&&main.fleet.devices[index].lowPowerKnown()&&!main.fleet.devices[index].lowPower());
+    if(!testing){
+      main.fleet.devices[23].firmware=417; // A later real metadata observation, not inferred support.
+      size=encodeControl48(bytes,sizeof(bytes),9046,LowPower,0,0,power,1,9,57);
+      AsyncWebServerRequest retry;admit(main,retry,bytes,size);main.serviceCommand(1);
+      assert(!retry.status&&main.commandIssued&&globalReservations==1&&globalApplications==1);
+      assert(main.powerPending==((uint64_t(1)<<24)-2));
+      for(uint8_t index=0;index<24;++index)assert(main.fleet.devices[index].powerTicket()==44);
+      retry.disconnect();
+    }
   }
   for(bool late:{false,true}){
     Context main;Radio radio;main.commandRadio(radio);main.fleet.target.firmware=409;main.fleet.target.capabilities=16;clockNow=UINT32_MAX-2000;

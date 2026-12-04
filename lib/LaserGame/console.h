@@ -246,6 +246,13 @@ class Console {
         if(commands.items[id-1].remaining)return;
       }
     }
+    if(command.operation==LowPower&&command.size==1){
+      // Unknown is not a legacy/unsupported board. A global action must not
+      // silently omit reachable equipment, even before an automatic test exit.
+      for(const auto& device:fleet.devices)if(device.online(now)&&!device.firmware){
+        finishCommand({409,AckBusy,0},now);return;
+      }
+    }
     if(command.operation==SelectMain&&command.target==selfId&&role.id==selfId){
       // Reaffirming this settled Main changes no authority, testing or power.
       // It must not trigger the different-Main handoff's compulsory Off job.

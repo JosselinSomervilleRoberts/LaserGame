@@ -170,7 +170,12 @@ class Fleet {
       if(!ids[slot]||!(status&(uint32_t(256)<<slot)))continue;
       Mac target=from;target.bytes[4]=0x50;target.bytes[5]=ids[slot];
       const auto* previous=find(target);
+      const uint32_t age=((kit>>(24+slot*4))&15)*250;
       if(previous&&(previous->testMode()||(previous->lowPowerKnown()&&previous->lowPower())))continue;
+      // A sleeping owner can retain links for eight seconds, but the packed
+      // age saturates at three. Unknown standby must not turn that ambiguous
+      // old reply into fresh target presence.
+      if(previous&&previous->lowPower()&&!previous->lowPowerKnown()&&age>=kTimeoutMs)continue;
       if(previous&&previous->statusFresh(now)&&uint8_t(previous->status>>16)!=player){
         const auto* owner=find(gunMac(uint8_t(previous->status>>16)));
         if(owner&&owner->statusFresh(now)&&(owner->status&(previous->status&512?512:256)))continue;
@@ -178,7 +183,7 @@ class Fleet {
       const uint32_t status=((kit>>16)&15)*16|256|(uint32_t(slot)<<9)|1024|2048|(uint32_t(player)<<16)|
         (previous?(previous->status&0xff008000u):0);
       receive(target,Packet(Telemetry,status).inSession(report.packet.session()),now);
-      auto* device=find(target);if(device){const uint32_t age=((kit>>(24+slot*4))&15)*250;
+      auto* device=find(target);if(device){
         device->lastSeen=device->statusAt=now-age;}
     }
     return true;

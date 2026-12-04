@@ -71,7 +71,7 @@ lasergame::ReportDiscovery reportDiscovery;
 uint32_t reportingPeers[lasergame::kPlayers]={};
 uint32_t ownerScopeBoot=0;bool reportingMainKnown=false;
 lasergame::Mac reportingOwner;uint32_t reportingToken=0;
-bool reportingThroughGun(){return !lowPowerState.on&&!testController.state.on()&&connection.online&&connection.paired&&!connection.pending&&connection.transactionPhase==3&&
+bool reportingThroughGun(){return !lowPowerState.on&&!connection.gunLowPower&&!testController.state.on()&&connection.online&&connection.paired&&!connection.pending&&connection.transactionPhase==3&&
   ownerScopeBoot&&ownerScopeBoot==metadataDelivery.observerBoot(connection.gun.bytes[5]);}
 void targetMetadataReport(const lasergame::Packet& packet,uint32_t now){
   const int8_t slot=lasergame::targetMetadataSlot(packet.idMessage);lasergame::RadioReport report;report.packet=packet;

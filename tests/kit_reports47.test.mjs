@@ -85,10 +85,20 @@ int main(){
   assert(back->lastSeen==9000&&back->lowPowerKnown()&&back->lowPower()&&back->powerTicket()==292);
   f.receive(target(12),Packet(Telemetry,64|256|512|1024|2048|(1u<<16)).inSession(7),13050);
   assert(back->lastSeen==13050&&back->statusFresh(13050));
+  auto saturated=kitReport(7,0x300,details,0,11,12,64,123,456,12,0,4);
+  assert(f.receiveKit(owner,saturated,20000,state));
+  assert(front->lastSeen==12000&&front->statusAt==12000&&!front->lowPowerKnown()&&front->powerTicket()==292);
+  assert(!front->hasDiagnostics&&!front->hasResources&&!front->hasUptime&&state.healthBoot[front-f.devices]==0);
+  // The precision guard is only for uncertain On intent. Established normal
+  // power retains its existing saturated-age handling and truthful timestamp.
+  Fleet normal=f;ReportState normalState=state;auto* normalFront=normal.find(target(11));normalFront->setLowPower(false,true);
+  saturated=kitReport(7,0x300,details,0,11,12,64,123,456,12,0,5);
+  assert(normal.receiveKit(owner,saturated,20001,normalState));
+  assert(normalFront->lastSeen==17001&&normalFront->statusAt==17001&&normalFront->lowPowerKnown()&&!normalFront->lowPower());
   // Link loss and repeated/old summaries cannot fabricate a newer target reply.
-  auto missing=kitReport(7,512,details,0,11,12,64,123,456,0,0,4);
-  assert(f.receiveKit(owner,missing,14000,state)&&front->lastSeen==12000);
-  assert(!f.receiveKit(owner,missing,15000,state)&&front->lastSeen==12000);
+  auto missing=kitReport(7,512,details,0,11,12,64,123,456,0,0,5);
+  assert(f.receiveKit(owner,missing,21000,state)&&front->lastSeen==12000);
+  assert(!f.receiveKit(owner,missing,22000,state)&&front->lastSeen==12000);
   assert(!front->lowPowerKnown()&&front->powerTicket()==292);
 }
 `});execFileSync('.build/test_unconfirmed_standby_presence');
