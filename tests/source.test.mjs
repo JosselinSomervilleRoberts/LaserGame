@@ -6,6 +6,8 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {requestHost,validateSnapshot,snapshotPages,mergeSnapshotPage} from '../scripts/real-source.mjs';
 import {UsbSource} from '../scripts/usb-source.mjs';
+import {HomeFleetUpdater} from '../scripts/home-fleet-updater.mjs';
+import {MONITOR_MIME} from '../scripts/monitor-wire.mjs';
 const createServer=handler=>httpServer((request,response)=>{if(request.url==='/api/monitor'){response.writeHead(404);response.end('Not found');return;}return handler(request,response);});
 const device=(kind,id)=>({kind,id,mac:'32:32:32:32:'+(kind==='gun'?'32':'50')+':'+id.toString(16).padStart(2,'0')});
 const page=(index,devices,pages=2)=>({demo:false,protocol:5,controlVersion:4,firmware:'4.8',hostPlayer:5,mainPlayer:5,mainTerm:11,page:index,pages,devices});
@@ -31,6 +33,29 @@ test('private dispatch uses one minimal non-pooled request and never repeats a l
   }
 });
 async function source(t,reply){const server=createServer((request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify(reply(request.url)));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});return {origin:'http://127.0.0.1:'+server.address().port};}
+test('home coordinator closes negotiated compact reads and every fallback JSON page without changing normal UI pooling',async t=>{
+  const seen=[];let compact=false;
+  const bytes=Buffer.from(readFileSync(new URL('fixtures/monitor-v5-48-score-fresh-ended.hex',import.meta.url),'utf8').trim(),'hex');
+  const server=httpServer((request,response)=>{
+    seen.push({path:request.url,connection:request.headers.connection});
+    if(request.url==='/api/monitor'){
+      if(compact){response.writeHead(200,{'Content-Type':MONITOR_MIME});response.end(bytes);}
+      else{response.writeHead(404);response.end('Not found');}return;
+    }
+    response.writeHead(200,{'Content-Type':'application/json'});
+    response.end(JSON.stringify(request.url==='/api/devices'?page(0,[device('gun',5)]):page(1,[device('target',17)])));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
+  const config={origin:'http://127.0.0.1:'+server.address().port};
+  const updater=new HomeFleetUpdater({request:(_ignored,path,options)=>requestHost(config,path,options)});
+  assert.equal((await updater.snapshot()).devices.length,2);assert.equal((await updater.snapshot()).devices.length,2);
+  assert.deepEqual(seen.map(r=>r.path),['/api/monitor','/api/devices','/api/devices/1','/api/devices','/api/devices/1']);
+  assert.ok(seen.every(r=>r.connection==='close'));
+  seen.length=0;compact=true;config.compactMonitor=true;await updater.snapshot();await updater.snapshot();
+  assert.deepEqual(seen.map(r=>r.path),['/api/monitor','/api/monitor']);assert.ok(seen.every(r=>r.connection==='close'));
+  seen.length=0;await requestHost({origin:config.origin},'/api/devices');assert.equal(seen[0].connection,'keep-alive');
+});
 test('snapshot pages assemble once and retain bounded device identities',async t=>{
   const seen=[];const config=await source(t,path=>{seen.push(path);return path==='/api/devices'?page(0,[device('gun',5)]):page(1,[device('target',17),device('target',18)]);});
   const result=await requestHost(config,'/api/devices');assert.deepEqual(JSON.parse(result.text).devices.map(d=>d.id),[5,17,18]);assert.deepEqual(seen,['/api/devices','/api/devices/1']);

@@ -141,10 +141,11 @@ test('home Stop is batch-scoped and never closes an already dispatched image ser
 function updaterFixture({lostReply=false,failedId=0,testMode=false,migrated=true}={}){
   const bytes=Buffer.alloc(4096,42);bytes[0]=0xe9;const md5=createHash('md5').update(bytes).digest('hex'),sha256=createHash('sha256').update(bytes).digest('hex');
   const devices=[{kind:'gun',id:9},...[1,2,3,4].map(id=>({kind:'target',id}))].map(d=>({...d,online:true,statusFresh:true,protocol:5,firmwareCode:migrated?413:412,updateReady:true,sharedUpdateReady:true,controlReady:true,lastFlashToken:1,playing:0}));
-  const records=new Map(),calls=[],image=kind=>({kind,path:kind,bytes:bytes.length,firmwareCode:413,md5,sha256,homeOtaV1:true,buildIdentity:true});
+  const records=new Map(),calls=[],requests=[],image=kind=>({kind,path:kind,bytes:bytes.length,firmwareCode:413,md5,sha256,homeOtaV1:true,buildIdentity:true});
   const snapshot=()=>({hostPlayer:9,mainPlayer:9,mainTerm:7,testMode,home:{connected:true,ip:'192.168.1.99'},devices:devices.map(d=>({...d,lastFlashToken:[...records.values()].find(r=>r.kind===d.kind&&r.id===d.id)?.token??1})),lastFlashToken:[...records.values()].find(r=>r.kind==='gun')?.token??1});
   const homeServer={jobs:new Map(),closed:false,async start(){return {address:'192.168.1.8',port:8767};},add(job,selected){const t={job,image:selected,state:'waiting',sent:0};this.jobs.set(job.token,t);return t;},async close(){this.closed=true;}};
   const u=new HomeFleetUpdater({homeServer,image,read:()=>bytes,request:async(_config,path,options={})=>{
+    requests.push({path,options});
     if(path==='/api/devices')return {status:200,text:JSON.stringify(snapshot())};
     if(path==='/api/ota')return {status:200,text:JSON.stringify({mainPlayer:9,mainTerm:7,homeOtaV1:true,lastFlashToken:snapshot().lastFlashToken,
       relay:{token:0,state:0,sent:0,bytes:0,error:''},device:{kind:'gun',id:9,online:true,firmwareCode:413,lastFlashToken:snapshot().lastFlashToken},
@@ -159,8 +160,20 @@ function updaterFixture({lostReply=false,failedId=0,testMode=false,migrated=true
     throw new Error('Unexpected '+path);
   }});
   u.persistHome=async()=>{};u.selectedBuilds=async(_scope,_password,plan)=>({builds:plan.map(d=>({...d,firmwareCode:413,fingerprint:'0000000000000000'}))});u.probeBuilds=async(_scope,_password,ids,target=0)=>({builds:ids.map(id=>({kind:target?'target':'gun',id,firmwareCode:413,fingerprint:md5.slice(0,16)}))});
-  return {u,calls,homeServer,snapshot};
+  return {u,calls,requests,homeServer,snapshot};
 }
+test('only home coordinator requests close connections while retaining options and callable binding',async()=>{
+  const headers=Object.freeze({connection:'keep-alive',CONNECTION:'keep-alive','X-Probe':'nonce'});
+  const config={mainPlayer:9,mainTerm:7},signal=new AbortController().signal,options={headers,method:'POST',body:'scope=9%2C7',signal};
+  let seen,updater;updater=new HomeFleetUpdater({request:function(...args){assert.equal(this,updater);seen=args;return Promise.resolve({status:200});}});
+  await updater.request(config,'/api/home',options);
+  assert.equal(seen[0],config);assert.equal(seen[1],'/api/home');assert.equal(seen[2].body,options.body);assert.equal(seen[2].signal,signal);
+  assert.deepEqual(seen[2].headers,{'X-Probe':'nonce',Connection:'close'});assert.equal(headers.connection,'keep-alive');
+  const owner={};const bound=new HomeFleetUpdater({request:function(_config,_path,readOptions){assert.equal(this,owner);assert.equal(readOptions.headers.Connection,'close');}.bind(owner)});
+  for(const path of ['/api/ota','/api/relay?scope=1','/api/builds?nonce=42&target=1','/api/home?t=123','/api/devices'])await bound.request(config,path);
+  const ordinary=new UpdateCoordinator({request:function(_config,_path,readOptions){assert.equal(readOptions,undefined);}});
+  await ordinary.request(config,'/api/devices');
+});
 async function finish(u){const end=Date.now()+3000;while(u.active()&&Date.now()<end)await new Promise(r=>setTimeout(r,2));assert.equal(u.active(),false,u.job?.error);}
 test('home waves bound concurrency to three, verify each build and keep Main last',async()=>{
   const {u,calls,homeServer}=updaterFixture();let running=0,maximum=0;
@@ -187,8 +200,10 @@ test('a busy initial status read is bounded and retried without repeating any di
   assert.equal(u.job.state,'complete',u.job.error);assert.equal(calls.length,1);
 });
 test('a lost home dispatch reply is never resent; its exact journal/reboot/build proof can recover',async()=>{
-  const {u,calls}=updaterFixture({lostReply:true});await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
+  const {u,calls,requests}=updaterFixture({lostReply:true});await u.start({transport:'home',confirmed:true,password:'private-test',expectedHostPlayer:9,expectedMainTerm:7,keys:['target:1']});await finish(u);
   assert.equal(calls.length,1);assert.equal(u.job.state,'complete',u.job.error);assert.equal(u.job.devices[0].dispatchUnknown,true);
+  assert.ok(requests.every(r=>r.options.headers.Connection==='close'));
+  const posts=requests.filter(r=>r.options.method==='POST');assert.equal(posts.length,1);assert.equal(new URLSearchParams(posts[0].options.body).get('scope'),'9,7');
 });
 test('an explicit untouched RAM rejection may wait and repeat only after verifying the same Main',async()=>{
   const {u,calls}=updaterFixture();const request=u.request;let posts=0,scopes=0;u.wait=async()=>{};

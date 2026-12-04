@@ -63,6 +63,11 @@ Packed Stop retains its request-owned response while accepted gun-control retrie
 drain in the serviced loop, within the original three-second admission deadline.
 It then executes once; changed Main/match scope rejects without cancelling the
 accepted controls. Follower APIs use the same queue and original caller identity.
+Home-coordinator status, build and snapshot reads close their completed HTTP
+connections so idle sockets do not pin ESP8266 RAM between waves. Normal console
+pooling, image downloads, native15-second inactivity limits and memory guards are
+unchanged. An unconfirmed power request cannot hide valid target presence;
+awake targets with a sleeping owner report directly at their existing rate.
 Each uploading device's `progress` is the percentage of image body bytes
 accepted by the laptop's response writes, independent of other parallel pulls.
 It is transfer progress, not flash success; exact reboot/build proof is still

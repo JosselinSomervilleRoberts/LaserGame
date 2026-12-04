@@ -6,7 +6,18 @@ import {ConnectionError} from './real-source.mjs';
 import {configuredPassword} from './ota-source.mjs';
 
 export class HomeFleetUpdater extends UpdateCoordinator {
-  constructor(options={}){super(options);this.homeServer=options.homeServer??new HomeOtaServer();this.homeJournal=options.homeJournal??new URL('../.local/home-ota.json',import.meta.url);}
+  constructor(options={}){
+    super(options);
+    const request=this.request;
+    // Only OTA coordination closes API sockets after each bounded read. Normal
+    // UI pooling and receiver image pulls are independent of this adapter.
+    this.request=function(config,path,requestOptions={}){
+      const headers=Object.fromEntries(Object.entries(requestOptions.headers??{}).filter(([name])=>name.toLowerCase()!=='connection'));
+      headers.Connection='close';
+      return request.call(this,config,path,{...requestOptions,headers});
+    };
+    this.homeServer=options.homeServer??new HomeOtaServer();this.homeJournal=options.homeJournal??new URL('../.local/home-ota.json',import.meta.url);
+  }
   async start(input){
     if(this.active())throw new ConnectionError('OTA_BUSY','A batch is already running');
     this.password='';

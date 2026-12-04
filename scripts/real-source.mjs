@@ -149,7 +149,7 @@ export async function requestHost(config,path,options={}) {
   const data=JSON.parse(result.text),pages=snapshotPages(data);
   if(compactRequested&&Number.isInteger(config.player)&&data.hostPlayer!==config.player)throw new ConnectionError('SOURCE_CHANGED','The compact monitor gun identity changed');
   for(let page=1;page<pages;page++){
-    const reply=await requestOne(config,'/api/devices/'+page);
+    const reply=await requestOne(config,'/api/devices/'+page,{headers:options.headers});
     const next=validateSnapshot(reply.status,reply.text);mergeSnapshotPage(data,next,page);
   }
   const text=JSON.stringify(data);
