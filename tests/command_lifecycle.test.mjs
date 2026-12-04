@@ -39,6 +39,8 @@ struct AsyncWebServerResponse {
   virtual void _respond(AsyncWebServerRequest*){}virtual size_t _ack(AsyncWebServerRequest*,size_t,uint32_t){return 0;}
 };
 struct AsyncAbstractResponse:AsyncWebServerResponse {void _respond(AsyncWebServerRequest*)override final;size_t _ack(AsyncWebServerRequest*,size_t,uint32_t)override final{return 0;}virtual size_t _fillBuffer(uint8_t*,size_t){return 0;}};
+// Lifecycle checks abstract TCP; command_response_tcp tests the real retained engine.
+namespace lasergame {struct RetainedResponse:AsyncAbstractResponse {virtual const char* directData()const{return nullptr;}};}
 struct IPAddress {uint8_t bytes[4];uint8_t operator[](size_t at)const{return bytes[at];}operator uint32_t()const{return uint32_t(bytes[0])<<24|uint32_t(bytes[1])<<16|uint32_t(bytes[2])<<8|bytes[3];}};
 const int WL_CONNECTED=3;
 struct {int status()const{return WL_CONNECTED;}IPAddress subnetMask()const{return {{255,255,255,0}};}IPAddress localIP()const{return {{192,168,1,99}};}} WiFi;

@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "compactMonitor": true,
   "controlVersion": 4,
-  "firmware": "4.18",
+  "firmware": "4.19",
   "demo": false,
   "hostPlayer": 9,
   "mainPlayer": 9,

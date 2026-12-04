@@ -1087,7 +1087,7 @@ class Console {
    private:
     Print& output;
   };
-  class CommandAckContent : public AsyncAbstractResponse {
+  class CommandAckContent : public RetainedResponse {
    public:
     // LGA1 contains zero bytes. String-based HTTP responses truncate at NUL;
     // this request-owned buffer is retained unchanged through the final TCP ACK.
@@ -1104,6 +1104,7 @@ class Console {
       sealed = true;
     }
     bool _sourceValid() const override { return sealed; }
+    const char* directData() const override {return reinterpret_cast<const char*>(bytes);}
     size_t _fillBuffer(uint8_t* output, size_t capacity) override {
       if (!sealed || !output) return 0;
       const size_t count = min(capacity, size_t(20 - cursor));

@@ -1,4 +1,4 @@
-# Game API · gun 4.18 / target 4.16
+# Game API · gun 4.19 / target 4.16
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -41,6 +41,10 @@ is not upgraded, and reports never refresh presence or write flash. Unknown stil
 blocks readiness. Lobby LED rendering ignores an old death without changing it.
 UI power `?` means unknown; Device debug LED labels describe expected output from
 reports, not electrical feedback. No API/radio/EEPROM layout or gameplay-floor change.
+Gun4.19 uses retained TCP-owned copies for binary command replies too. Partial
+headers/body writes cannot discard the remaining LGA4 bytes; the request-owned
+20-byte reply and native15-second inactivity limit remain. No command is replayed
+to repair a timeout, and no extra1024-byte body workspace is needed for this reply.
 Standby fixes the arena channel; a cached same-channel home reconnect remains
 possible. Blue OTA blinking temporarily overrides the standby indication.
 Each uploading device's `progress` is the percentage of image body bytes

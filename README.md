@@ -3,7 +3,7 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current releases are gun 4.18 and target 4.16; gameplay compatibility remains 4.12.
+Current releases are gun 4.19 and target 4.16; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
 Android console is 1.27 and macOS shell 1.13. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
@@ -135,6 +135,8 @@ receipt and no longer lets a previous round's death flag darken lobby LEDs.
 Normal lights-Off, standby and test-hit darkness remain. A `?` power icon means
 unknown, not switched off; unready cards name the missing target report.
 Device debug shows expected LED output from fresh reports, not a voltage measurement.
+Gun4.19 retains binary command replies through short/zero TCP writes, so a
+committed action does not lose its acknowledgement under network pressure.
 
 Low power is a confirmed lobby operation. It turns off
 target RGB strips and IR reception, and quiets gun lighting, display
