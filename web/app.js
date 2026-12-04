@@ -79,9 +79,9 @@ function powerDeviceKeys(selection,equipment=devices){
 function kitPowerState(id){const keys=powerDeviceKeys({kind:'kit',id});const modes=keys.map(k=>devices.find(d=>d.kind+':'+d.id===k)?.lowPower);return modes.length&&modes.every(v=>v===true)?true:modes.length&&modes.every(v=>v===false)?false:null;}
 function equipmentPowerButton(device,kit=false){
   const kind=kit?'kit':device.kind,state=kit?kitPowerState(device.id):device?.lowPower,minimum=kind==='gun'?412:411;
-  const available=device?.online&&device.statusFresh!==false&&device.firmwareCode>=(kind==='gun'?412:410)&&deviceToolsReady(minimum);
+  const available=device?.online&&device.statusFresh!==false&&device.firmwareCode>=(kind==='gun'?412:410)&&deviceToolsReady(minimum)&&maintenanceStopped();
   const unknown=state!==true&&state!==false;
-  const title=!device.online?'Offline':device.statusFresh===false?'Awaiting status report':!Number.isInteger(device.firmwareCode)||device.firmwareCode<100?'Awaiting firmware report':device.firmwareCode<(kind==='gun'?412:410)?'Firmware update required':!available?'Main busy or unavailable':powerLabel(state)+' · '+(state===false?'turn low power on':'set normal power');
+  const title=!device.online?'Offline':device.statusFresh===false?'Awaiting status report':!Number.isInteger(device.firmwareCode)||device.firmwareCode<100?'Awaiting firmware report':device.firmwareCode<(kind==='gun'?412:410)?'Firmware update required':!maintenanceStopped()?'Stop the unfinished round before changing power':!available?'Main busy or unavailable':powerLabel(state)+' · '+(state===false?'turn low power on':'set normal power');
   return '<button type="button" class="icon-button power-button '+(state===true?'is-low-power':state===false?'is-normal-power':'is-unknown-power')+'" data-power-kind="'+kind+'" data-power-id="'+device.id+'" aria-pressed="'+(unknown?'mixed':String(state))+'" aria-label="Toggle low power for '+(device.kind==='gun'?gunLabel(device.id)+(kit?' kit':''):'Target '+device.id)+' · '+powerLabel(state)+'" title="'+esc(title)+'"'+(available?'':' disabled')+'>'+(unknown?'<span class="power-unknown-symbol" aria-hidden="true">?</span>':icon(state===true?'sleep':'power'))+'</button>';
 }
 function targetPresence(t){

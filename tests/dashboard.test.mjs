@@ -150,6 +150,7 @@ test('an open descriptor with no playing reports is visible and still blocks pow
   const p=page();p.run('devices='+JSON.stringify([{...gun,lowPower:false}])+';meta.devices=devices;feedHealthy=true;meta.meta={descriptorKnown:true,gameEnded:false,gameId:"0100000100000001",participantMask:1};render()');
   assert.match(p.elements.get('matchLabel').textContent,/Unconfirmed round/);assert.equal(p.elements.get('matchButton').textContent,'Stop game');
   assert.equal(p.elements.get('lowPowerButton').disabled,true);assert.match(p.elements.get('startBlockReason').textContent,/Use Stop game/);assert.equal(p.elements.get('startBlockReason').hidden,false);
+  assert.match(p.run('equipmentPowerButton(devices[0])'),/disabled/);assert.match(p.run('equipmentPowerButton(devices[0])'),/Stop the unfinished round/);
   assert.equal(p.run('meta.meta.gameEnded'),false);
 });
 test('Stop uploads is a scoped explicit request and a changed job cannot be mistaken for stopped',async()=>{
