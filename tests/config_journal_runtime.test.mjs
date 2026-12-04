@@ -10,6 +10,7 @@ test('runtime journal uses one role-sized immutable snapshot and releases it on 
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include "config_journal.h"
 using namespace lasergame;
