@@ -2,18 +2,32 @@
 
 ## Final control / LED rollout · 2026-12-04
 
-Guns 1,2,3,4,5,7,8,9 now run 4.21; Targets 1–9,16–22 run 4.17.
+Guns 1,2,3,4,5,7,8,9 now run 4.22; Targets 1–9,16–22 run 4.17.
 Both independent gameplay floors remain 412. Repeat home-update job 604836821
-verified all 24 exact running builds and skipped all 24 without dispatching.
+previously verified all 24 exact 4.21/4.17 builds and skipped all without dispatch.
+The gun-only 4.22 follow-up leaves the target image byte-for-byte unchanged.
+Job 2068894174 transferred all eight guns, with three overlapping pulls and Main
+last. Guns 4/5 had transient post-reboot identity-check failures; fresh nonce
+checks in job 1634743511 then verified all eight exact builds and skipped all
+eight without sending another image. The earlier failed outcomes remain recorded.
 Identities, siblings, pairing records and stored-data readers were preserved;
 no initializer, storage format or physical renumbering was used. ArduinoOTA and
 the migration relay are removed; assembled boards older than 4.13 still have
 the checked one-time USB recovery path.
 
-Main Gun 3 / generation 46 passed the final eight-kit live control test: Start
+Main Gun 3 / generation 46 passed the eight-kit 4.21 live control test: Start
 took about 4.7 seconds to all playing; immediate Stop took about 1.8 seconds
 to all stopped, without a Main reboot or connection loss. Rule revisions reached
 all eight guns in 2.3–2.5 seconds. The original 3000-ms respawn rule was restored.
+Three later five-kit cycles passed, including immediate Stop during an accepted
+kill command's retry drain. Final 4.22 acceptance explicitly selected Guns
+1,2,4,5,9 (mask 283): both cycles passed Start in 3.1–4.0 seconds and Stop in
+1.2–1.7 seconds, without changing Main boot/generation. A restart during final
+score capture returned untouched Busy/revision 0 in 130 ms; the terminal game
+stayed unchanged. Both scoped frozen results were verified before another Start.
+The 14-second Score / 2-second Lives settling window is preserved and visible
+in the UI. After Main OTA, testing-Off was explicitly established before the
+new Start intent; an earlier testing-exit Busy/ticket was not replayed.
 The control tests used no physical IR shots. Range, audio, manual button holds
 and visual LED timing still require physical acceptance.
 
@@ -24,18 +38,23 @@ their current color and reopens on the black-button hold outside a game.
 The palette uses bright LED colors; stored custom and historical colors remain
 accepted. Scoped preview, lost-packet and standby regressions are retained.
 
-All five firmware environments, host native/Python tests, 550 JS tests and the
-pinned IR-library checks passed. The five CI jobs passed on code head
-`0ec9c162cdb27d2c6a02749cef38448c9dcc1830`. macOS 1.14 is installed; the signed
-Android 1.28/code 29 APK is uploaded to Drive with verified name/hash and unchanged
-signer. PR #8 is ready for review, not merged.
+All five firmware environments, host native/Python tests and the pinned IR-library
+checks pass. Firmware code head `75f60849cb5fa2b14fb0c3c2d4a9dc9e7e9133c9` passed
+all five CI jobs. The final console-only patch labels absent saved-kit targets
+Unknown instead of falsely claiming Not paired; it invents no identity/presence.
+macOS 1.16 and Android 1.30/code 31 package that UI. The APK retains the signer;
+the private handoff manifest records its verified Drive name/hash and final checks.
+PR #8 is prepared for review, not merged.
 
 The final global standby request was not fully confirmed: Target 21 disappeared
 during the awake test, last seen at 06:00:09 Europe/Paris. The other 23 boards
 were confirmed in standby at 06:11:03. Overnight read-only observations also
 recorded Target 3's sustained loss (last seen 08:15:05), Target 20's return/reboot
 near 08:58, and later short or sustained target losses. Gun 3 / Target 19 changed
-to normal power near 08:57. These stock boards have no battery sensor; missing
+to normal power near 08:57 and returned to standby near 08:59. At the 09:00 report
+cutoff, 19 boards were reachable in standby. Target 19 was last seen at 09:01:15;
+the final 18 reachable boards are all confirmed in standby. Missing Targets
+3,4,19,20,21,22 need physical power/charging inspection. These stock boards have no battery sensor; missing
 radio reports are not proof of physical shutdown or battery exhaustion. The
 private timestamped morning report separates these events and power intervals.
 Do not describe this as a fully healthy 24-board standby acceptance.

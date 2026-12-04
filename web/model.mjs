@@ -160,7 +160,8 @@ export function playerSignals(gun,devices) {
   const kit=playerKit(gun,devices);
   for(const [index,position,field] of [[0,'Front','front'],[1,'Back','back']]) {
     const target=kit[index];
-    let state='off',text=gun.monitoringPaused?'Unknown':'Not paired';
+    // Missing target reports cannot prove the gun's saved pairing was erased.
+    let state='off',text=gun.monitoringPaused||gun.hasSavedKit!==false?'Unknown':'Not paired';
     if(target){state=equipmentLamp(target,targetLinked(target)&&!!gun.online&&gun.statusFresh!==false&&!!gun[field]);text=target.lowPower===true||target.testMode===true?deviceState(target):target.verifyingFirmware?'Verifying':target.updating?'Updating':target.monitoringPaused?'Unknown':state==='off'?'Offline':state==='on'?'Paired':'Reconnecting';}
     result.push({label:position+(target?' '+target.id:'')+(target?.usbConnected?' · USB':''),state,text,targetId:target?.id,firmware:firmwareLabel(target)});
   }

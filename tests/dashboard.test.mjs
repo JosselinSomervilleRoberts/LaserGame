@@ -542,6 +542,17 @@ test('configured player slots have three independent signals',()=>{
   const states=playerSignals({...gun,seen:true},[{kind:'target',protocol:5,id:2,finalized:true,gun:1,position:'Front',online:false,age:8},{kind:'target',protocol:5,id:3,finalized:true,gun:1,position:'Back',online:true,linked:false,age:0}]);
   assert.deepEqual(states.map(s=>s.state),['on','off','warn']);
 });
+test('equipment cards do not call missing saved-kit targets unpaired after registry recovery',()=>{
+  const p=page();
+  for(const hasSavedKit of [true,null,false]){
+    p.run('devices='+JSON.stringify([{...gun,id:3,hasSavedKit,front:0,back:0}])+';meta.devices=devices;feedHealthy=true;render()');
+    const text=hasSavedKit===false?'Not paired':'Unknown',html=p.elements.get('playerOverview').innerHTML;
+    const start=html.indexOf('data-select="3"'),end=html.indexOf('</article>',start),card=html.slice(start,end);
+    assert.match(card,new RegExp('Front</strong><small>'+text+'</small>'));
+    assert.match(card,new RegExp('Back</strong><small>'+text+'</small>'));
+    assert.doesNotMatch(card,/data-target-setup=/); // No guessed target IDs or inspection routes.
+  }
+});
 test('inventory has eight configured IDs without renumbering; valid observed Gun 6 stays visible and flagged',()=>{
   const configured=playerRoster([]);assert.deepEqual(configured.map(d=>d.id),[1,2,3,4,5,7,8,9]);assert.deepEqual(DEFAULT_NAMES.slice(0,9),['MICHAEL','PAM','JIM','DWIGHT','TOBY','PLAYER6','RYAN','KEVIN','CREED']);
   const observed=playerRoster([{...gun,id:6,name:'SPARE'}]);assert.equal(observed.length,9);assert.equal(observed.find(d=>d.id===6).unconfigured,true);assert.equal(observed.find(d=>d.id===9).unconfigured,false);
