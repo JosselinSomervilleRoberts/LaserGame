@@ -121,7 +121,7 @@ board requires separate, explicitly authorized identity provisioning.
 
 ## Direct home Wi-Fi OTA
 
-Current releases are gun419 and target416; gameplay floors are independently412.
+Current releases are gun420 and target417; gameplay floors are independently412.
 The temporary Main cache/relay transport and its UI option are removed after the
 complete physical inventory's413 migration. Older boards need checked USB first.
 No initializer, pairing reset, storage format or unselected Main is added.

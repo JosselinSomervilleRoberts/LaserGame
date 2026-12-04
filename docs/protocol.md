@@ -1,4 +1,4 @@
-# Radio contract v5 update envelope / gun 4.19 and target 4.16
+# Radio contract v5 update envelope / gun 4.20 and target 4.17
 
 ## Direct home OTA
 
@@ -18,7 +18,7 @@ Images/manifest use the private password and bind role/ID/token/Main/generation.
 Only exact full-MD5/size staging plus persisted87 token after reboot confirms
 receipt. New jobs still need a fresh build probe; link delivery is not success.
 No radio record grows past24 bytes or RX slot past32; no steady traffic changes.
-Gun/target releases are independently419/416; gameplay compatibility floors stay412.
+Gun/target releases are independently420/417; gameplay compatibility floors stay412.
 Standby followers block only election/probe ticks, not incoming authority.
 Standby permits only a cached same-channel home reconnect; active descriptors/observed rounds retain
 the channel fence. No packet, pin, IR, target or storage layout changes.
@@ -33,6 +33,26 @@ changing radio/IR/EEPROM lengths, IDs, gameplay floors or persistent-data reader
 
 
 ## Current4.12 additions
+
+Gun420 accepts a self-originated mature, strictly newer Main claim over a fresh
+follower lease in the lobby. Former-Main kit reports cannot indefinitely prevent
+that transition. Active-round freezes, bounded180-second OTA holds, stale/immature
+claims and established-Main competition retain their existing guards. Read-only
+target recovery preserves the mature tag and directly repairs stale authority,
+using the existing three paced claim/154 pairs and five-second cooldown.
+
+Optional171 request/172 reply are exact16-byte RAM-only team previews: RGB24 plus
+operation8 in value, nonzero sequence16 in session, full pairing token32 in term,
+and current owner gun boot32 in bytes12..15. Operations1 Set,2 Clear,3 Query.
+Only the finalized live owner with its latest observed boot may request; Set is
+lobby-only, not standby/testing. Query does not wake or persist. New sequences
+are wrap-ordered; duplicate Set does not extend its three-second lifetime.
+Normal accepted RGB148 and explicit idle-color Apply clear a preview. Guns renew
+only an open menu's Set once per second, with three bounded copies per target.
+No IR, packet/profile/storage size, steady healthy traffic or compatibility-floor
+change. Target417 renders living game state steady on all nine LEDs, nonblocking
+100-ms white death from its first visible frame, then black; lobby wheel remains.
+Owner loss retains game/lights state rather than showing pairing lights.
 
 Gun418 repairs missing target firmware/power with existing MainClaim/154 pairs,
 three250-ms-paced pairs per burst and a five-second cooldown. Stable devices add

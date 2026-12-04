@@ -3,9 +3,9 @@
 ESP8266 laser tag: one gun and a front/back target kit per player.
 IR carries shots. ESP-NOW carries links, hits, scores and controls.
 The PCBs are NodeMCU V3 / ESP8266—not ESP32.
-Current releases are gun 4.19 and target 4.16; gameplay compatibility remains 4.12.
+Current releases are gun 4.20 and target 4.17; gameplay compatibility remains 4.12.
 Their release numbers are independent in `lib/LaserGame/version.h`.
-Android console is 1.27 and macOS shell 1.13. Deployment and
+Android console is 1.28 and macOS shell 1.14. Deployment and
 physical acceptance are recorded separately in [the rollout log](docs/rollout.md).
 
 ## Build
@@ -122,8 +122,11 @@ Reset all kits atomically exits testing, wakes devices and restores distinct idl
 colors; it does not reboot boards or erase identity, siblings or history.
 Communication notices stack over the UI at bottom right and expire after15 seconds
 without clearing recorded outcomes or moving the layout. Team swatches use2x8.
-Target colors change only after confirmed team/color choices; menu drafts and
-ordinary disconnect/re-pairing keep the last applied RGB in RAM. Explicit reset
+Gun team selection previews target colors while browsing, without saving drafts.
+It starts from the current target color; black-only hold for three seconds reopens
+it in the paired lobby. Red cancels and restores the applied color. Preview expiry,
+game entry and standby also discard drafts. Ordinary disconnect/re-pairing keeps
+the last applied RGB in RAM. Explicit reset
 or idle-color Apply restores the selected idle color; factory pairing hue stays
 unchanged. After a power loss, saved idle color precedes fresh owner RGB.
 The gun's ready screen counts fresh ready players. Red exits ordinary menus and
@@ -137,6 +140,14 @@ unknown, not switched off; unready cards name the missing target report.
 Device debug shows expected LED output from fresh reports, not a voltage measurement.
 Gun4.19 retains binary command replies through short/zero TCP writes, so a
 committed action does not lose its acknowledgement under network pressure.
+
+Gun4.20 moves the immutable configuration snapshot off the small application
+stack and isolates rule-edit drafts from Start/Stop. A mature newer Main claim
+can replace a stale follower lease in the lobby; active-game and OTA holds remain.
+Target4.17 keeps all nine LEDs steady while alive in a game, flashes white for
+100ms on death, then stays dark. The lobby wheel is unchanged. Owner loss cannot
+relight dead/Lights-Off targets. New console palettes use bright LED colors;
+existing custom catalogs and historical colors are preserved.
 
 Low power is a confirmed lobby operation. It turns off
 target RGB strips and IR reception, and quiets gun lighting, display

@@ -1,4 +1,4 @@
-# Game API · gun 4.19 / target 4.16
+# Game API · gun 4.20 / target 4.17
 
 Home OTA is direct-only. Main journals at most three receiver jobs but never
 stores/streams their images. Gun/target release labels are independent; both
@@ -47,6 +47,13 @@ headers/body writes cannot discard the remaining LGA4 bytes; the request-owned
 to repair a timeout, and no extra1024-byte body workspace is needed for this reply.
 Standby fixes the arena channel; a cached same-channel home reconnect remains
 possible. Blue OTA blinking temporarily overrides the standby indication.
+Gun4.20 preserves the same command/ACK and journal semantics while moving the
+role-sized immutable configuration snapshot from the4-KiB application stack to
+temporary aligned storage. Admission preserves the6000-byte network reserve;
+allocation failure occurs before flash and blocks later writes of staged drafts.
+Reentrant journal commits reject. Rule-edit drafts use a separate stack frame.
+Target4.17 also fences scans while sleeping. The preview protocol is optional
+radio-only; existing HTTP team Apply and persistent catalog/history formats remain.
 Each uploading device's `progress` is the percentage of image body bytes
 accepted by the laptop's response writes, independent of other parallel pulls.
 It is transfer progress, not flash success; exact reboot/build proof is still
